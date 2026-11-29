@@ -229,6 +229,10 @@ def advance(state: State, observation: Observation, land: Callable[[Batch], bool
             break
         effects.append(_landed(state, first))
         main = first.head
+    # What this run landed is main now: a batch formed after this must build
+    # on it, not on the main the run read at the start (batch 6 was built on
+    # the main from before batch 5 landed, 2026-11-29).
+    observation.main = main
     return effects
 
 

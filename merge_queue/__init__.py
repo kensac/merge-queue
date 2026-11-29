@@ -18,10 +18,14 @@ summary):
   with compare-and-swap. Everything else is read back from GitHub on every
   run, so a crashed run loses nothing: the next one reconciles.
 - **A batch is a branch** built from main with one squashed commit per pull
-  request (`gitops.py`). The queue dispatches the workflows that produce the
-  required checks on that branch, and when they pass it fast-forwards main to
-  the exact commit they judged. Branch protection still decides: the push is
-  refused unless `check` and `scan` passed on that commit.
+  request (`gitops.py`), with a pull request into main whose CI judges it:
+  branch protection counts required checks only from pull_request runs. When
+  they pass, the queue fast-forwards main to that exact commit with the
+  workflow token, which cannot bypass protection. The pull request is opened
+  with MERGE_QUEUE_TOKEN (the workflow token's pull requests start no CI),
+  or by a person when that secret is not set.
+- **A run watches its batch** while one is in flight, then hands over to a
+  fresh run by dispatch, so nothing waits on GitHub's schedule.
 - **A failed batch is bisected** (`engine.py`). Its pull requests are retested
   in halves until a single one fails on its own, which is removed with the
   failing check linked.

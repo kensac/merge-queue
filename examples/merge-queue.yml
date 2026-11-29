@@ -60,21 +60,27 @@ jobs:
          contains(github.event.pull_request.labels.*.name, 'ready-to-merge') ||
          contains(github.event.pull_request.labels.*.name, 'ready-to-merge:hotfix')))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # Main, whatever the event: the queue's code and configuration are
-          # always the merged ones.
-          ref: ${{ github.event.repository.default_branch }}
+          # Main for every event but a dispatch, so the queue's code and
+          # configuration are the merged ones. A dispatch runs the code on the
+          # branch it names, which is how a change to the queue is tried
+          # against GitHub before it merges; only writers can dispatch.
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.event.repository.default_branch }}
           # Batches need history to find merge bases; blobs are fetched as
           # the squash merges need them.
           fetch-depth: 0
           filter: blob:none
-          token: ${{ secrets.MERGE_QUEUE_TOKEN || github.token }}
+          # Batches are pushed with the workflow token; MERGE_QUEUE_TOKEN
+          # only opens their pull requests and cannot write contents.
+          token: ${{ github.token }}
       - name: Reconcile
         env:
           GITHUB_TOKEN: ${{ github.token }}
           MERGE_QUEUE_TOKEN: ${{ secrets.MERGE_QUEUE_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
-        run: python3 -m tools.merge_queue event $DRY_RUN
+        # Watches an in-flight batch for up to 50 minutes, leaving 10 of the
+        # job's 60 for the last reconcile and handing over to the next run.
+        run: python3 -m tools.merge_queue event --watch-minutes 50 $DRY_RUN

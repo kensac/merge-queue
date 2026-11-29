@@ -40,7 +40,7 @@ class Config:
     # Checks.
     check_sources: tuple[str, ...] = ("protection", "branch", "rulesets")
     fallback_checks: tuple[str, ...] = ()
-    dispatch_workflows: tuple[str, ...] = ("ci.yml", "gitleaks.yml")
+    check_workflows: tuple[str, ...] = ("ci.yml", "gitleaks.yml")
     after_land_workflows: tuple[str, ...] = ()
     # Admission.
     reject_patterns: tuple[str, ...] = field(default_factory=tuple)
@@ -80,7 +80,7 @@ def parse(data: dict) -> Config:
             "command_associations",
         },
         "capacity": {name for name in _REASONED} | {f"{name}_reason" for name in _REASONED},
-        "checks": {"sources", "fallback", "dispatch", "after_land_dispatch"},
+        "checks": {"sources", "fallback", "workflows", "after_land_dispatch"},
         "admission": {"reject_patterns"},
     }
     for section, keys in known.items():
@@ -123,7 +123,7 @@ def parse(data: dict) -> Config:
         max_batch_size=capacity.get("max_batch_size"),
         check_sources=tuple(checks.get("sources", defaults.check_sources)),
         fallback_checks=tuple(checks.get("fallback", ())),
-        dispatch_workflows=tuple(checks.get("dispatch", defaults.dispatch_workflows)),
+        check_workflows=tuple(checks.get("workflows", defaults.check_workflows)),
         after_land_workflows=tuple(checks.get("after_land_dispatch", ())),
         reject_patterns=tuple(admission.get("reject_patterns", ())),
     )
@@ -131,6 +131,6 @@ def parse(data: dict) -> Config:
         raise ConfigError("The queue and hotfix labels must differ")
     if not config.batch_branch_prefix or config.state_branch.startswith(config.batch_branch_prefix):
         raise ConfigError("The state branch must not look like a batch branch")
-    if not config.dispatch_workflows:
-        raise ConfigError("checks.dispatch must name the workflows that produce required checks")
+    if not config.check_workflows:
+        raise ConfigError("checks.workflows must name the workflows that produce required checks")
     return config

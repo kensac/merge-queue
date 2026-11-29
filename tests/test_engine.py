@@ -182,6 +182,20 @@ def test_a_green_first_batch_lands_and_its_entries_leave():
     assert state.entries == {} and state.batches == []
 
 
+def test_a_batch_formed_after_a_landing_builds_on_what_landed():
+    state = State()
+    enqueue(state, 1, 2)
+    state.entries[1].batch_limit = 1
+    obs = observe(pr(1), pr(2))
+    first = build_batch(state, obs)
+    assert first is not None and first.prs == [1]
+    obs.reports[first.id] = GREEN
+    engine.advance(state, obs, lambda b: True)
+    second = build_batch(state, obs)
+    assert second is not None and second.prs == [2]
+    assert second.base == first.head
+
+
 def test_a_refused_landing_keeps_the_batch():
     state = State()
     enqueue(state, 1)
@@ -407,8 +421,17 @@ def test_state_round_trips_through_json():
     enqueue(state, 1, 2)
     state.entries[1].batch_limit = 1
     build_batch(state, observe(pr(1), pr(2)))
-    state.batches[0].dispatched["ci.yml"] = 1
     assert State.from_json(state.to_json()) == state
+
+
+def test_state_written_by_an_older_version_still_loads():
+    state = State()
+    enqueue(state, 1)
+    build_batch(state, observe(pr(1)))
+    data = state.to_json()
+    data["batches"][0]["dispatched"] = {"ci.yml": 1}
+    data["entries"]["1"]["retired_field"] = True
+    assert State.from_json(data) == state
 
 
 def test_the_store_refuses_a_write_based_on_a_stale_read():

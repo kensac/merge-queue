@@ -69,17 +69,26 @@ class Plan:
     effects: list[str] = field(default_factory=list)
     writes: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # Batch branches still waiting for someone to open their pull request.
+    waiting: list[str] = field(default_factory=list)
 
 
 class Repo:
     """GitHub reads and writes the queue needs, for one repository."""
 
-    def __init__(self, api: GitHub, push_api: GitHub, config: Config, dry_run: bool) -> None:
+    def __init__(self, api: GitHub, pr_api: GitHub, config: Config, dry_run: bool) -> None:
         self.api = api
-        self.push_api = push_api
+        self.pr_api = pr_api
         self.config = config
         self.dry_run = dry_run
         self.plan = Plan()
+        # Whether batch pull requests can be opened with a token whose events
+        # start workflows (MERGE_QUEUE_TOKEN, or a person's token locally).
+        self.can_open_pull_requests = False
+        # Whether this run may move the base. Only on Actions, with the
+        # workflow token: it cannot bypass branch protection, so protection
+        # judges every landing. A person's token may be an admin's.
+        self.may_land = False
         # Dry run only: pull requests observed as if they carried the queue label.
         self.assume_labelled: frozenset[int] = frozenset()
 
@@ -260,7 +269,7 @@ class Repo:
             return config.concurrent_batches, "set in .github/merge-queue.toml"
         jobs = 0
         parts = []
-        for workflow in config.dispatch_workflows:
+        for workflow in config.check_workflows:
             runs = self.api.get(
                 self.api.repo(
                     f"/actions/workflows/{quote(workflow)}/runs"
@@ -306,16 +315,26 @@ class Repo:
         self.write(f"delete branch {branch}", delete)
 
     def land(self, batch: Batch) -> bool:
-        """Fast-forward the base branch to the batch head. Protection may refuse."""
+        """Fast-forward the base branch to the batch head. Protection may refuse.
+
+        Always with the workflow token, which cannot bypass protection, so a
+        landing happens only when the required checks passed on the batch's
+        pull request. Measured 2026-11-29: protection refuses a fast-forward
+        whose checks came from dispatched runs, and accepts it once the same
+        commit's pull_request checks pass.
+        """
         description = f"fast-forward {self.config.base} to {batch.head[:7]} (batch {batch.id})"
+        if not self.may_land:
+            log.info("%s: left to the run on Actions", description)
+            return False
         if self.dry_run:
             self.write(description, lambda: None)
             return False
         try:
             self.write(
                 description,
-                lambda: self.push_api.patch(
-                    self.push_api.repo(f"/git/refs/heads/{quote(self.config.base)}"),
+                lambda: self.api.patch(
+                    self.api.repo(f"/git/refs/heads/{quote(self.config.base)}"),
                     {"sha": batch.head, "force": False},
                 ),
             )
@@ -324,25 +343,50 @@ class Repo:
             return False
         return True
 
-    def ensure_dispatched(self, batch: Batch) -> None:
-        for workflow in self.config.dispatch_workflows:
-            runs = self.workflow_runs(workflow, batch.head)
-            expected = batch.dispatched.get(workflow, 0)
-            if len(runs) < expected:
-                continue  # dispatched, not visible yet
-            latest = max(runs, key=lambda run: run["created_at"], default=None)
-            if latest is not None and not (
-                latest["status"] == "completed" and latest["conclusion"] == "cancelled"
-            ):
-                continue
-            self.write(
-                f"dispatch {workflow} on {batch.branch}",
-                lambda workflow=workflow: self.api.post(
-                    self.api.repo(f"/actions/workflows/{quote(workflow)}/dispatches"),
-                    {"ref": batch.branch},
-                ),
+    def pull_request_of(self, batch: Batch) -> dict | None:
+        owner = self.api.repository.split("/")[0]
+        found = self.api.get(
+            self.api.repo(f"/pulls?state=open&head={quote(f'{owner}:{batch.branch}')}&per_page=1")
+        )
+        return found[0] if isinstance(found, list) and found else None
+
+    def ensure_pull_request(self, batch: Batch) -> str:
+        """Open the batch's pull request if it has none; return its URL, or "".
+
+        Branch protection counts required checks only from pull_request runs,
+        and a pull request opened with the workflow token starts no run, so it
+        is opened with MERGE_QUEUE_TOKEN. Without one the run says so and a
+        person opens it (`gh pr create --head <branch>`); everything else,
+        landing included, proceeds once it exists.
+        """
+        existing = self.pull_request_of(batch)
+        if existing:
+            return existing["html_url"]
+        if not self.can_open_pull_requests:
+            log.warning(
+                "batch %d needs a pull request from %s to start its checks: "
+                "set MERGE_QUEUE_TOKEN, or open it by hand",
+                batch.id,
+                batch.branch,
             )
-            batch.dispatched[workflow] = len(runs) + 1
+            self.plan.waiting.append(batch.branch)
+            return ""
+        listed = "\n".join(f"- #{number}: `{batch.commits[number][:7]}`" for number in batch.prs)
+        created = self.write(
+            f"open the pull request for {batch.branch}",
+            lambda: self.pr_api.post(
+                self.pr_api.repo("/pulls"),
+                {
+                    "title": f"Merge queue batch {batch.id}",
+                    "head": batch.branch,
+                    "base": self.config.base,
+                    "body": "Built by the merge queue (tools/merge_queue). One commit per pull "
+                    f"request, landed on {self.config.base} by fast-forward once the required "
+                    f"checks pass here:\n\n{listed}\n",
+                },
+            ),
+        )
+        return created["html_url"] if isinstance(created, dict) else ""
 
     def dispatch_after_land(self) -> None:
         for workflow in self.config.after_land_workflows:
@@ -527,7 +571,7 @@ def reconcile(ctx: RunContext, refresh: frozenset[int] = frozenset()) -> Plan:
             )
 
     for batch in state.batches:
-        repo.ensure_dispatched(batch)
+        repo.ensure_pull_request(batch)
 
     # GitHub's auto-merge would merge a queued pull request on its own the
     # moment it is mergeable, racing the batch it is in. The queue owns it now.

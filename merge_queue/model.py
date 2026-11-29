@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import enum
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 STATE_VERSION = 1
 
@@ -34,6 +34,10 @@ class Entry:
 class Batch:
     """Pull requests being tested together on one branch.
 
+    Each batch branch has a pull request into the base. Branch protection
+    counts required checks only from pull_request runs, so that pull request's
+    CI is what judges the batch, and what lets the fast-forward through.
+
     Batches form a chain: the first is built on main, each later one on the
     head of the one before it (a speculative batch). Landing the first moves
     main to its head, which is exactly the base of the second.
@@ -46,10 +50,6 @@ class Batch:
     prs: list[int]
     commits: dict[int, str]
     created_at: str
-    # Per workflow, how many runs on this head the queue expects to exist: the
-    # count it saw when it last dispatched, plus one. Fewer means the run it
-    # dispatched has not appeared yet, so it must not dispatch again.
-    dispatched: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -80,11 +80,13 @@ class State:
         return cls(
             version=STATE_VERSION,
             next_batch=int(data["next_batch"]),
-            entries={int(pr): Entry(**entry) for pr, entry in data["entries"].items()},
+            entries={
+                int(pr): Entry(**_known(Entry, entry)) for pr, entry in data["entries"].items()
+            },
             batches=[
                 Batch(
                     **{
-                        **batch,
+                        **_known(Batch, batch),
                         "prs": [int(pr) for pr in batch["prs"]],
                         "commits": {int(k): v for k, v in batch["commits"].items()},
                     }
@@ -92,6 +94,17 @@ class State:
                 for batch in data["batches"]
             ],
         )
+
+
+def _known(cls, data: dict) -> dict:
+    """The keys `cls` still has. A field a later version dropped is ignored.
+
+    The state outlives the code that wrote it: the run that replaced dispatched
+    CI with batch pull requests found batches carrying `dispatched` and could
+    not start (2026-11-29). Adding a field needs a default for the same reason.
+    """
+    names = {item.name for item in fields(cls)}
+    return {key: value for key, value in data.items() if key in names}
 
 
 class Verdict(enum.Enum):
@@ -154,8 +167,7 @@ class Reason(enum.Enum):
     ADMISSION = "its title or body failed an admission rule"
     CONFLICT = "it does not apply cleanly; rebase it onto main and label it again"
     WORKFLOW_CHANGE = (
-        "it changes .github/workflows, which the workflow token cannot push; "
-        "merge it directly, or set the MERGE_QUEUE_TOKEN secret"
+        "it changes .github/workflows, which the workflow token cannot push; merge it directly"
     )
     NO_CHANGES = "it has no changes left against main"
     FAILED_ALONE = "its batch failed and it failed again when tested on its own"

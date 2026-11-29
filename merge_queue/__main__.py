@@ -4,9 +4,9 @@
     python -m tools.merge_queue event             handle the Actions event, then reconcile
 
 Locally the token comes from `gh auth token`; on Actions from GITHUB_TOKEN.
-MERGE_QUEUE_TOKEN, when set, is used to push batches and move main: a token
-belonging to a person or an app can push workflow changes and its pushes start
-workflows, which the workflow token can do neither of.
+MERGE_QUEUE_TOKEN, when set, is used only to open each batch's pull request,
+because a pull request the workflow token opens starts no CI. Pushing batches
+and moving main stay with the workflow token, which branch protection judges.
 """
 
 from __future__ import annotations
@@ -17,11 +17,13 @@ import logging
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from tools.merge_queue import commands, gitops
 from tools.merge_queue import config as config_module
 from tools.merge_queue.github import GitHub, GitHubError
+from tools.merge_queue.model import Verdict
 from tools.merge_queue.runner import Repo, RunContext, reconcile
 from tools.merge_queue.store import BranchStore, Conflict
 
@@ -57,18 +59,23 @@ def build_context(dry_run: bool, config_path: Path) -> RunContext:
     token = _token()
     api = GitHub(token, repository)
     on_actions = os.environ.get("GITHUB_ACTIONS") == "true"
-    push_token = os.environ.get("MERGE_QUEUE_TOKEN")
-    # Off Actions the token is a person's, which can do both.
-    personal = bool(push_token) or not on_actions
-    push_api = GitHub(push_token, repository) if push_token else api
-    repo = Repo(api, push_api, config, dry_run)
+    # MERGE_QUEUE_TOKEN opens batch pull requests and nothing else: its events
+    # start workflows, which the workflow token's do not. It has no write
+    # access to contents, so it can never push to main. On Actions every push
+    # and every landing is the workflow token's. Off Actions the token is a
+    # person's, which opens pull requests and pushes, and never lands.
+    pr_token = os.environ.get("MERGE_QUEUE_TOKEN")
+    pr_api = GitHub(pr_token, repository) if pr_token else api
+    repo = Repo(api, pr_api, config, dry_run)
+    repo.can_open_pull_requests = bool(pr_token) or not on_actions
+    repo.may_land = on_actions
     return RunContext(
         config=config,
         repo=repo,
         store=BranchStore(api, config.state_branch, config.state_path),
         git=gitops.Git(Path.cwd()),
-        can_push_workflows=personal,
-        pushes_trigger_workflows=personal,
+        can_push_workflows=not on_actions,
+        pushes_trigger_workflows=not on_actions,
     )
 
 
@@ -127,6 +134,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N,N",
         help="with --dry-run: plan as if these pull requests carried the queue label",
     )
+    parser.add_argument(
+        "--watch-minutes",
+        type=float,
+        default=0,
+        help="keep reconciling while a batch is in flight, for up to this long",
+    )
     args = parser.parse_args(argv)
     if args.assume_labelled and not args.dry_run:
         parser.error("--assume-labelled only makes sense with --dry-run")
@@ -139,6 +152,58 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "event" and os.environ.get("GITHUB_EVENT_NAME") == "issue_comment":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         refresh = handle_comment(ctx, event)
+    status = run_once(ctx, refresh, args.dry_run)
+    if not args.watch_minutes or args.dry_run:
+        return status
+    deadline = time.monotonic() + args.watch_minutes * 60
+    while in_flight(ctx) and time.monotonic() < deadline:
+        wait_for_first_batch(ctx, deadline)
+        ctx = build_context(False, args.config)
+        status = max(status, run_once(ctx, frozenset(), False))
+    if in_flight(ctx) and ctx.repo.may_land:
+        # Hand the watch to a fresh run before this job's timeout. A dispatch
+        # made with the workflow token does start a run, unlike its pushes and
+        # pull requests, so the queue never depends on the schedule firing.
+        ctx.repo.write(
+            "dispatch the next merge queue run",
+            lambda: ctx.repo.api.post(
+                ctx.repo.api.repo("/actions/workflows/merge-queue.yml/dispatches"),
+                {"ref": ctx.config.base},
+            ),
+        )
+    return status
+
+
+# Polling while a batch is in flight. Thirty seconds between polls: each poll
+# is two API calls (the head's check runs and statuses), about 240 an hour,
+# well inside the workflow token's 1,000 requests an hour per repository with
+# room for the reconciles. A full reconcile at least every five minutes:
+# events that arrive meanwhile wait behind this run in its concurrency group,
+# and five minutes is the schedule's interval they would otherwise wait for.
+POLL_SECONDS = 30
+RECONCILE_SECONDS = 300
+
+
+def in_flight(ctx: RunContext) -> bool:
+    state, _ = ctx.store.load()
+    return bool(state.batches)
+
+
+def wait_for_first_batch(ctx: RunContext, deadline: float) -> None:
+    """Return when the first batch's checks finish, five minutes pass, or time runs out."""
+    state, _ = ctx.store.load()
+    if not state.batches:
+        return
+    head = state.batches[0].head
+    required = ctx.repo.required()
+    until = min(deadline, time.monotonic() + RECONCILE_SECONDS)
+    while time.monotonic() < until:
+        time.sleep(POLL_SECONDS)
+        if ctx.repo.report(head, required).verdict is not Verdict.PENDING:
+            return
+
+
+def run_once(ctx: RunContext, refresh: frozenset[int], dry_run: bool) -> int:
     try:
         plan = reconcile(ctx, refresh)
     except Conflict as error:
@@ -154,11 +219,13 @@ def main(argv: list[str] | None = None) -> int:
     print("Decisions:" if plan.effects else "Decisions: none")
     for line in plan.effects:
         print(f"  - {line}")
+    for branch in plan.waiting:
+        print(f"Waiting: {branch} needs a pull request into the base to start its checks")
     for line in plan.errors:
         print(f"Error: {line}")
     print("Writes:" if plan.writes else "Writes: none")
     for line in plan.writes:
-        print(f"  - {'would ' if args.dry_run else ''}{line}")
+        print(f"  - {'would ' if dry_run else ''}{line}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as handle:
@@ -167,6 +234,8 @@ def main(argv: list[str] | None = None) -> int:
             handle.write(f"Concurrent batches: {plan.capacity} ({plan.capacity_reason})\n\n")
             for line in plan.effects or ["no decisions"]:
                 handle.write(f"- {line}\n")
+            for branch in plan.waiting:
+                handle.write(f"\n**Waiting:** `{branch}` needs a pull request into the base\n")
             for line in plan.errors:
                 handle.write(f"\n**Error:** {line}\n")
     return 1 if plan.errors else 0

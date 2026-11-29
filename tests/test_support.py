@@ -21,8 +21,8 @@ REQUIRED = [RequiredCheck("check", 15368), RequiredCheck("scan")]
 def test_the_committed_configuration_loads():
     loaded = config.load(ROOT / ".github/merge-queue.toml")
     assert loaded.label == "ready-to-merge"
-    assert loaded.dispatch_workflows == ("ci.yml", "gitleaks.yml")
-    for workflow in loaded.dispatch_workflows + loaded.after_land_workflows:
+    assert loaded.check_workflows == ("ci.yml", "gitleaks.yml")
+    for workflow in loaded.check_workflows + loaded.after_land_workflows:
         assert (ROOT / ".github/workflows" / workflow).exists()
 
 
@@ -34,9 +34,9 @@ def test_the_workflow_filters_events_by_the_configured_labels():
     assert f"'{loaded.batch_branch_prefix}'" in workflow
 
 
-def test_every_dispatched_workflow_can_be_dispatched():
+def test_every_workflow_dispatched_after_landing_can_be_dispatched():
     loaded = config.load(ROOT / ".github/merge-queue.toml")
-    for workflow in loaded.dispatch_workflows + loaded.after_land_workflows:
+    for workflow in loaded.after_land_workflows:
         text = (ROOT / ".github/workflows" / workflow).read_text()
         assert re.search(r"^\s+workflow_dispatch:", text, re.M), workflow
 
@@ -56,7 +56,7 @@ def test_a_bounding_number_without_a_reason_is_refused():
         {"queue": {"label": "same", "hotfix_label": "same"}},
         {"capacity": {"runner_concurrency": 0, "runner_concurrency_reason": "x"}},
         {"admission": {"reject_patterns": ["("]}},
-        {"checks": {"dispatch": []}},
+        {"checks": {"workflows": []}},
     ],
 )
 def test_malformed_configuration_is_refused(data):
