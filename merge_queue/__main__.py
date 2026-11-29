@@ -1,0 +1,172 @@
+"""Command line for the merge queue.
+
+    python -m tools.merge_queue run [--dry-run]   one reconcile run
+    python -m tools.merge_queue event             handle the Actions event, then reconcile
+
+Locally the token comes from `gh auth token`; on Actions from GITHUB_TOKEN.
+MERGE_QUEUE_TOKEN, when set, is used to push batches and move main: a token
+belonging to a person or an app can push workflow changes and its pushes start
+workflows, which the workflow token can do neither of.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from tools.merge_queue import commands, gitops
+from tools.merge_queue import config as config_module
+from tools.merge_queue.github import GitHub, GitHubError
+from tools.merge_queue.runner import Repo, RunContext, reconcile
+from tools.merge_queue.store import BranchStore, Conflict
+
+log = logging.getLogger("merge_queue")
+
+
+def _token() -> str:
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        return token
+    return subprocess.run(
+        ["gh", "auth", "token"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _repository() -> str:
+    if os.environ.get("GITHUB_REPOSITORY"):
+        return os.environ["GITHUB_REPOSITORY"]
+    return subprocess.run(
+        ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def build_context(dry_run: bool, config_path: Path) -> RunContext:
+    config = config_module.load(config_path)
+    repository = _repository()
+    token = _token()
+    api = GitHub(token, repository)
+    on_actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    push_token = os.environ.get("MERGE_QUEUE_TOKEN")
+    # Off Actions the token is a person's, which can do both.
+    personal = bool(push_token) or not on_actions
+    push_api = GitHub(push_token, repository) if push_token else api
+    repo = Repo(api, push_api, config, dry_run)
+    return RunContext(
+        config=config,
+        repo=repo,
+        store=BranchStore(api, config.state_branch, config.state_path),
+        git=gitops.Git(Path.cwd()),
+        can_push_workflows=personal,
+        pushes_trigger_workflows=personal,
+    )
+
+
+def handle_comment(ctx: RunContext, event: dict) -> frozenset[int]:
+    """Apply a /queue command from an issue_comment event, if it is one.
+
+    Returns the pull requests whose status comment should be rewritten.
+    """
+    issue = event.get("issue", {})
+    comment = event.get("comment", {})
+    if "pull_request" not in issue:
+        return frozenset()
+    try:
+        command = commands.parse(comment.get("body", ""))
+    except commands.UnknownCommand as error:
+        reply = str(error)
+        ctx.repo.write(
+            f"reply to an unknown command on #{issue['number']}",
+            lambda: ctx.repo.api.post(
+                ctx.repo.api.repo(f"/issues/{issue['number']}/comments"), {"body": reply}
+            ),
+        )
+        return frozenset()
+    if command is None:
+        return frozenset()
+    association = comment.get("author_association", "")
+    if not commands.authorised(association, ctx.config):
+        log.warning(
+            "ignoring /queue from %s (%s)", comment.get("user", {}).get("login"), association
+        )
+        return frozenset()
+    change = commands.label_change(command, ctx.config)
+    number = issue["number"]
+    ctx.repo.add_labels(number, change.add)
+    present = {label["name"] for label in issue.get("labels", [])}
+    ctx.repo.remove_labels(number, set(change.remove) & present)
+    ctx.repo.write(
+        f"acknowledge /queue {command.value} on #{number}",
+        lambda: ctx.repo.api.post(
+            ctx.repo.api.repo(f"/issues/comments/{comment['id']}/reactions"), {"content": "+1"}
+        ),
+    )
+    return frozenset({number}) if command is commands.Command.STATUS else frozenset()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m tools.merge_queue")
+    parser.add_argument("action", choices=["run", "event"])
+    parser.add_argument(
+        "--dry-run", action="store_true", help="log every write instead of making it"
+    )
+    parser.add_argument("--config", type=Path, default=config_module.DEFAULT_PATH)
+    parser.add_argument(
+        "--assume-labelled",
+        default="",
+        metavar="N,N",
+        help="with --dry-run: plan as if these pull requests carried the queue label",
+    )
+    args = parser.parse_args(argv)
+    if args.assume_labelled and not args.dry_run:
+        parser.error("--assume-labelled only makes sense with --dry-run")
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    ctx = build_context(args.dry_run, args.config)
+    ctx.repo.assume_labelled = frozenset(
+        int(n) for n in args.assume_labelled.split(",") if n.strip()
+    )
+    refresh: frozenset[int] = frozenset()
+    if args.action == "event" and os.environ.get("GITHUB_EVENT_NAME") == "issue_comment":
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        refresh = handle_comment(ctx, event)
+    try:
+        plan = reconcile(ctx, refresh)
+    except Conflict as error:
+        # Another run saved first. Everything this run did is idempotent; the
+        # next run reconciles from the state that won.
+        log.warning("state changed under this run, leaving it to the next: %s", error)
+        return 0
+    except GitHubError as error:
+        log.error("%s", error)
+        return 1
+    print(f"Required checks: {', '.join(plan.required)}")
+    print(f"Concurrent batches: {plan.capacity} ({plan.capacity_reason})")
+    print("Decisions:" if plan.effects else "Decisions: none")
+    for line in plan.effects:
+        print(f"  - {line}")
+    print("Writes:" if plan.writes else "Writes: none")
+    for line in plan.writes:
+        print(f"  - {'would ' if args.dry_run else ''}{line}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as handle:
+            handle.write("## Merge queue\n\n")
+            handle.write(f"Required checks: {', '.join(plan.required)}\n\n")
+            handle.write(f"Concurrent batches: {plan.capacity} ({plan.capacity_reason})\n\n")
+            for line in plan.effects or ["no decisions"]:
+                handle.write(f"- {line}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

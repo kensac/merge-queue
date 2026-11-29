@@ -1,0 +1,80 @@
+# The merge queue (tools/merge_queue). Every trigger runs the same reconcile:
+# the events only decide when, so a missed event costs latency, never
+# correctness, and the schedule bounds that latency.
+name: Merge queue
+
+on:
+  # pull_request_target runs this workflow as it is on main, with a token that
+  # can write. It never runs the pull request's code: the queue only merges
+  # its commits with git and pushes the result.
+  pull_request_target:
+    types: [labeled, unlabeled, synchronize, closed, converted_to_draft, ready_for_review, edited]
+  issue_comment:
+    types: [created]
+  # A batch's checks finishing is what lets it land; a pull request's own CI
+  # finishing is what makes a queued entry ready.
+  workflow_run:
+    workflows: [CI, gitleaks]
+    types: [completed]
+  # The safety net for any event GitHub did not deliver. Five minutes is the
+  # shortest interval GitHub schedules.
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Log every write instead of making it
+        type: boolean
+        default: false
+
+# One run at a time. Runs queue rather than cancel: a run in progress may be
+# landing a batch. GitHub keeps one pending run per group, which is enough,
+# since any run reconciles everything.
+concurrency:
+  group: merge-queue
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+  statuses: write
+  checks: read
+
+jobs:
+  reconcile:
+    # Skip events that cannot concern the queue before a runner is spent.
+    # The label names match .github/merge-queue.toml.
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+        (startsWith(github.event.workflow_run.head_branch, 'merge-queue/batch-') ||
+         (github.event.workflow_run.name == 'CI' && github.event.workflow_run.event == 'pull_request'))) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+        startsWith(github.event.comment.body, '/queue')) ||
+      (github.event_name == 'pull_request_target' &&
+        (((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+          startsWith(github.event.label.name, 'ready-to-merge')) ||
+         contains(github.event.pull_request.labels.*.name, 'ready-to-merge') ||
+         contains(github.event.pull_request.labels.*.name, 'ready-to-merge:hotfix')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Main, whatever the event: the queue's code and configuration are
+          # always the merged ones.
+          ref: ${{ github.event.repository.default_branch }}
+          # Batches need history to find merge bases; blobs are fetched as
+          # the squash merges need them.
+          fetch-depth: 0
+          filter: blob:none
+          token: ${{ secrets.MERGE_QUEUE_TOKEN || github.token }}
+      - name: Reconcile
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MERGE_QUEUE_TOKEN: ${{ secrets.MERGE_QUEUE_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: python3 -m tools.merge_queue event $DRY_RUN

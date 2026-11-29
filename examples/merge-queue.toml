@@ -1,0 +1,48 @@
+# Merge queue configuration, read by tools/merge_queue (config.py says what
+# each key means). A number that bounds the queue needs a `<key>_reason`
+# beside it, or the queue refuses to start.
+
+[queue]
+base = "main"
+# Also named in .github/workflows/merge-queue.yml, which filters events by them.
+label = "ready-to-merge"
+hotfix_label = "ready-to-merge:hotfix"
+batch_branch_prefix = "merge-queue/batch-"
+state_branch = "merge-queue/state"
+ordering = "priority-fifo"
+formation = "greedy"
+# Off: dropping a batch in flight discards the CI it has run, and a hotfix is
+# first in line for the next batch either way.
+hotfix_preempts = false
+# The working agreement merges with --delete-branch.
+delete_head_branch = true
+
+[capacity]
+runner_concurrency = 20
+runner_concurrency_reason = "GitHub-hosted runners for a public repository owned by a Free user account run at most 20 jobs at once"
+# concurrent_batches is measured each run: runner_concurrency over the jobs in
+# the latest successful run of each dispatch workflow on main.
+# max_batch_size is unset: bisection bounds what a failed batch costs.
+
+[checks]
+# Required checks are read from branch protection and rulesets, never listed
+# here. `fallback` would only apply if none of these could be read.
+sources = ["protection", "branch", "rulesets"]
+# The workflows that produce the required checks `check` (ci.yml) and `scan`
+# (gitleaks.yml). The queue dispatches them on each batch branch, because a
+# push made with the workflow token starts no workflow.
+dispatch = ["ci.yml", "gitleaks.yml"]
+# For the same reason the queue's own push to main does not start the image
+# build, so it dispatches it after landing (only when pushing with the
+# workflow token).
+after_land_dispatch = ["build-push-ghcr.yml"]
+
+[admission]
+# A pull request's title and body become its commit message on main, and
+# nothing in this repository may attribute an AI assistant (AGENTS.md).
+reject_patterns = [
+  "(?im)^co-authored-by:",
+  "(?i)generated with \\[?claude",
+  "(?i)claude\\.ai/code",
+  "(?i)\\bclaude code\\b",
+]
