@@ -154,6 +154,8 @@ def main(argv: list[str] | None = None) -> int:
     print("Decisions:" if plan.effects else "Decisions: none")
     for line in plan.effects:
         print(f"  - {line}")
+    for line in plan.errors:
+        print(f"Error: {line}")
     print("Writes:" if plan.writes else "Writes: none")
     for line in plan.writes:
         print(f"  - {'would ' if args.dry_run else ''}{line}")
@@ -165,7 +167,9 @@ def main(argv: list[str] | None = None) -> int:
             handle.write(f"Concurrent batches: {plan.capacity} ({plan.capacity_reason})\n\n")
             for line in plan.effects or ["no decisions"]:
                 handle.write(f"- {line}\n")
-    return 0
+            for line in plan.errors:
+                handle.write(f"\n**Error:** {line}\n")
+    return 1 if plan.errors else 0
 
 
 if __name__ == "__main__":

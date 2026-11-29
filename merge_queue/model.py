@@ -138,6 +138,8 @@ class PullRequest:
     head_repo: str | None
     checks: CheckReport
     url: str = ""
+    node_id: str = ""
+    auto_merge: bool = False
 
 
 class Reason(enum.Enum):

@@ -37,7 +37,8 @@ PAGE = 100
 
 _PR_FIELDS = """
 fragment pr on PullRequest {
-  number state isDraft baseRefName headRefName headRefOid title body url
+  id number state isDraft baseRefName headRefName headRefOid title body url
+  autoMergeRequest { enabledAt }
   author { login }
   headRepository { nameWithOwner }
   labels(first: 100) { nodes { name } }
@@ -67,6 +68,7 @@ class Plan:
     capacity_reason: str = ""
     effects: list[str] = field(default_factory=list)
     writes: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
 
 class Repo:
@@ -239,6 +241,8 @@ class Repo:
             head_repo=(node.get("headRepository") or {}).get("nameWithOwner"),
             checks=checks.evaluate(contexts, required),
             url=node["url"],
+            node_id=node["id"],
+            auto_merge=node.get("autoMergeRequest") is not None,
         )
 
     def workflow_runs(self, workflow: str, sha: str) -> list[dict]:
@@ -419,6 +423,16 @@ class Repo:
                 ),
             )
 
+    def disable_auto_merge(self, pr: PullRequest) -> None:
+        self.write(
+            f"turn off auto-merge on #{pr.number}",
+            lambda: self.api.graphql(
+                "mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id})"
+                " { clientMutationId } }",
+                {"id": pr.node_id},
+            ),
+        )
+
     def close(self, number: int) -> None:
         self.write(
             f"close #{number}",
@@ -493,9 +507,18 @@ def reconcile(ctx: RunContext, refresh: frozenset[int] = frozenset()) -> Plan:
         log.info(
             "building batch %d on %s: %s", batch_id, base[:7], ", ".join(f"#{n}" for n in numbers)
         )
-        result = gitops.build(ctx.git, base, candidates, can_push_workflows=ctx.can_push_workflows)
-        if result.commits:
-            repo.push(ctx.git, result.head, branch)
+        try:
+            result = gitops.build(
+                ctx.git, base, candidates, can_push_workflows=ctx.can_push_workflows
+            )
+            if result.commits:
+                repo.push(ctx.git, result.head, branch)
+        except gitops.GitError as error:
+            # The entries stay queued and the next run tries again; what this
+            # run already decided is still performed and saved below.
+            log.error("could not build or push batch %d: %s", batch_id, error)
+            plan.errors.append(f"batch {batch_id}: {error}")
+            break
         effects += engine.record_build(state, batch_id, branch, base, result, timestamp)
         if result.commits:
             formed.append(
@@ -506,6 +529,11 @@ def reconcile(ctx: RunContext, refresh: frozenset[int] = frozenset()) -> Plan:
     for batch in state.batches:
         repo.ensure_dispatched(batch)
 
+    # GitHub's auto-merge would merge a queued pull request on its own the
+    # moment it is mergeable, racing the batch it is in. The queue owns it now.
+    for number in sorted(state.entries):
+        if prs[number].auto_merge:
+            repo.disable_auto_merge(prs[number])
     perform(ctx, effects, prs)
     publish_views(ctx, state, observation, ordering, refresh)
     owned = {batch.branch for batch in state.batches}
