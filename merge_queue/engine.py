@@ -23,8 +23,8 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
-from tools.merge_queue.config import Config
-from tools.merge_queue.model import (
+from merge_queue.config import Config
+from merge_queue.model import (
     Batch,
     CheckReport,
     Entry,
@@ -33,7 +33,7 @@ from tools.merge_queue.model import (
     State,
     Verdict,
 )
-from tools.merge_queue.policy import FormationPolicy, OrderingPolicy
+from merge_queue.policy import FormationPolicy, OrderingPolicy
 
 # Effects -------------------------------------------------------------------
 

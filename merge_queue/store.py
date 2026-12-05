@@ -13,8 +13,8 @@ import base64
 import json
 from typing import Protocol
 
-from tools.merge_queue.github import GitHub, GitHubError, quote
-from tools.merge_queue.model import State
+from merge_queue.github import GitHub, GitHubError, quote
+from merge_queue.model import State
 
 
 class Conflict(RuntimeError):

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from tools.merge_queue.engine import Dequeued, Landed, View
-from tools.merge_queue.model import Batch
+from merge_queue.engine import Dequeued, Landed, View
+from merge_queue.model import Batch
 
 MARKER = "<!-- merge-queue-status -->"
 

@@ -1,20 +1,22 @@
-# The merge queue (tools/merge_queue). Every trigger runs the same reconcile:
+# Calls the merge queue (https://github.com/kensac/merge-queue). Copy to
+# .github/workflows/merge-queue.yml. Every trigger runs the same reconcile:
 # the events only decide when, so a missed event costs latency, never
 # correctness, and the schedule bounds that latency.
 name: Merge queue
 
 on:
-  # pull_request_target runs this workflow as it is on main, with a token that
-  # can write. It never runs the pull request's code: the queue only merges
-  # its commits with git and pushes the result.
+  # pull_request_target runs this workflow as it is on the base, with a token
+  # that can write. It never runs the pull request's code: the queue only
+  # merges its commits with git and pushes the result.
   pull_request_target:
     types: [labeled, unlabeled, synchronize, closed, converted_to_draft, ready_for_review, edited]
   issue_comment:
     types: [created]
   # A batch's checks finishing is what lets it land; a pull request's own CI
-  # finishing is what makes a queued entry ready.
+  # finishing is what makes a queued entry ready. Name the workflows that
+  # produce the required checks, as in [checks] workflows.
   workflow_run:
-    workflows: [CI, gitleaks]
+    workflows: [CI]
     types: [completed]
   # The safety net for any event GitHub did not deliver. Five minutes is the
   # shortest interval GitHub schedules.
@@ -45,7 +47,8 @@ permissions:
 jobs:
   reconcile:
     # Skip events that cannot concern the queue before a runner is spent.
-    # The label names match .github/merge-queue.toml.
+    # The label names and the batch prefix match .github/merge-queue.toml;
+    # the action checks that they do.
     if: >-
       github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
@@ -62,25 +65,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
-          # Main for every event but a dispatch, so the queue's code and
-          # configuration are the merged ones. A dispatch runs the code on the
-          # branch it names, which is how a change to the queue is tried
-          # against GitHub before it merges; only writers can dispatch.
+          # The base for every event but a dispatch, so the configuration is
+          # the merged one. A dispatch runs on the branch it names.
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.event.repository.default_branch }}
           # Batches need history to find merge bases; blobs are fetched as
           # the squash merges need them.
           fetch-depth: 0
           filter: blob:none
-          # Batches are pushed with the workflow token; MERGE_QUEUE_TOKEN
-          # only opens their pull requests and cannot write contents.
+          # Batches are pushed with the workflow token; the pull request
+          # token only opens their pull requests and cannot write contents.
           token: ${{ github.token }}
-      - name: Reconcile
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MERGE_QUEUE_TOKEN: ${{ secrets.MERGE_QUEUE_TOKEN }}
-          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
-        # Watches an in-flight batch for up to 50 minutes, leaving 10 of the
-        # job's 60 for the last reconcile and handing over to the next run.
-        run: python3 -m tools.merge_queue event --watch-minutes 50 $DRY_RUN
+      - uses: kensac/merge-queue@v1
+        with:
+          pull-request-token: ${{ secrets.MERGE_QUEUE_TOKEN }}
+          dry-run: ${{ inputs.dry_run || false }}
+          # Watches an in-flight batch for up to 50 minutes, leaving 10 of the
+          # job's 60 for the last reconcile and handing over to the next run.
+          watch-minutes: 50

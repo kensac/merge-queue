@@ -1,0 +1,39 @@
+# The action runs merge_queue from its own checkout on the runner's system
+# Python with the standard library only, so nothing here is installed. This
+# file configures the checks the queue's own CI runs.
+
+[project]
+name = "merge-queue"
+version = "1.0.0"
+description = "A merge queue for GitHub repositories that cannot use GitHub's own"
+license = "MIT"
+# tomllib.
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+# Chosen for defect-finding, not style.
+select = ["E4", "E7", "E9", "F", "I", "B", "S", "SIM", "PIE", "RUF", "PLW", "UP"]
+ignore = [
+    # asserts are invariant checks, not validation of untrusted input.
+    "S101",
+    # Assigning a lambda is how the effect tables read most clearly.
+    "E731",
+    # Nested ifs here read as "guard, then condition".
+    "SIM102",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# The tests build git repositories with literal commands.
+"tests/*" = ["S603", "S607", "PLW1510"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

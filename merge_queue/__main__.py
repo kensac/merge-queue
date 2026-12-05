@@ -1,7 +1,7 @@
 """Command line for the merge queue.
 
-    python -m tools.merge_queue run [--dry-run]   one reconcile run
-    python -m tools.merge_queue event             handle the Actions event, then reconcile
+    python -m merge_queue run [--dry-run]   one reconcile run
+    python -m merge_queue event             handle the Actions event, then reconcile
 
 Locally the token comes from `gh auth token`; on Actions from GITHUB_TOKEN.
 MERGE_QUEUE_TOKEN, when set, is used only to open each batch's pull request,
@@ -20,12 +20,12 @@ import sys
 import time
 from pathlib import Path
 
-from tools.merge_queue import commands, gitops
-from tools.merge_queue import config as config_module
-from tools.merge_queue.github import GitHub, GitHubError
-from tools.merge_queue.model import Verdict
-from tools.merge_queue.runner import Repo, RunContext, reconcile
-from tools.merge_queue.store import BranchStore, Conflict
+from merge_queue import commands, gitops, setup
+from merge_queue import config as config_module
+from merge_queue.github import GitHub, GitHubError
+from merge_queue.model import Verdict
+from merge_queue.runner import Repo, RunContext, reconcile
+from merge_queue.store import BranchStore, Conflict
 
 log = logging.getLogger("merge_queue")
 
@@ -122,8 +122,8 @@ def handle_comment(ctx: RunContext, event: dict) -> frozenset[int]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m tools.merge_queue")
-    parser.add_argument("action", choices=["run", "event"])
+    parser = argparse.ArgumentParser(prog="python -m merge_queue")
+    parser.add_argument("action", choices=["run", "event", "check-setup"])
     parser.add_argument(
         "--dry-run", action="store_true", help="log every write instead of making it"
     )
@@ -144,6 +144,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.assume_labelled and not args.dry_run:
         parser.error("--assume-labelled only makes sense with --dry-run")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    if args.action == "check-setup":
+        return check_setup(args.config)
     ctx = build_context(args.dry_run, args.config)
     ctx.repo.assume_labelled = frozenset(
         int(n) for n in args.assume_labelled.split(",") if n.strip()
@@ -164,14 +166,31 @@ def main(argv: list[str] | None = None) -> int:
         # Hand the watch to a fresh run before this job's timeout. A dispatch
         # made with the workflow token does start a run, unlike its pushes and
         # pull requests, so the queue never depends on the schedule firing.
+        workflow = setup.calling_workflow(Path.cwd())
+        if workflow is None:
+            log.error("cannot tell which workflow to dispatch: GITHUB_WORKFLOW_REF is not set")
+            return 1
         ctx.repo.write(
-            "dispatch the next merge queue run",
+            f"dispatch the next merge queue run of {workflow.name}",
             lambda: ctx.repo.api.post(
-                ctx.repo.api.repo("/actions/workflows/merge-queue.yml/dispatches"),
+                ctx.repo.api.repo(f"/actions/workflows/{workflow.name}/dispatches"),
                 {"ref": ctx.config.base},
             ),
         )
     return status
+
+
+def check_setup(config_path: Path) -> int:
+    root = Path.cwd()
+    try:
+        config = config_module.load(root / config_path)
+    except (OSError, config_module.ConfigError) as error:
+        print(f"Error: {config_path}: {error}")
+        return 1
+    found = setup.problems(root, config, setup.calling_workflow(root))
+    for line in found:
+        print(f"Error: {line}")
+    return 1 if found else 0
 
 
 # Polling while a batch is in flight. Thirty seconds between polls: each poll

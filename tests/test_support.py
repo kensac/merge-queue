@@ -2,49 +2,96 @@
 
 from __future__ import annotations
 
-import re
 import subprocess
 from pathlib import Path
 
 import pytest
-from tools.merge_queue import checks, commands, config, gitops
-from tools.merge_queue.checks import Context, DiscoveryError, RequiredCheck
-from tools.merge_queue.model import Reason, Verdict
+
+from merge_queue import checks, commands, config, gitops, setup
+from merge_queue.checks import Context, DiscoveryError, RequiredCheck
+from merge_queue.model import Reason, Verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = [RequiredCheck("check", 15368), RequiredCheck("scan")]
+# The one section every configuration needs.
+CHECKS = {"checks": {"workflows": ["ci.yml"]}}
 
 
 # configuration --------------------------------------------------------------
 
 
-def test_the_committed_configuration_loads():
-    loaded = config.load(ROOT / ".github/merge-queue.toml")
-    assert loaded.label == "ready-to-merge"
-    assert loaded.check_workflows == ("ci.yml", "gitleaks.yml")
-    for workflow in loaded.check_workflows + loaded.after_land_workflows:
-        assert (ROOT / ".github/workflows" / workflow).exists()
+def _repository(tmp_path, workflows):
+    for name, text in workflows.items():
+        path = tmp_path / ".github/workflows" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return tmp_path
 
 
-def test_the_workflow_filters_events_by_the_configured_labels():
-    loaded = config.load(ROOT / ".github/merge-queue.toml")
-    workflow = (ROOT / ".github/workflows/merge-queue.yml").read_text()
-    for label in loaded.labels:
-        assert f"'{label}'" in workflow
-    assert f"'{loaded.batch_branch_prefix}'" in workflow
+def _caller():
+    return (ROOT / "examples/merge-queue.yml").read_text()
 
 
-def test_every_workflow_dispatched_after_landing_can_be_dispatched():
-    loaded = config.load(ROOT / ".github/merge-queue.toml")
-    for workflow in loaded.after_land_workflows:
-        text = (ROOT / ".github/workflows" / workflow).read_text()
-        assert re.search(r"^\s+workflow_dispatch:", text, re.M), workflow
+def test_the_example_configuration_and_workflow_are_a_working_setup(tmp_path):
+    loaded = config.load(ROOT / "examples/merge-queue.toml")
+    root = _repository(
+        tmp_path,
+        {
+            "merge-queue.yml": _caller(),
+            **{name: "on: pull_request\n" for name in loaded.check_workflows},
+        },
+    )
+    assert setup.problems(root, loaded, root / ".github/workflows/merge-queue.yml") == []
+
+
+def test_a_configured_workflow_that_does_not_exist_is_a_problem(tmp_path):
+    loaded = config.parse({"checks": {"workflows": ["ci.yml", "scan.yml"]}})
+    root = _repository(tmp_path, {"ci.yml": "on: pull_request\n"})
+    assert setup.problems(root, loaded, None) == [
+        ".github/workflows/scan.yml is named in the configuration and does not exist"
+    ]
+
+
+def test_a_workflow_dispatched_after_landing_must_be_dispatchable(tmp_path):
+    loaded = config.parse(
+        {"checks": {"workflows": ["ci.yml"], "after_land_dispatch": ["build.yml", "deploy.yml"]}}
+    )
+    root = _repository(
+        tmp_path,
+        {
+            "ci.yml": "on: pull_request\n",
+            "build.yml": "on:\n  push:\n",
+            "deploy.yml": "on:\n  workflow_dispatch:\n",
+        },
+    )
+    assert setup.problems(root, loaded, None) == [
+        ".github/workflows/build.yml is dispatched after landing and has no workflow_dispatch"
+    ]
+
+
+def test_the_calling_workflow_must_filter_by_the_configured_names(tmp_path):
+    loaded = config.parse({"queue": {"label": "queue-me"}, "checks": {"workflows": ["ci.yml"]}})
+    root = _repository(tmp_path, {"ci.yml": "", "merge-queue.yml": _caller()})
+    assert setup.problems(root, loaded, root / ".github/workflows/merge-queue.yml") == [
+        ".github/workflows/merge-queue.yml does not filter events by 'queue-me'"
+    ]
+
+
+def test_the_calling_workflow_is_read_from_the_workflow_ref(tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF", "owner/repo/.github/workflows/queue.yml@refs/heads/main"
+    )
+    assert setup.calling_workflow(tmp_path) == tmp_path / ".github/workflows/queue.yml"
+    monkeypatch.delenv("GITHUB_WORKFLOW_REF")
+    assert setup.calling_workflow(tmp_path) is None
 
 
 def test_a_bounding_number_without_a_reason_is_refused():
     with pytest.raises(config.ConfigError, match="max_batch_size_reason"):
-        config.parse({"capacity": {"max_batch_size": 4}})
-    parsed = config.parse({"capacity": {"max_batch_size": 4, "max_batch_size_reason": "why"}})
+        config.parse({"capacity": {"max_batch_size": 4}, **CHECKS})
+    parsed = config.parse(
+        {"capacity": {"max_batch_size": 4, "max_batch_size_reason": "why"}, **CHECKS}
+    )
     assert parsed.max_batch_size == 4
 
 
@@ -61,7 +108,11 @@ def test_a_bounding_number_without_a_reason_is_refused():
 )
 def test_malformed_configuration_is_refused(data):
     with pytest.raises(config.ConfigError):
-        config.parse(data)
+        config.parse({**CHECKS, **data})
+
+
+def test_the_smallest_configuration_names_its_check_workflows():
+    assert config.parse(CHECKS).check_workflows == ("ci.yml",)
 
 
 # commands -------------------------------------------------------------------

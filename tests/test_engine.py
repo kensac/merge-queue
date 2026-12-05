@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import pytest
-from tools.merge_queue import engine
-from tools.merge_queue.config import Config
-from tools.merge_queue.engine import (
+
+from merge_queue import engine
+from merge_queue.config import Config
+from merge_queue.engine import (
     BatchDropped,
     BuildResult,
     Dequeued,
@@ -13,7 +14,7 @@ from tools.merge_queue.engine import (
     Landed,
     Observation,
 )
-from tools.merge_queue.model import (
+from merge_queue.model import (
     CheckReport,
     Entry,
     PullRequest,
@@ -21,8 +22,8 @@ from tools.merge_queue.model import (
     State,
     Verdict,
 )
-from tools.merge_queue.policy import get_formation, get_ordering
-from tools.merge_queue.store import Conflict, MemoryStore
+from merge_queue.policy import get_formation, get_ordering
+from merge_queue.store import Conflict, MemoryStore
 
 CONFIG = Config(reject_patterns=("(?im)^co-authored-by:",))
 GREEN = CheckReport(Verdict.SUCCESS)

@@ -1,14 +1,14 @@
 """A merge queue for a repository that cannot use GitHub's own.
 
-GitHub's merge queue needs an organisation-owned repository; this one is owned
-by a user account, and its branch protection requires every pull request to be
-up to date with main before it merges. With many open pull requests, each merge
-sent every other one back to rebase and rerun the whole CI. The queue replaces
-that loop: a pull request is labelled, and the queue tests it together with
-the others on top of main and lands them all at once.
+GitHub's merge queue needs an organisation-owned repository. A repository
+owned by a user account whose branch protection requires every pull request to
+be up to date with main has no queue: with many open pull requests, each merge
+sends every other one back to rebase and rerun the whole CI. This queue
+replaces that loop: a pull request is labelled, and the queue tests it together
+with the others on top of main and lands them all at once. It runs as a
+GitHub Action in the repository it merges for (README.md says how to call it).
 
-How it works, end to end (docs/agents/working-agreement.md has the agent-facing
-summary):
+How it works, end to end:
 
 - **Intent lives in labels.** The queue label enqueues a pull request, the
   hotfix label enqueues it at the front, and removing the label dequeues it.
@@ -30,12 +30,12 @@ summary):
   in halves until a single one fails on its own, which is removed with the
   failing check linked.
 - **Policies are pluggable** (`policy.py`): ordering and batch formation are
-  chosen by name in `.github/merge-queue.toml`.
+  chosen by name in the repository's `.github/merge-queue.toml`.
 
 The engine is pure: it turns the state and what GitHub reports into a new
 state and a list of effects. `runner.py` performs the effects, or only logs
 them in a dry run.
 
-Runs on the runner's system Python (3.12 on ubuntu-latest) with the standard
-library only, so the workflow needs no dependency install.
+Runs on the runner's system Python (3.11 or later; 3.12 on ubuntu-latest)
+with the standard library only, so the action needs no dependency install.
 """

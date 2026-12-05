@@ -14,7 +14,7 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass
 
-from tools.merge_queue.config import Config
+from merge_queue.config import Config
 
 
 class Command(enum.Enum):

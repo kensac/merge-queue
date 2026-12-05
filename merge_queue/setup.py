@@ -1,0 +1,49 @@
+"""Whether the repository calling the queue is wired up the way the queue needs.
+
+The configuration names workflows and labels that live in the calling
+repository, where nothing else checks them: a workflow renamed in
+`[checks] workflows` leaves every batch waiting on checks that never run, and
+a label the calling workflow does not filter on is never seen. The action
+runs this before every reconcile, so a mismatch fails the run that would
+otherwise have waited on it silently.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+from merge_queue.config import Config
+
+WORKFLOWS = Path(".github/workflows")
+
+
+def calling_workflow(root: Path) -> Path | None:
+    """The workflow file running the queue on Actions, from GITHUB_WORKFLOW_REF
+    (`owner/repo/.github/workflows/<file>@<ref>`), or None off Actions."""
+    ref = os.environ.get("GITHUB_WORKFLOW_REF", "")
+    match = re.search(r"/(\.github/workflows/[^@]+)@", ref)
+    return root / match.group(1) if match else None
+
+
+def problems(root: Path, config: Config, workflow: Path | None) -> list[str]:
+    """What is wrong with the calling repository's setup; empty when nothing is."""
+    found: list[str] = []
+    for name in config.check_workflows + config.after_land_workflows:
+        if not (root / WORKFLOWS / name).exists():
+            found.append(f"{WORKFLOWS / name} is named in the configuration and does not exist")
+    for name in config.after_land_workflows:
+        path = root / WORKFLOWS / name
+        if path.exists() and not re.search(r"^\s+workflow_dispatch:", path.read_text(), re.M):
+            found.append(
+                f"{WORKFLOWS / name} is dispatched after landing and has no workflow_dispatch"
+            )
+    if workflow is not None and workflow.exists():
+        text = workflow.read_text()
+        # The calling workflow filters events before a runner is spent, by
+        # these names, quoted as YAML strings.
+        for name in (*config.labels, config.batch_branch_prefix):
+            if f"'{name}'" not in text:
+                found.append(f"{workflow.relative_to(root)} does not filter events by '{name}'")
+    return found

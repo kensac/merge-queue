@@ -1,10 +1,12 @@
-# Merge queue configuration, read by tools/merge_queue (config.py says what
-# each key means). A number that bounds the queue needs a `<key>_reason`
-# beside it, or the queue refuses to start.
+# Merge queue configuration: copy to .github/merge-queue.toml in the
+# repository the queue merges for. merge_queue/config.py says what each key
+# means. A number that bounds the queue needs a `<key>_reason` beside it, or
+# the queue refuses to start.
 
 [queue]
 base = "main"
-# Also named in .github/workflows/merge-queue.yml, which filters events by them.
+# Also named in the calling workflow (examples/merge-queue.yml), which filters
+# events by them. The action checks that it does.
 label = "ready-to-merge"
 hotfix_label = "ready-to-merge:hotfix"
 batch_branch_prefix = "merge-queue/batch-"
@@ -14,34 +16,29 @@ formation = "greedy"
 # Off: dropping a batch in flight discards the CI it has run, and a hotfix is
 # first in line for the next batch either way.
 hotfix_preempts = false
-# The working agreement merges with --delete-branch.
 delete_head_branch = true
 
 [capacity]
 runner_concurrency = 20
 runner_concurrency_reason = "GitHub-hosted runners for a public repository owned by a Free user account run at most 20 jobs at once"
 # concurrent_batches is measured each run: runner_concurrency over the jobs in
-# the latest successful run of each [checks] workflow on main.
+# the latest successful run of each [checks] workflow on the base.
 # max_batch_size is unset: bisection bounds what a failed batch costs.
 
 [checks]
 # Required checks are read from branch protection and rulesets, never listed
 # here. `fallback` would only apply if none of these could be read.
 sources = ["protection", "branch", "rulesets"]
-# The workflows that produce the required checks `check` (ci.yml) and `scan`
-# (gitleaks.yml). They run on each batch's pull request; the jobs in their
-# latest runs on main are what one batch costs in runner slots.
-workflows = ["ci.yml", "gitleaks.yml"]
-# A fast-forward made with the workflow token starts no workflow, so the
-# queue dispatches the image build after landing.
-after_land_dispatch = ["build-push-ghcr.yml"]
+# The workflows that produce the required checks. They run on each batch's
+# pull request; the jobs in their latest runs on the base are what one batch
+# costs in runner slots.
+workflows = ["ci.yml"]
+# A fast-forward made with the workflow token starts no workflow, so name
+# here any workflow that must run on the base after a landing (an image build,
+# a deploy). Each needs a workflow_dispatch trigger.
+# after_land_dispatch = ["build.yml"]
 
 [admission]
-# A pull request's title and body become its commit message on main, and
-# nothing in this repository may attribute an AI assistant (AGENTS.md).
-reject_patterns = [
-  "(?im)^co-authored-by:",
-  "(?i)generated with \\[?claude",
-  "(?i)claude\\.ai/code",
-  "(?i)\\bclaude code\\b",
-]
+# A pull request's title and body become its commit message on the base.
+# Refuse one that matches any of these (Python regular expressions).
+# reject_patterns = ["(?im)^co-authored-by:"]

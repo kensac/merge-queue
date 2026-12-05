@@ -1,4 +1,4 @@
-"""The queue's configuration, read from `.github/merge-queue.toml`.
+"""The queue's configuration, read from the repository's `.github/merge-queue.toml`.
 
 Every knob that bounds the queue's behaviour must either be measured at run
 time or carry a stated reason in the file. A number with no reason beside it
@@ -40,7 +40,9 @@ class Config:
     # Checks.
     check_sources: tuple[str, ...] = ("protection", "branch", "rulesets")
     fallback_checks: tuple[str, ...] = ()
-    check_workflows: tuple[str, ...] = ("ci.yml", "gitleaks.yml")
+    # The workflows that produce the required checks. No default: they are
+    # the repository's own, and a batch is judged by nothing else.
+    check_workflows: tuple[str, ...] = ()
     after_land_workflows: tuple[str, ...] = ()
     # Admission.
     reject_patterns: tuple[str, ...] = field(default_factory=tuple)

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
-from tools.merge_queue.model import Entry
+from merge_queue.model import Entry
 
 
 class OrderingPolicy(Protocol):

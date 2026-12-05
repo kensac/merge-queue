@@ -21,14 +21,14 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from tools.merge_queue import checks, engine, gitops, status
-from tools.merge_queue.checks import Context, RequiredCheck
-from tools.merge_queue.config import Config
-from tools.merge_queue.engine import BatchDropped, Dequeued, Enqueued, Landed, Observation
-from tools.merge_queue.github import GitHub, GitHubError, quote
-from tools.merge_queue.model import Batch, CheckReport, PullRequest, State
-from tools.merge_queue.policy import get_formation, get_ordering
-from tools.merge_queue.store import Store
+from merge_queue import checks, engine, gitops, status
+from merge_queue.checks import Context, RequiredCheck
+from merge_queue.config import Config
+from merge_queue.engine import BatchDropped, Dequeued, Enqueued, Landed, Observation
+from merge_queue.github import GitHub, GitHubError, quote
+from merge_queue.model import Batch, CheckReport, PullRequest, State
+from merge_queue.policy import get_formation, get_ordering
+from merge_queue.store import Store
 
 log = logging.getLogger(__name__)
 
@@ -380,7 +380,8 @@ class Repo:
                     "title": f"Merge queue batch {batch.id}",
                     "head": batch.branch,
                     "base": self.config.base,
-                    "body": "Built by the merge queue (tools/merge_queue). One commit per pull "
+                    "body": "Built by the merge queue (https://github.com/kensac/merge-queue). "
+                    "One commit per pull "
                     f"request, landed on {self.config.base} by fast-forward once the required "
                     f"checks pass here:\n\n{listed}\n",
                 },

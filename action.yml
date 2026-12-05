@@ -1,0 +1,56 @@
+name: Merge queue for user-owned repositories
+description: >-
+  Tests labelled pull requests together on top of the base branch and lands
+  them by fast-forward, for repositories that cannot use GitHub's own merge
+  queue.
+branding:
+  icon: git-merge
+  color: green
+
+inputs:
+  github-token:
+    description: >-
+      Pushes batches and fast-forwards the base. The workflow token, so branch
+      protection judges every landing.
+    default: ${{ github.token }}
+  pull-request-token:
+    description: >-
+      Opens each batch's pull request, and nothing else. A pull request the
+      workflow token opens starts no CI, so without this token the run log
+      says which batch needs a pull request opened by hand. A fine-grained
+      token with pull requests write and no contents access is enough.
+    default: ''
+  config:
+    description: The queue's configuration, relative to the checkout.
+    default: .github/merge-queue.toml
+  watch-minutes:
+    description: Keep reconciling while a batch is in flight, for up to this long.
+    default: '0'
+  dry-run:
+    description: Log every write instead of making it.
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # The calling repository's checkout is the working directory: the queue
+    # reads its configuration there and builds batches in it.
+    - name: Check the setup
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}
+        CONFIG: ${{ inputs.config }}
+      run: python3 -m merge_queue check-setup --config "$CONFIG"
+    - name: Reconcile
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        MERGE_QUEUE_TOKEN: ${{ inputs.pull-request-token }}
+        CONFIG: ${{ inputs.config }}
+        WATCH_MINUTES: ${{ inputs.watch-minutes }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        args=(event --config "$CONFIG" --watch-minutes "$WATCH_MINUTES")
+        if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+        python3 -m merge_queue "${args[@]}"

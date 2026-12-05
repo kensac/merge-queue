@@ -13,7 +13,7 @@ import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from tools.merge_queue.model import CheckReport, Verdict
+from merge_queue.model import CheckReport, Verdict
 
 log = logging.getLogger(__name__)
 

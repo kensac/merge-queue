@@ -20,8 +20,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.merge_queue.engine import BuildResult
-from tools.merge_queue.model import Reason
+from merge_queue.engine import BuildResult
+from merge_queue.model import Reason
 
 log = logging.getLogger(__name__)
 
