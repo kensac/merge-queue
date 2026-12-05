@@ -34,13 +34,14 @@ runs:
   using: composite
   steps:
     # The calling repository's checkout is the working directory: the queue
-    # reads its configuration there and builds batches in it.
+    # reads its configuration there and builds batches in it. -P keeps that
+    # directory off sys.path, so nothing in it can stand in for the queue.
     - name: Check the setup
       shell: bash
       env:
         PYTHONPATH: ${{ github.action_path }}
         CONFIG: ${{ inputs.config }}
-      run: python3 -m merge_queue check-setup --config "$CONFIG"
+      run: python3 -P -m merge_queue check-setup --config "$CONFIG"
     - name: Reconcile
       shell: bash
       env:
@@ -53,4 +54,4 @@ runs:
       run: |
         args=(event --config "$CONFIG" --watch-minutes "$WATCH_MINUTES")
         if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
-        python3 -m merge_queue "${args[@]}"
+        python3 -P -m merge_queue "${args[@]}"

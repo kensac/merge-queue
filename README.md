@@ -57,10 +57,17 @@ system Python with the standard library only.
 Before every reconcile the action checks that the configuration and the
 calling workflow agree (named workflows exist, workflows dispatched after a
 landing can be dispatched, the calling workflow filters by the configured
-labels), and fails the run if they do not.
+labels and can be dispatched for the watch hand-over), and fails the run if
+they do not. Run the same check in your CI so a pull request that breaks the
+wiring fails before it lands:
+
+```
+GITHUB_WORKFLOW_REF=owner/repo/.github/workflows/merge-queue.yml@ci \
+  PYTHONPATH=/path/to/merge-queue python3 -P -m merge_queue check-setup
+```
 
 Pin the action by commit, as for any action:
-`uses: kensac/merge-queue@<sha> # v1.0.0`.
+`uses: kensac/merge-queue@<sha> # v1.1.0`.
 
 ### Inputs
 

@@ -27,6 +27,19 @@ def calling_workflow(root: Path) -> Path | None:
     return root / match.group(1) if match else None
 
 
+# `workflow_dispatch` as a trigger in any of the forms `on:` takes: a mapping
+# key, a block or flow list item, or the bare value.
+_DISPATCHABLE = re.compile(
+    r"""^\s*["']?on["']?\s*:\s*(?:workflow_dispatch\s*$|\[[^\]]*\bworkflow_dispatch\b)"""
+    r"""|^\s+(?:-\s*)?workflow_dispatch\s*(?::|$)""",
+    re.M,
+)
+
+
+def dispatchable(text: str) -> bool:
+    return bool(_DISPATCHABLE.search(text))
+
+
 def problems(root: Path, config: Config, workflow: Path | None) -> list[str]:
     """What is wrong with the calling repository's setup; empty when nothing is."""
     found: list[str] = []
@@ -35,12 +48,15 @@ def problems(root: Path, config: Config, workflow: Path | None) -> list[str]:
             found.append(f"{WORKFLOWS / name} is named in the configuration and does not exist")
     for name in config.after_land_workflows:
         path = root / WORKFLOWS / name
-        if path.exists() and not re.search(r"^\s+workflow_dispatch:", path.read_text(), re.M):
+        if path.exists() and not dispatchable(path.read_text()):
             found.append(
                 f"{WORKFLOWS / name} is dispatched after landing and has no workflow_dispatch"
             )
     if workflow is not None and workflow.exists():
         text = workflow.read_text()
+        # A run watching a batch hands over to a fresh run by dispatching it.
+        if not dispatchable(text):
+            found.append(f"{workflow.relative_to(root)} has no workflow_dispatch to hand over to")
         # The calling workflow filters events before a runner is spent, by
         # these names, quoted as YAML strings.
         for name in (*config.labels, config.batch_branch_prefix):

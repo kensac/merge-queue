@@ -157,7 +157,7 @@ def _squash_all(
             # that applies to the base alone only conflicts with pull
             # requests ahead of it, and needs a rebase once those land.
             alone = git.ok("merge-tree", "--write-tree", base, candidate.head)
-            where = "pull requests ahead of it in this batch" if alone else "main"
+            where = "pull requests ahead of it in this batch" if alone else "the base branch"
             skipped[candidate.number] = (
                 Reason.CONFLICT,
                 f"conflicts with {where} in {files}",

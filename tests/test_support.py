@@ -77,6 +77,31 @@ def test_the_calling_workflow_must_filter_by_the_configured_names(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("on:\n  workflow_dispatch:\n", True),
+        ("on:\n  workflow_dispatch:\n    inputs: {}\n", True),
+        ("on: [push, workflow_dispatch]\n", True),
+        ("on: workflow_dispatch\n", True),
+        ("'on':\n  - push\n  - workflow_dispatch\n", True),
+        ("on:\n  push:\n", False),
+        ("on: [push]\n# workflow_dispatch: later\n", False),
+    ],
+)
+def test_every_form_of_a_dispatch_trigger_is_recognised(text, expected):
+    assert setup.dispatchable(text) is expected
+
+
+def test_the_calling_workflow_must_be_dispatchable_to_hand_over(tmp_path):
+    loaded = config.parse(CHECKS)
+    caller = _caller().replace("  workflow_dispatch:\n", "")
+    root = _repository(tmp_path, {"ci.yml": "", "merge-queue.yml": caller})
+    assert setup.problems(root, loaded, root / ".github/workflows/merge-queue.yml") == [
+        ".github/workflows/merge-queue.yml has no workflow_dispatch to hand over to"
+    ]
+
+
 def test_the_calling_workflow_is_read_from_the_workflow_ref(tmp_path, monkeypatch):
     monkeypatch.setenv(
         "GITHUB_WORKFLOW_REF", "owner/repo/.github/workflows/queue.yml@refs/heads/main"
@@ -366,7 +391,7 @@ def test_a_conflict_with_main_itself_says_so(remote):
     result = gitops.build(
         gitops.Git(clone), first.head, [candidate(3, heads)], can_push_workflows=False
     )
-    assert result.skipped[3] == (Reason.CONFLICT, "conflicts with main in shared.txt")
+    assert result.skipped[3] == (Reason.CONFLICT, "conflicts with the base branch in shared.txt")
 
 
 def test_a_workflow_change_needs_a_token_that_can_push_it(remote):
