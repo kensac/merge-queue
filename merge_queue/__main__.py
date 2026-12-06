@@ -1,7 +1,9 @@
 """Command line for the merge queue.
 
     python -m merge_queue run [--dry-run]   one reconcile run
-    python -m merge_queue event             handle the Actions event, then reconcile
+    python -m merge_queue event             reconcile for an Actions event
+    python -m merge_queue command           apply the /queue command in an issue_comment event
+    python -m merge_queue check-setup       check the calling repository's wiring
 
 Locally the token comes from `gh auth token`; on Actions from GITHUB_TOKEN.
 MERGE_QUEUE_TOKEN, when set, is used only to open each batch's pull request,
@@ -24,7 +26,7 @@ from merge_queue import commands, gitops, setup
 from merge_queue import config as config_module
 from merge_queue.github import GitHub, GitHubError
 from merge_queue.model import Verdict
-from merge_queue.runner import Repo, RunContext, reconcile
+from merge_queue.runner import Repo, RunContext, reconcile, refresh_status
 from merge_queue.store import BranchStore, Conflict
 
 log = logging.getLogger("merge_queue")
@@ -79,51 +81,84 @@ def build_context(dry_run: bool, config_path: Path) -> RunContext:
     )
 
 
-def handle_comment(ctx: RunContext, event: dict) -> frozenset[int]:
-    """Apply a /queue command from an issue_comment event, if it is one.
+def handle_command(ctx: RunContext, event: dict, workflow: str | None) -> None:
+    """Apply the /queue command in an issue_comment event, if it is one.
 
-    Returns the pull requests whose status comment should be rewritten.
+    A command's intent is only in its event until it is a label, so this runs
+    in a job outside the queue's concurrency group, where GitHub keeps one
+    pending run and cancels the rest: a superseded run would lose it. Changing
+    a label needs no serialising, and once it is a label any reconcile sees
+    it. A label the workflow token changes starts no workflow, so a change
+    dispatches `workflow`, the calling one, to reconcile it now rather than at
+    the next scheduled run.
     """
     issue = event.get("issue", {})
     comment = event.get("comment", {})
     if "pull_request" not in issue:
-        return frozenset()
+        return
+    number = issue["number"]
     try:
         command = commands.parse(comment.get("body", ""))
     except commands.UnknownCommand as error:
         reply = str(error)
         ctx.repo.write(
-            f"reply to an unknown command on #{issue['number']}",
+            f"reply to an unknown command on #{number}",
             lambda: ctx.repo.api.post(
-                ctx.repo.api.repo(f"/issues/{issue['number']}/comments"), {"body": reply}
+                ctx.repo.api.repo(f"/issues/{number}/comments"), {"body": reply}
             ),
         )
-        return frozenset()
+        return
     if command is None:
-        return frozenset()
+        return
     association = comment.get("author_association", "")
     if not commands.authorised(association, ctx.config):
         log.warning(
             "ignoring /queue from %s (%s)", comment.get("user", {}).get("login"), association
         )
-        return frozenset()
+        return
     change = commands.label_change(command, ctx.config)
-    number = issue["number"]
+    # Adding a label it already has changes nothing, so the add is not
+    # filtered by the labels the event saw, which may be out of date.
+    remove = set(change.remove) & {label["name"] for label in issue.get("labels", [])}
     ctx.repo.add_labels(number, change.add)
-    present = {label["name"] for label in issue.get("labels", [])}
-    ctx.repo.remove_labels(number, set(change.remove) & present)
+    ctx.repo.remove_labels(number, remove)
+    if command is commands.Command.STATUS:
+        refresh_status(ctx, number)
     ctx.repo.write(
         f"acknowledge /queue {command.value} on #{number}",
         lambda: ctx.repo.api.post(
             ctx.repo.api.repo(f"/issues/comments/{comment['id']}/reactions"), {"content": "+1"}
         ),
     )
-    return frozenset({number}) if command is commands.Command.STATUS else frozenset()
+    if change.add or remove:
+        dispatch(ctx, workflow)
+
+
+def dispatch(ctx: RunContext, workflow: str | None) -> bool:
+    """Start a run of the calling workflow on the base. A dispatch made with
+    the workflow token starts a run, unlike its pushes, pull requests and
+    labels."""
+    if workflow is None:
+        log.error("cannot tell which workflow to dispatch: GITHUB_WORKFLOW_REF is not set")
+        return False
+    ctx.repo.write(
+        f"dispatch the next merge queue run of {workflow}",
+        lambda: ctx.repo.api.post(
+            ctx.repo.api.repo(f"/actions/workflows/{workflow}/dispatches"),
+            {"ref": ctx.config.base},
+        ),
+    )
+    return True
+
+
+def _workflow_name() -> str | None:
+    workflow = setup.calling_workflow(Path.cwd())
+    return workflow.name if workflow else None
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m merge_queue")
-    parser.add_argument("action", choices=["run", "event", "check-setup"])
+    parser.add_argument("action", choices=["run", "event", "command", "check-setup"])
     parser.add_argument(
         "--dry-run", action="store_true", help="log every write instead of making it"
     )
@@ -150,33 +185,36 @@ def main(argv: list[str] | None = None) -> int:
     ctx.repo.assume_labelled = frozenset(
         int(n) for n in args.assume_labelled.split(",") if n.strip()
     )
-    refresh: frozenset[int] = frozenset()
-    if args.action == "event" and os.environ.get("GITHUB_EVENT_NAME") == "issue_comment":
+    event_name = os.environ.get("GITHUB_EVENT_NAME")
+    if args.action == "command":
+        if event_name != "issue_comment":
+            log.error("command handles issue_comment events, not %s", event_name)
+            return 1
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-        refresh = handle_comment(ctx, event)
-    status = run_once(ctx, refresh, args.dry_run)
+        try:
+            handle_command(ctx, event, _workflow_name())
+        except GitHubError as error:
+            log.error("%s", error)
+            return 1
+        return 0
+    if args.action == "event" and event_name == "issue_comment":
+        log.warning(
+            "comment commands are applied by `command` in a job outside the queue's "
+            "concurrency group; this run only reconciles"
+        )
+    status = run_once(ctx, args.dry_run)
     if not args.watch_minutes or args.dry_run:
         return status
     deadline = time.monotonic() + args.watch_minutes * 60
     while in_flight(ctx) and time.monotonic() < deadline:
         wait_for_first_batch(ctx, deadline)
         ctx = build_context(False, args.config)
-        status = max(status, run_once(ctx, frozenset(), False))
+        status = max(status, run_once(ctx, False))
     if in_flight(ctx) and ctx.repo.may_land:
-        # Hand the watch to a fresh run before this job's timeout. A dispatch
-        # made with the workflow token does start a run, unlike its pushes and
-        # pull requests, so the queue never depends on the schedule firing.
-        workflow = setup.calling_workflow(Path.cwd())
-        if workflow is None:
-            log.error("cannot tell which workflow to dispatch: GITHUB_WORKFLOW_REF is not set")
+        # Hand the watch to a fresh run before this job's timeout, so the
+        # queue never depends on the schedule firing.
+        if not dispatch(ctx, _workflow_name()):
             return 1
-        ctx.repo.write(
-            f"dispatch the next merge queue run of {workflow.name}",
-            lambda: ctx.repo.api.post(
-                ctx.repo.api.repo(f"/actions/workflows/{workflow.name}/dispatches"),
-                {"ref": ctx.config.base},
-            ),
-        )
     return status
 
 
@@ -222,9 +260,9 @@ def wait_for_first_batch(ctx: RunContext, deadline: float) -> None:
             return
 
 
-def run_once(ctx: RunContext, refresh: frozenset[int], dry_run: bool) -> int:
+def run_once(ctx: RunContext, dry_run: bool) -> int:
     try:
-        plan = reconcile(ctx, refresh)
+        plan = reconcile(ctx)
     except Conflict as error:
         # Another run saved first. Everything this run did is idempotent; the
         # next run reconciles from the state that won.

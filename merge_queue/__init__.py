@@ -14,6 +14,10 @@ How it works, end to end:
   hotfix label enqueues it at the front, and removing the label dequeues it.
   Comment commands (`/queue`, `/queue hotfix`, `/queue dequeue`) only change
   those labels, so there is one source of truth for what someone asked for.
+  They are applied in a job outside the queue's concurrency group (`command`
+  mode), because GitHub cancels all but one pending run in a group and a
+  command is only in its event until it is a label; the label change then
+  dispatches a reconcile.
 - **Progress lives in a state file** on its own branch (`store.py`), written
   with compare-and-swap. Everything else is read back from GitHub on every
   run, so a crashed run loses nothing: the next one reconciles.
