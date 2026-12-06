@@ -510,8 +510,8 @@ class RunContext:
     pushes_trigger_workflows: bool
 
 
-def reconcile(ctx: RunContext, refresh: frozenset[int] = frozenset()) -> Plan:
-    """One run. `refresh` names pull requests whose status is rewritten even if unchanged."""
+def reconcile(ctx: RunContext) -> Plan:
+    """One run."""
     config, repo = ctx.config, ctx.repo
     ordering = get_ordering(config.ordering)
     formation = get_formation(config.formation)
@@ -580,7 +580,7 @@ def reconcile(ctx: RunContext, refresh: frozenset[int] = frozenset()) -> Plan:
         if prs[number].auto_merge:
             repo.disable_auto_merge(prs[number])
     perform(ctx, effects, prs)
-    publish_views(ctx, state, observation, ordering, refresh)
+    publish_views(ctx, state, observation, ordering)
     owned = {batch.branch for batch in state.batches}
     for branch in repo.batch_branches():
         if branch not in owned:
@@ -638,24 +638,57 @@ def perform(ctx: RunContext, effects: list[engine.Effect], prs: dict[int, PullRe
         repo.dispatch_after_land()
 
 
-def publish_views(
-    ctx: RunContext, state: State, observation: Observation, ordering, refresh: frozenset[int]
-) -> None:
+def publish_views(ctx: RunContext, state: State, observation: Observation, ordering) -> None:
     repo = ctx.repo
     for number, view in engine.views(state, observation, ordering).items():
         entry = state.entries[number]
-        runs = {}
-        if view.batch is not None:
-            report = observation.reports.get(view.batch.id)
-            if report and report.urls:
-                runs[view.batch.id] = next(iter(report.urls.values()))
-        body = status.queued(view, repo.api.repository, runs, ctx.config.label)
+        body = _status_body(ctx, view, observation)
         digest = hashlib.sha256(body.encode()).hexdigest()[:16]
-        if digest == entry.status_digest and number not in refresh:
+        if digest == entry.status_digest:
             continue
         entry.comment_id = repo.comment(number, entry.comment_id, body)
         repo.commit_status(entry.head, "pending", view.summary)
         entry.status_digest = digest
+
+
+def refresh_status(ctx: RunContext, number: int) -> bool:
+    """Rewrite one pull request's status comment from the saved state and what
+    GitHub reports now, without reconciling. False if it is not queued.
+
+    It reads the state and never writes it, so it runs outside the queue's
+    concurrency group and is never superseded there. The next reconcile still
+    compares against the digest it saved last and rewrites the comment
+    whenever what it finds differs from that.
+    """
+    repo = ctx.repo
+    state, _ = ctx.store.load()
+    if number not in state.entries:
+        return False
+    required = repo.required()
+    batch = state.batch_of(number)
+    observation = Observation(
+        prs=repo.pull_requests({number}, required),
+        main="",
+        reports={batch.id: repo.report(batch.head, required)} if batch else {},
+    )
+    if number not in observation.prs:
+        return False
+    view = engine.view(state, observation, get_ordering(ctx.config.ordering), number)
+    if view is None:
+        return False
+    entry = state.entries[number]
+    repo.comment(number, entry.comment_id, _status_body(ctx, view, observation))
+    repo.commit_status(entry.head, "pending", view.summary)
+    return True
+
+
+def _status_body(ctx: RunContext, view: engine.View, observation: Observation) -> str:
+    runs = {}
+    if view.batch is not None:
+        report = observation.reports.get(view.batch.id)
+        if report and report.urls:
+            runs[view.batch.id] = next(iter(report.urls.values()))
+    return status.queued(view, ctx.repo.api.repository, runs, ctx.config.label)
 
 
 def describe(effect: engine.Effect) -> str:

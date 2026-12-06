@@ -5,8 +5,9 @@
     /queue dequeue    leave the queue (removes both labels); `remove` also works
     /queue status     refresh the status comment
 
-Labels stay the single source of truth: a command only changes labels, and the
-run that handled it then reconciles like any other.
+Labels stay the single source of truth: a command only changes labels, outside
+the queue's concurrency group, and the reconcile it dispatches then handles the
+labels like any other.
 """
 
 from __future__ import annotations

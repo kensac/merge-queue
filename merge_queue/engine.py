@@ -364,22 +364,35 @@ def serving_order(state: State, ordering: OrderingPolicy) -> list[int]:
 
 def views(state: State, observation: Observation, ordering: OrderingPolicy) -> dict[int, View]:
     order = serving_order(state, ordering)
-    result = {}
-    for position, number in enumerate(order, start=1):
-        batch = state.batch_of(number)
-        pr = observation.prs[number]
-        if batch is not None:
-            report = observation.reports.get(batch.id)
-            state_text = report.describe() if report else "starting checks"
-            summary = f"Testing in batch {batch.id} ({state_text})"
-            result[number] = View(position, len(order), summary, batch, None)
-        elif pr.checks.verdict is Verdict.SUCCESS:
-            summary = f"Queued, position {position} of {len(order)}"
-            result[number] = View(position, len(order), summary, None, None)
-        else:
-            summary = f"Queued, position {position} of {len(order)}; this PR's own checks are {pr.checks.describe()}"
-            result[number] = View(position, len(order), summary, None, pr.checks)
-    return result
+    return {number: _view(state, observation, order, number) for number in order}
+
+
+def view(
+    state: State, observation: Observation, ordering: OrderingPolicy, number: int
+) -> View | None:
+    """One pull request's view, or None if it is not queued. `observation`
+    needs only that pull request and its batch's report."""
+    order = serving_order(state, ordering)
+    return _view(state, observation, order, number) if number in order else None
+
+
+def _view(state: State, observation: Observation, order: list[int], number: int) -> View:
+    position = order.index(number) + 1
+    batch = state.batch_of(number)
+    pr = observation.prs[number]
+    if batch is not None:
+        report = observation.reports.get(batch.id)
+        state_text = report.describe() if report else "starting checks"
+        summary = f"Testing in batch {batch.id} ({state_text})"
+        return View(position, len(order), summary, batch, None)
+    if pr.checks.verdict is Verdict.SUCCESS:
+        summary = f"Queued, position {position} of {len(order)}"
+        return View(position, len(order), summary, None, None)
+    summary = (
+        f"Queued, position {position} of {len(order)}; "
+        f"this PR's own checks are {pr.checks.describe()}"
+    )
+    return View(position, len(order), summary, None, pr.checks)
 
 
 def queued_numbers(state: State) -> Iterable[int]:

@@ -40,6 +40,21 @@ def dispatchable(text: str) -> bool:
     return bool(_DISPATCHABLE.search(text))
 
 
+# `issue_comment` as a trigger, in the same forms.
+_COMMENTS = re.compile(
+    r"""^\s*["']?on["']?\s*:\s*(?:issue_comment\s*$|\[[^\]]*\bissue_comment\b)"""
+    r"""|^\s+(?:-\s*)?issue_comment\s*(?::|$)""",
+    re.M,
+)
+# A step running the action in command mode.
+_COMMAND_MODE = re.compile(r"""^\s+mode\s*:\s*["']?command["']?\s*(?:#.*)?$""", re.M)
+
+
+def handles_commands(text: str) -> bool:
+    """Whether a workflow that receives comments applies them in command mode."""
+    return not _COMMENTS.search(text) or bool(_COMMAND_MODE.search(text))
+
+
 def problems(root: Path, config: Config, workflow: Path | None) -> list[str]:
     """What is wrong with the calling repository's setup; empty when nothing is."""
     found: list[str] = []
@@ -59,6 +74,13 @@ def problems(root: Path, config: Config, workflow: Path | None) -> list[str]:
             found.append(f"{workflow.relative_to(root)} has no workflow_dispatch to hand over to")
         # The calling workflow filters events before a runner is spent, by
         # these names, quoted as YAML strings.
+        # Comment commands are applied in command mode, outside the
+        # concurrency group, or a superseded run loses them.
+        if not handles_commands(text):
+            found.append(
+                f"{workflow.relative_to(root)} triggers on issue_comment and runs no step "
+                "with `mode: command` to apply comment commands"
+            )
         for name in (*config.labels, config.batch_branch_prefix):
             if f"'{name}'" not in text:
                 found.append(f"{workflow.relative_to(root)} does not filter events by '{name}'")

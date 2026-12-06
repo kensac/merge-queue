@@ -1,7 +1,8 @@
 # Calls the merge queue (https://github.com/kensac/merge-queue). Copy to
 # .github/workflows/merge-queue.yml. Every trigger runs the same reconcile:
 # the events only decide when, so a missed event costs latency, never
-# correctness, and the schedule bounds that latency.
+# correctness, and the schedule bounds that latency. A /queue comment is the
+# one event that carries intent, so its own job turns it into a label first.
 name: Merge queue
 
 on:
@@ -29,13 +30,6 @@ on:
         type: boolean
         default: false
 
-# One run at a time. Runs queue rather than cancel: a run in progress may be
-# landing a batch. GitHub keeps one pending run per group, which is enough,
-# since any run reconciles everything.
-concurrency:
-  group: merge-queue
-  cancel-in-progress: false
-
 permissions:
   contents: write
   pull-requests: write
@@ -45,23 +39,55 @@ permissions:
   checks: read
 
 jobs:
+  command:
+    # A /queue comment becomes a label change here, outside the queue's
+    # concurrency group: GitHub keeps one pending run per group and cancels
+    # the others, and the comment's intent is only in its event until it is
+    # a label. Labels need no serialising. The change then dispatches a
+    # reconcile, since a label the workflow token sets starts no workflow.
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/queue')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      actions: write
+      statuses: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Only the configuration is read.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github
+      - uses: kensac/merge-queue@<commit> # v1.2.0
+        with:
+          mode: command
+
   reconcile:
     # Skip events that cannot concern the queue before a runner is spent.
     # The label names and the batch prefix match .github/merge-queue.toml;
-    # the action checks that they do.
+    # the action checks that they do. Comments are the command job's.
     if: >-
       github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' &&
         (startsWith(github.event.workflow_run.head_branch, 'merge-queue/batch-') ||
          (github.event.workflow_run.name == 'CI' && github.event.workflow_run.event == 'pull_request'))) ||
-      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
-        startsWith(github.event.comment.body, '/queue')) ||
       (github.event_name == 'pull_request_target' &&
         (((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
           startsWith(github.event.label.name, 'ready-to-merge')) ||
          contains(github.event.pull_request.labels.*.name, 'ready-to-merge') ||
          contains(github.event.pull_request.labels.*.name, 'ready-to-merge:hotfix')))
+    # One run at a time. Runs queue rather than cancel: a run in progress may
+    # be landing a batch. GitHub keeps one pending run per group, which is
+    # enough, since any run reconciles everything the labels say.
+    concurrency:
+      group: merge-queue
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -78,7 +104,7 @@ jobs:
           # token only opens their pull requests and cannot write contents.
           token: ${{ github.token }}
       # Pin by commit, with the release in a comment.
-      - uses: kensac/merge-queue@<commit> # v1.1.0
+      - uses: kensac/merge-queue@<commit> # v1.2.0
         with:
           pull-request-token: ${{ secrets.MERGE_QUEUE_TOKEN }}
           dry-run: ${{ inputs.dry_run || false }}

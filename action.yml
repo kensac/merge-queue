@@ -8,6 +8,14 @@ branding:
   color: green
 
 inputs:
+  mode:
+    description: >-
+      `reconcile` runs the queue, in a job in the queue's concurrency group.
+      `command` applies the /queue comment command of an issue_comment event
+      and nothing else, in a job outside that group: GitHub keeps one pending
+      run per group and cancels the others, and a command's intent is lost if
+      its run is cancelled before it becomes a label.
+    default: reconcile
   github-token:
     description: >-
       Pushes batches and fast-forwards the base. The workflow token, so branch
@@ -33,16 +41,26 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check the mode
+      if: inputs.mode != 'reconcile' && inputs.mode != 'command'
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        echo "Error: mode is \"$MODE\"; use reconcile or command"
+        exit 1
     # The calling repository's checkout is the working directory: the queue
     # reads its configuration there and builds batches in it. -P keeps that
     # directory off sys.path, so nothing in it can stand in for the queue.
     - name: Check the setup
+      if: inputs.mode == 'reconcile'
       shell: bash
       env:
         PYTHONPATH: ${{ github.action_path }}
         CONFIG: ${{ inputs.config }}
       run: python3 -P -m merge_queue check-setup --config "$CONFIG"
     - name: Reconcile
+      if: inputs.mode == 'reconcile'
       shell: bash
       env:
         PYTHONPATH: ${{ github.action_path }}
@@ -53,5 +71,17 @@ runs:
         DRY_RUN: ${{ inputs.dry-run }}
       run: |
         args=(event --config "$CONFIG" --watch-minutes "$WATCH_MINUTES")
+        if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+        python3 -P -m merge_queue "${args[@]}"
+    - name: Apply the comment command
+      if: inputs.mode == 'command'
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        CONFIG: ${{ inputs.config }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        args=(command --config "$CONFIG")
         if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
         python3 -P -m merge_queue "${args[@]}"

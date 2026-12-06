@@ -17,8 +17,10 @@ system Python with the standard library only.
 
 - **Intent lives in labels.** The queue label enqueues a pull request, the
   hotfix label enqueues it at the front, and removing the label dequeues it.
-  Comment commands (`/queue`, `/queue hotfix`, `/queue dequeue`,
-  `/queue status`) only change those labels.
+  Comment commands (`/queue`, `/queue hotfix`, `/queue dequeue`) only change
+  those labels, in a job of their own outside the queue's concurrency group,
+  so a cancelled pending run never loses one; `/queue status` rewrites the
+  status comment there too.
 - **A batch is a branch** built from the base with one squashed commit per pull
   request (its title and number as the subject, its body as the message), with
   a pull request into the base named "Merge queue batch N" whose CI judges it.
@@ -47,7 +49,11 @@ system Python with the standard library only.
 2. Copy [`examples/merge-queue.yml`](examples/merge-queue.yml) to
    `.github/workflows/merge-queue.yml`. Its `workflow_run` trigger names the
    same workflows, and its `if:` filters events by the labels and batch prefix
-   in the configuration.
+   in the configuration. It has two jobs: `command` applies /queue comments
+   with `mode: command`, and `reconcile` runs the queue in the `merge-queue`
+   concurrency group. Keep comments out of that group: GitHub keeps one
+   pending run per group and cancels the rest, and a comment's intent is only
+   in its event until it is a label.
 3. Optionally add a `MERGE_QUEUE_TOKEN` secret: a fine-grained token with pull
    requests write and no contents access. It opens each batch's pull request,
    because a pull request the workflow token opens starts no CI. Without it
@@ -57,7 +63,8 @@ system Python with the standard library only.
 Before every reconcile the action checks that the configuration and the
 calling workflow agree (named workflows exist, workflows dispatched after a
 landing can be dispatched, the calling workflow filters by the configured
-labels and can be dispatched for the watch hand-over), and fails the run if
+labels, can be dispatched for the watch hand-over, and applies comment
+commands with `mode: command` if it receives comments), and fails the run if
 they do not. Run the same check in your CI so a pull request that breaks the
 wiring fails before it lands:
 
@@ -67,12 +74,13 @@ GITHUB_WORKFLOW_REF=owner/repo/.github/workflows/merge-queue.yml@ci \
 ```
 
 Pin the action by commit, as for any action:
-`uses: kensac/merge-queue@<sha> # v1.1.0`.
+`uses: kensac/merge-queue@<sha> # v1.2.0`.
 
 ### Inputs
 
 | input | default | |
 |---|---|---|
+| `mode` | `reconcile` | `reconcile` runs the queue; `command` applies the /queue command of an issue_comment event, then dispatches the calling workflow if a label changed |
 | `github-token` | `github.token` | pushes batches and fast-forwards the base |
 | `pull-request-token` | empty | opens batch pull requests only |
 | `config` | `.github/merge-queue.toml` | relative to the checkout |
