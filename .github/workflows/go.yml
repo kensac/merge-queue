@@ -134,7 +134,8 @@ jobs:
         shell: bash
         env:
           BIN: ${{ steps.install.outputs.bin }}
-        run: CGO_ENABLED=0 go build -trimpath -o "$BIN" ./cmd/merge-queue
+          VERSION: ${{ steps.install.outputs.version }}
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$VERSION" -o "$BIN" ./cmd/merge-queue
       - name: Run it
         shell: bash
         env:

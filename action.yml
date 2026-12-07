@@ -71,7 +71,8 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
         BIN: ${{ steps.install.outputs.bin }}
-      run: CGO_ENABLED=0 go build -C "$ACTION_PATH" -trimpath -o "$BIN" ./cmd/merge-queue
+        VERSION: ${{ steps.install.outputs.version }}
+      run: CGO_ENABLED=0 go build -C "$ACTION_PATH" -trimpath -ldflags "-X main.version=$VERSION" -o "$BIN" ./cmd/merge-queue
     # The calling repository's checkout is the working directory: the queue
     # reads its configuration there and builds batches in it.
     - name: Check the setup
