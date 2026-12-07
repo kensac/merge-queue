@@ -1,0 +1,319 @@
+# Design
+
+This document defines the merge queue's domain: each concept once, with the
+one word used for it everywhere (code, logs, status comments, configuration
+and README). If a word here and a word in the code disagree, the code is
+wrong.
+
+Concepts marked *(planned)* are designed here so the model has room for them,
+and are built in later releases.
+
+## The model at a glance
+
+```mermaid
+flowchart LR
+    PR[Pull request] -- queue label --> E[Entry<br/>queued]
+    E -- own checks passed,<br/>capacity free --> B[Batch<br/>building]
+    B -- batch branch pushed,<br/>batch pull request opened --> T[Batch<br/>testing]
+    T -- every CheckRequirement passed --> L[Landing:<br/>base fast-forwards<br/>to the candidate commit]
+    T -- a CheckRequirement failed --> S[Bisection:<br/>entries requeued<br/>with a size limit]
+    S --> E
+    T -- an entry departs, or<br/>the base moves --> X[Batch abandoned:<br/>entries requeued]
+    X --> E
+    E -- label removed, closed,<br/>new push --> W[Withdrawal]
+    E -- own checks failed,<br/>conflict, failed alone --> V[Eviction]
+```
+
+## Glossary
+
+### Where things happen
+
+**Repository.** The GitHub repository the queue lands pull requests into.
+
+**Base branch.** The branch the queue lands on (`[queue] base`, usually
+`main`). Its newest commit is the **base head**.
+
+**Pull request.** GitHub's pull request, identified by its
+`PullRequestNumber`. Its newest commit is its **head commit**, on its **head
+branch**.
+
+**Queue.** Everything the queue holds for one base branch: its entries and
+its batches. There is one queue per configuration.
+
+**Lane** *(planned)*. An independent line of batches within the queue,
+chosen by the paths a pull request changes or a label. Batches in different
+lanes are built and tested in parallel. Every entry is in exactly one lane;
+without configured lanes, that is the `default` lane.
+
+### What is queued
+
+**Queue label.** The label that asks for a pull request to be queued
+(`[queue] label`). The **hotfix label** (`[queue] hotfix_label`) asks the
+same at a higher priority. Labels are the single source of truth for what
+someone asked for: comment commands only change labels.
+
+**Entry.** A pull request in the queue. It is pinned to its **queued head**,
+the head commit it had when it entered. If the pull request's head commit
+changes, the entry is withdrawn: what was approved is no longer what would
+land.
+
+**Priority.** An integer ordering entries: higher first, then first queued
+first. It comes from the pull request's labels (the hotfix label is 1, the
+queue label 0).
+
+**Stack** *(planned)*. A chain of pull requests, each based on the head
+branch of the one below. Queueing one queues the chain below it; they batch
+together and land in order.
+
+**Size limit.** The largest batch an entry may be tested in. Bisection sets
+it; it is otherwise unlimited (or `[capacity] max_batch_size`).
+
+### How entries are tested
+
+**Batch.** Entries tested together, identified by a `BatchID`. A batch is
+built on a **batch base** (the base head, or the candidate commit of the
+batch before it), as one **entry commit** per entry, in order. Its last
+commit is the batch's **candidate commit**: the commit the base branch
+fast-forwards to if the batch passes.
+
+**Batch branch.** The branch holding a batch's commits
+(`[queue] batch_branch_prefix` and the BatchID, e.g. `merge-queue/batch-7`).
+
+**Batch pull request.** The pull request from a batch branch into the base
+branch, titled "Merge queue batch N". Its CI judges the candidate commit:
+branch protection counts checks only from pull request workflow runs.
+
+**Speculative batch.** A batch built on another batch's candidate commit,
+tested while that batch is still testing. Landing the first moves the base
+head to exactly the second's batch base, so the second can land right after.
+
+**Capacity.** How many batches may be testing at once. Measured each
+reconcile from `[capacity] runner_concurrency` and the jobs one batch's CI
+takes, unless `[capacity] concurrent_batches` sets it.
+
+**Entry commit.** The commit one entry becomes in a batch: the change of its
+pull request squashed onto the batch so far, with the pull request's title
+and number as the subject and its body as the message.
+
+**Attempt.** One CI run of a batch's candidate commit. A rerun of the batch's
+workflow runs is a new attempt of the same batch; a rebuilt batch is a new
+batch.
+
+### How a commit is judged
+
+**Check.** One check run or commit status that GitHub reports on a commit,
+with a name, a state (passed, pending, failed or cancelled) and a link. A
+rerun produces a newer check of the same name, which replaces the older one.
+
+**CheckRequirement.** A check the base branch requires: a name, and the app
+that must report it when protection says so. Read each reconcile from branch
+protection and rulesets (`[checks] sources`); never empty.
+
+**Verdict.** What a commit's checks add up to against the
+CheckRequirements: **passed** (every requirement's newest check passed),
+**failed** (one failed), or **pending** (any missing, running or cancelled).
+A commit nobody has tested is pending, never passed.
+
+### How entries leave
+
+**Landing.** Fast-forwarding the base branch to a passed batch's candidate
+commit. Every entry in the batch lands at once.
+
+**Withdrawal.** An entry leaving because its pull request changed: its queue
+label was removed, it was closed, a new commit was pushed, it became a draft,
+or it was retargeted. Each has a `WithdrawalReason`.
+
+**Eviction.** An entry removed by the queue: its own checks failed, it broke
+an admission rule, it conflicts, it changes `.github/workflows`, it has no
+changes left, or it failed alone. Each has an `EvictionReason`. An evicted
+pull request loses its queue labels; to try again, fix it and label it again.
+
+**Bisection.** What follows a failed batch: the batch is abandoned and each
+of its entries gets a size limit of half the batch, so they are retested in
+halves until a failing entry is tested alone and evicted (`failed alone`).
+
+**Abandoned batch.** A batch dropped before it could land: an entry departed,
+the base branch moved outside the queue, the batch before it was abandoned or
+failed, or a hotfix preempted it. Its entries stay queued and its branch is
+deleted.
+
+**Freeze** *(planned)*. A pause on landing (or on testing too), with who
+froze it and why.
+
+### What a reconcile works with
+
+**Reconcile.** One invocation of the queue: read a snapshot, plan, execute.
+"Reconcile" always means this; a GitHub Actions run is a **workflow run**,
+and a check run is a **check**.
+
+**State.** What the queue persists between reconciles: entries, batches and
+the next BatchID. One JSON file on the **state branch**
+(`[queue] state_branch`), written last in each reconcile, by compare-and-swap
+on its blob, so two reconciles that read the same state cannot both write.
+
+**Snapshot.** What one reconcile reads from GitHub: the pull requests the
+state names or that carry a queue label, the base head, the
+CheckRequirements, each batch's verdict, which batch pull requests exist,
+and the capacity. Never persisted.
+
+**Plan.** What a reconcile decides from a state and a snapshot: an ordered
+list of actions and the next state. The core that makes it is pure.
+
+**Action.** One write to GitHub or git: push a batch branch, open a batch
+pull request, fast-forward the base branch, delete a branch, write a status
+comment, set a commit status, remove labels, close a pull request, turn off
+auto-merge, rerun a workflow run's failed jobs, dispatch a workflow.
+
+**Status comment.** The one comment the queue keeps on each pull request it
+holds, marked `<!-- merge-queue-status -->`: position, batch, CI link, or why
+the entry left. Rewritten only when its text changes.
+
+**Commit status.** The `merge-queue` commit status the queue sets on each
+entry's queued head: pending while queued, success when landed, failure when
+it departs.
+
+**Watch.** A reconcile that, while a batch is testing, polls the first
+batch's verdict and reconciles again when it settles, for up to
+`watch-minutes`, then **hands over** to a fresh reconcile by dispatching its
+own workflow.
+
+## Lifecycles
+
+### Entry
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: queue label, eligible
+    queued --> batched: chosen for a batch
+    batched --> testing: batch pushed
+    testing --> landed: landing
+    batched --> queued: batch abandoned
+    testing --> queued: batch abandoned, or bisection
+    queued --> withdrawn
+    batched --> withdrawn
+    testing --> withdrawn
+    queued --> evicted
+    batched --> evicted: conflict, workflow change, no changes
+    testing --> evicted: failed alone
+    landed --> [*]
+    withdrawn --> [*]
+    evicted --> [*]
+```
+
+Only `queued`, `batched` and `testing` entries are in the state; which of the
+three an entry is in follows from whether a batch holds it. A pull request
+that carries the queue label but is ineligible on arrival (a draft, the wrong
+base, failing own checks, an admission rule) is evicted without ever being
+queued.
+
+### Batch
+
+```mermaid
+stateDiagram-v2
+    [*] --> building: entries chosen
+    building --> testing: batch branch pushed
+    building --> [*]: no entry applied
+    testing --> passed: verdict passed
+    testing --> failed: verdict failed
+    testing --> testing: an attempt was cancelled, rerun
+    passed --> landing: first in its chain
+    landing --> landed: base fast-forwarded
+    landing --> passed: protection refused; retried next reconcile
+    failed --> bisecting: first in its chain
+    bisecting --> [*]: entries requeued with a size limit
+    testing --> abandoned
+    passed --> abandoned
+    abandoned --> [*]: entries requeued
+    landed --> [*]
+```
+
+A batch is in the state from `testing` until it lands, is bisected or is
+abandoned. `building` happens inside one reconcile; a batch whose push
+failed is never recorded, and its branch is deleted as an orphan by the next
+reconcile.
+
+A speculative batch that fails waits for the batches before it: if one of
+them fails first, it is abandoned with them and rebuilt.
+
+## Invariants
+
+1. **The base branch only fast-forwards, and only to a candidate commit
+   whose verdict passed.** Branch protection enforces it on GitHub (the queue
+   lands with the workflow token, which cannot bypass protection); the queue
+   checks the verdict itself before it asks.
+2. **An entry lands at most once, and only at its queued head.**
+3. **Batches form a chain.** The first batch's batch base is the base head,
+   and each later batch's is the candidate commit of the batch before it. A
+   batch whose batch base is no longer that is abandoned.
+4. **An entry is in at most one batch.**
+5. **Every departure has a reason,** a `WithdrawalReason` or an
+   `EvictionReason`, shown in the pull request's status comment.
+6. **A reconcile can stop after any action.** Every action is idempotent and
+   the state is written last, by compare-and-swap: the next reconcile finds
+   orphan batch branches and deletes them, finds a landing the state does not
+   record and completes it, and finds status comments by their marker rather
+   than duplicating them.
+7. **The queue never runs a pull request's code.** It merges commits with git
+   in a throwaway worktree and pushes the result.
+8. **An empty set of CheckRequirements is an error, never a pass.**
+
+## Structure
+
+```mermaid
+flowchart TB
+    CLI[cli: flags, environment] --> EX[executor]
+    EX -- State + Snapshot --> CORE[domain: pure core]
+    CORE -- Plan: actions + next state --> EX
+    EX --> GH[(GitHub port)]
+    EX --> GIT[(Git port)]
+    EX --> ST[(Store port)]
+    EX --> CLK[(Clock port)]
+    GH -.implemented by.-> GHA[githubapi: REST and GraphQL]
+    GIT -.implemented by.-> GR[gitrepo: worktree builds]
+    ST -.implemented by.-> SS[statestore: state branch]
+```
+
+- **`internal/domain`** is the pure core: the types above, the verdict, the
+  policies (ordering and formation), the status comment text, and the
+  planner. It takes a State and a Snapshot and returns Plans. It does no
+  I/O.
+- **`internal/executor`** runs a reconcile: reads the Snapshot through the
+  GitHub port, asks the domain for a Plan, and applies each Action through
+  the ports. Two decisions depend on what an action did, and are made in
+  steps: building a batch (git decides which entries apply) and landing
+  (protection may refuse).
+- **Adapters** implement the ports: `internal/githubapi` (REST and GraphQL
+  over `net/http`), `internal/gitrepo` (batch builds in a throwaway
+  worktree), `internal/statestore` (the state file on the state branch, with
+  compare-and-swap).
+- **`internal/config`** reads `.github/merge-queue.toml`;
+  **`internal/commands`** parses comment commands into label changes;
+  **`internal/setupcheck`** checks the calling repository's wiring.
+- **`internal/fakegithub`** is a fake GitHub served over HTTP, with refs and
+  commits in a real bare git repository. Tests run the real adapters against
+  it, so what is tested is what runs.
+
+### A reconcile, step by step
+
+1. Read the State and the Snapshot.
+2. **Admit and withdraw:** reconcile entries with what the pull requests now
+   say. Enqueue newly labelled ones, withdraw or evict the ones that changed,
+   abandon any batch a departing entry was in.
+3. **Advance:** walk each chain of batches from the front. Land a passed
+   first batch (a step: the executor fast-forwards the base and reports
+   whether protection allowed it), bisect a failed one, rerun a cancelled
+   attempt, abandon a chain whose batch base the base head moved away from.
+4. **Form batches:** while there is capacity and an entry is ready, choose
+   the next batch (a step: the executor builds it with git, pushes it and
+   reports which entries applied).
+5. **Report:** write each status comment and commit status whose text
+   changed, open missing batch pull requests, turn off auto-merge on queued
+   pull requests, delete orphan batch branches.
+6. Write the State.
+
+## Vocabulary in logs
+
+Logs are structured (`log/slog`) and use these keys, always with the same
+meaning: `entry` (a PullRequestNumber), `batch` (a BatchID), `attempt`,
+`lane`, `commit` (abbreviated), `reason` (a WithdrawalReason or
+EvictionReason), `action`.
