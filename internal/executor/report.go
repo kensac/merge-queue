@@ -99,5 +99,8 @@ func writeSummary(report *Report, out io.Writer) {
 	for _, line := range report.Errors {
 		fmt.Fprintf(&b, "\n**Error:** %s\n", line)
 	}
+	if report.Analytics != "" {
+		b.WriteString("\n" + report.Analytics)
+	}
 	_, _ = io.WriteString(out, b.String())
 }

@@ -120,6 +120,12 @@ type (
 		Landed PullRequestNumber
 	}
 
+	// WriteDashboard writes the dashboard issue, opening it if there is none.
+	WriteDashboard struct {
+		Label LabelName
+		Body  string
+	}
+
 	// ClosePullRequest closes a landed pull request.
 	ClosePullRequest struct {
 		Entry PullRequestNumber
@@ -188,6 +194,9 @@ func (a RemoveLabels) Describe() string {
 	}
 	return fmt.Sprintf("remove labels %s from %s", strings.Join(labels, ", "), a.Entry)
 }
+
+// Describe implements Action.
+func (a WriteDashboard) Describe() string { return "write the dashboard issue" }
 
 // Describe implements Action.
 func (a ClosePullRequest) Describe() string { return "close " + a.Entry.String() }

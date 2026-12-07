@@ -697,3 +697,44 @@ func TestTheSecondStageRunsOnlyAfterTheFirstPassed(t *testing.T) {
 		t.Fatalf("landed %v", landed)
 	}
 }
+
+// With [dashboard] issue, the queue keeps one issue up to date with the
+// queue and its analytics, rewriting it only when its text changes.
+func TestTheDashboardIssueFollowsTheQueue(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[dashboard]\nissue = true\n")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.openPullRequest(2, file("b.txt"), label)
+	w.reconcileOK()
+	dashboard := func() *fakegithub.PullRequest {
+		var found *fakegithub.PullRequest
+		for _, number := range sortedPRs(w.gh) {
+			if issue := w.gh.PullRequests[number]; issue.Issue && slices.Contains(issue.Labels, "merge-queue:dashboard") {
+				if found != nil {
+					t.Fatalf("two dashboard issues: #%d and #%d", found.Number, issue.Number)
+				}
+				found = issue
+			}
+		}
+		if found == nil {
+			t.Fatal("no dashboard issue")
+		}
+		return found
+	}
+	if body := dashboard().Body; !strings.Contains(body, "- Batch 1: #1, #2, starting checks (both ready entries)") {
+		t.Fatalf("dashboard:\n%s", body)
+	}
+	w.reconcileOK()
+	writes := len(w.gh.Writes())
+	w.reconcileOK()
+	for _, write := range w.gh.Writes()[writes:] {
+		if strings.HasPrefix(write, "PATCH /repos/o/r/issues/") && !strings.Contains(write, "comments") {
+			t.Fatalf("rewrote an unchanged dashboard: %v", w.gh.Writes()[writes:])
+		}
+	}
+	w.ci()
+	w.settle(3)
+	if body := dashboard().Body; !strings.Contains(body, "Nothing waits for a batch.") || !strings.Contains(body, "| 0 | 0 | 2 | 0 | 0 | 1 | 2.0 |") {
+		t.Fatalf("dashboard after landing:\n%s", body)
+	}
+}

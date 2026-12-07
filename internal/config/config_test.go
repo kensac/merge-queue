@@ -87,6 +87,7 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"many retries": {checksSection + "retries = 9\nretries_reason = \"x\"\n", "at most 5"},
 		"depth reason": {checksSection + "pending_failure_depth = 2\n", "needs pending_failure_depth_reason"},
 		"freeze label": {checksSection + "[queue]\nfreeze_label = \"ready-to-merge\"\n", "freeze_label must be a label of its own"},
+		"dashboard":    {checksSection + "[dashboard]\nlabel = \"merge-queue:freeze\"\n", "[dashboard] label must be a label of its own"},
 		"second stage": {checksSection + "second_stage_workflows = [\"e2e.yml\"]\n", "go together"},
 		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
 	}

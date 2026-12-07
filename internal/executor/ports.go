@@ -40,6 +40,9 @@ type GitHub interface {
 	Capacity(ctx context.Context) (int, string, error)
 
 	CreateLabel(ctx context.Context, label domain.LabelName, colour string) error
+	// WriteDashboard writes the body of the open issue carrying the label,
+	// opening one if there is none.
+	WriteDashboard(ctx context.Context, label domain.LabelName, body string) error
 	// FastForward moves a branch to a commit that contains its head; branch
 	// protection may refuse.
 	FastForward(ctx context.Context, branch domain.BranchName, commit domain.CommitSHA) error

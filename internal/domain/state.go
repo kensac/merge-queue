@@ -79,6 +79,11 @@ type State struct {
 	Batches     []*Batch                     `json:"batches"`
 	// AdaptiveSize is the adaptive batch size bound, when one applies.
 	AdaptiveSize *int `json:"adaptive_size,omitempty"`
+	// History is how the most recent entries left (at most MaxHistory),
+	// for analytics.
+	History []Exit `json:"history,omitempty"`
+	// DashboardDigest is a digest of the dashboard issue last written.
+	DashboardDigest string `json:"dashboard_digest,omitempty"`
 	// Flakes are the most recent flaky checks (at most MaxFlakes): checks
 	// that failed on a batch and passed when rerun.
 	Flakes []Flake `json:"flakes,omitempty"`

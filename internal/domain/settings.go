@@ -37,6 +37,10 @@ type Settings struct {
 	// their own ([batching] isolate_label, isolate_paths).
 	IsolateLabel LabelName
 	IsolatePaths []string
+	// DashboardLabel marks the dashboard issue the queue keeps up to date,
+	// when Dashboard is on ([dashboard] issue).
+	Dashboard      bool
+	DashboardLabel LabelName
 	// FreezeLabel on an open issue or pull request freezes the queue.
 	FreezeLabel LabelName
 	// FailedCheckRetries is how many times a batch's failed checks are

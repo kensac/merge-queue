@@ -225,6 +225,13 @@ and testing, so what passed lands as soon as the last freeze ends:
 `/queue unfreeze` on the issue (or removing its label), or closing it. The
 issue is the record of who froze the queue and why.
 
+**History.** How the most recent entries left the queue (`State.History`,
+at most 500): landed (with the batch and its size), evicted (with the
+reason) or withdrawn, with when each was queued and left. Analytics sum up
+a week of it with the flakes; they go in every job summary and, with
+`[dashboard] issue`, in the dashboard issue, which the queue rewrites only
+when its text, apart from the time, changed.
+
 ### What a reconcile works with
 
 **Reconcile.** One invocation of the queue: read a snapshot, plan, execute.
