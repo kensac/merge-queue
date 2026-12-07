@@ -104,9 +104,14 @@ workflow on that branch with `dry_run` set.
 
 ## Develop
 
+The queue is being rewritten in Go (`cmd/merge-queue`, `internal/`), with the
+same configuration, labels, commands, comments and state file. Until v2.0.0
+the action still runs the Python implementation in `merge_queue/`.
+
 ```
+go vet ./... && go test ./...      # Go; add -race where cgo is available
 uvx ruff check && uvx ruff format --check
-uvx pytest
+uvx pytest                         # Python
 ```
 
 ## Licence
