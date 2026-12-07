@@ -114,5 +114,5 @@ workflows = ["ci.yml"]
 
 [admission]
 # A pull request's title and body become its commit message on the base.
-# Refuse one that matches any of these (Python regular expressions).
+# Refuse one that matches any of these (RE2 regular expressions).
 # reject_patterns = ["(?im)^co-authored-by:"]

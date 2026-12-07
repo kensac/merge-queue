@@ -1,5 +1,9 @@
 # merge-queue
 
+[![Go](https://github.com/kensac/merge-queue/actions/workflows/go.yml/badge.svg?branch=main)](https://github.com/kensac/merge-queue/actions/workflows/go.yml)
+[![Release](https://img.shields.io/github/v/release/kensac/merge-queue?sort=semver)](https://github.com/kensac/merge-queue/releases)
+[![Licence: MIT](https://img.shields.io/github/license/kensac/merge-queue)](LICENSE)
+
 A merge queue for GitHub repositories that cannot use GitHub's own.
 
 GitHub's merge queue needs a repository owned by an organisation. On a
@@ -14,30 +18,25 @@ It runs as a GitHub Action in the repository it merges for: a single static
 binary, downloaded for the runner and checked before it runs, so a run starts
 in seconds with nothing to install.
 
+```mermaid
+flowchart LR
+    labelled([pull request labelled]) --> queued[queued]
+    queued -->|its own checks passed| batch[in a batch]
+    batch -->|batch checks passed| landed([landed: base fast-forwarded])
+    batch -->|batch failed| bisected[bisected into halves]
+    bisected --> batch
+    bisected -->|fails on its own| evicted([evicted, with the failing check])
+    queued -->|label removed, closed, pushed to| withdrawn([withdrawn])
+```
+
 ## How it works
 
 - **Intent lives in labels.** The queue label enqueues a pull request, the
   hotfix label enqueues it at the front, and removing the label dequeues it.
-  A pull request targeting another's head branch is stacked on it: it is
-  queued behind that one, batched after it and retargeted at main once it
-  lands.
-  `[checks] second_stage_workflows` run expensive checks only on batches
-  whose other required checks passed.
-  Every run's job summary sums up the last week (landings, evictions, waits,
-  batch sizes, flakes); `[dashboard] issue` keeps an issue up to date with
-  the queue and the same numbers.
-  `/queue freeze` on any issue stops landing (testing goes on) until
-  `/queue unfreeze` there or the issue is closed.
-  `[checks] retries` reruns a failed batch's checks before bisecting it, and
-  records the ones that pass as flakes; `optimistic` and
-  `pending_failure_depth` land batches through a later batch that passed.
-  `[lanes]` (path globs, or a command for monorepo tools) keep unrelated
-  pull requests out of each other's batches.
-  `[priority] levels` name more priorities, each a label such as
-  `priority:high`. Comment commands (`/queue`, `/queue hotfix`,
-  `/queue priority <level>`, `/queue dequeue`) only change those labels, in a job of their own outside the queue's concurrency group,
-  so a cancelled pending run never loses one; `/queue status` rewrites the
-  status comment there too.
+  Comment commands (`/queue`, `/queue hotfix`, `/queue priority <level>`,
+  `/queue dequeue`, `/queue freeze`) only change labels, in a job of their
+  own outside the queue's concurrency group, so a cancelled pending run never
+  loses one; `/queue status` rewrites the status comment.
 - **A batch is a branch** built from the base with one squashed commit per pull
   request (its title and number as the subject, its body as the message), with
   a pull request into the base named "Merge queue batch N" whose CI judges it.
@@ -56,7 +55,47 @@ in seconds with nothing to install.
 - A pull request that changes `.github/workflows` cannot be pushed with the
   workflow token, so the queue removes it and says so: merge it directly.
 
-`merge_queue/__init__.py` has the design in full.
+[docs/design.md](docs/design.md) has the design in full: its vocabulary, the
+invariants and how each is tested.
+
+### What else it does
+
+Each is off until configured; [docs/configuration.md](docs/configuration.md)
+has every key.
+
+- **Batching:** wait for more entries, size batches adaptively, and test
+  risky pull requests (by label or path) alone.
+- **Priorities:** named levels, each a label (`priority:high`), set with
+  `/queue priority high`; a hotfix goes first.
+- **Stacks:** a pull request targeting another's head branch queues behind
+  it, batches after it and is retargeted at the base once it lands.
+- **Lanes:** path globs, or a command for monorepo tools, keep unrelated
+  pull requests out of each other's batches.
+- **Flaky checks:** rerun a failed batch's checks before bisecting it, and
+  record the ones that pass as flakes.
+- **Optimistic landing:** a later batch that passed lands the ones before it.
+- **Two check stages:** expensive checks run only on batches whose cheap
+  ones passed.
+- **Freezes:** `/queue freeze` on any issue stops landing (testing goes on)
+  until `/queue unfreeze` there or the issue is closed.
+- **Analytics:** every job summary sums up the last week; a dashboard issue
+  can show the queue and the same numbers.
+- **Notifications:** Slack, Discord, ntfy, or a webhook taking signed JSON.
+- **No branch protection:** list the required checks yourself (see
+  [Without branch protection](#without-branch-protection)).
+
+### Compared with GitHub's merge queue
+
+| | this queue | GitHub's merge queue |
+|---|---|---|
+| Repositories | any you can run Actions in, owned by a user account or an organisation | owned by an organisation; a private one needs GitHub Enterprise Cloud |
+| Runs | in your repository's Actions, with your workflow token | on GitHub |
+| Your CI runs on | a pull request per batch (`pull_request`) | `merge_group` events |
+| State | a JSON file on a branch of your repository | GitHub's |
+| Without branch protection | `[checks] required` | not available |
+
+If your repository can use GitHub's merge queue, prefer it: it needs no
+workflow of yours to run. This queue is for the repositories that cannot.
 
 ## Use it
 
