@@ -22,6 +22,10 @@ jobs:
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      # .golangci.yml; it also checks formatting and imports.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
 
   test:
     # Every test with the race detector, in two halves that run at once: the
