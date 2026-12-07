@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Puts the merge-queue binary for this runner in $RUNNER_TEMP/merge-queue/bin,
+# and its path in the step's `bin` output.
+#
+# When this checkout of the action is exactly a release's source (its digest
+# matches release/source.sha256), the release's binary for this runner is
+# downloaded and checked against release/checksums.txt from this same
+# checkout, so nothing fetched is trusted beyond the pinned commit. Otherwise
+# (a branch, or a commit after the release) it prints build=true, and the
+# action builds the binary from this checkout instead.
+#
+# Inputs: ACTION_PATH (this checkout), RUNNER_OS, RUNNER_ARCH, RUNNER_TEMP,
+# RELEASE_REPOSITORY (owner/name the releases live in), GITHUB_OUTPUT.
+set -euo pipefail
+cd "$ACTION_PATH"
+
+out="$RUNNER_TEMP/merge-queue/bin"
+mkdir -p "$out"
+exe=merge-queue
+if [ "$RUNNER_OS" = Windows ]; then exe=merge-queue.exe; fi
+echo "bin=$out/$exe" >> "$GITHUB_OUTPUT"
+
+build() {
+  echo "$1; building from source"
+  echo "build=true" >> "$GITHUB_OUTPUT"
+  exit 0
+}
+
+[ -f release/VERSION ] || build "No release is recorded in this checkout"
+version=$(cat release/VERSION)
+[ "$(scripts/source-digest.sh)" = "$(cat release/source.sha256)" ] ||
+  build "This checkout's source differs from $version's"
+
+case "$RUNNER_OS" in
+  Linux) os=linux ;;
+  macOS) os=darwin ;;
+  Windows) os=windows ;;
+  *) build "No release binary for $RUNNER_OS" ;;
+esac
+case "$RUNNER_ARCH" in
+  X64) arch=amd64 ;;
+  ARM64) arch=arm64 ;;
+  *) build "No release binary for $RUNNER_ARCH" ;;
+esac
+name="merge-queue_${os}_${arch}"
+if [ "$os" = windows ]; then name="$name.exe"; fi
+expected=$(awk -v name="$name" '$2 == name { print $1 }' release/checksums.txt)
+[ -n "$expected" ] || build "release/checksums.txt has no $name"
+
+url="https://github.com/$RELEASE_REPOSITORY/releases/download/$version/$name"
+# Bounded: a few retries a few seconds apart, then the build fallback.
+if ! curl --fail --silent --show-error --location --retry 3 --retry-delay 2 --max-time 60 \
+  --output "$out/$exe" "$url"; then
+  build "Could not download $url"
+fi
+if command -v sha256sum >/dev/null; then
+  actual=$(sha256sum "$out/$exe" | cut -d' ' -f1)
+else
+  actual=$(shasum -a 256 "$out/$exe" | cut -d' ' -f1)
+fi
+if [ "$actual" != "$expected" ]; then
+  rm -f "$out/$exe"
+  echo "::error::$url has SHA-256 $actual, but release/checksums.txt at this commit says $expected"
+  exit 1
+fi
+chmod +x "$out/$exe"
+echo "Using $name from $version, SHA-256 $actual"

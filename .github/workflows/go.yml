@@ -40,3 +40,53 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - run: go build ./cmd/merge-queue
+
+  release-files:
+    # release/checksums.txt must be what this source builds, or the action
+    # refuses the downloaded binaries.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: scripts/release-files.sh --check
+
+  install:
+    # The action's install step on each runner it supports: the released
+    # binary when this commit is a release's source, a build otherwise.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: install
+        shell: bash
+        env:
+          ACTION_PATH: ${{ github.workspace }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: scripts/install.sh
+      - if: steps.install.outputs.build == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - if: steps.install.outputs.build == 'true'
+        shell: bash
+        env:
+          BIN: ${{ steps.install.outputs.bin }}
+        run: CGO_ENABLED=0 go build -trimpath -o "$BIN" ./cmd/merge-queue
+      - name: Run it
+        shell: bash
+        env:
+          BIN: ${{ steps.install.outputs.bin }}
+        run: |
+          version=$("$BIN" version)
+          echo "merge-queue $version"
+          if [ -f release/VERSION ] && [ "$(scripts/source-digest.sh)" = "$(cat release/source.sha256)" ]; then
+            test "$version" = "$(cat release/VERSION)"
+          fi

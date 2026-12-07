@@ -1,0 +1,45 @@
+# Builds the release binaries. They are reproducible: the same source and Go
+# toolchain give the same bytes wherever they are built, so the checksums in
+# release/checksums.txt, committed before the tag, are checked against what
+# this builds (.github/workflows/release.yml) and by the action before it
+# runs a binary. scripts/release-files.sh builds them the same way; keep the
+# flags here and there identical.
+version: 2
+
+project_name: merge-queue
+
+builds:
+  - id: merge-queue
+    main: ./cmd/merge-queue
+    binary: merge-queue
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    ldflags:
+      - -s -w -buildid= -X main.version={{ .Tag }}
+    mod_timestamp: '{{ .CommitTimestamp }}'
+
+archives:
+  # Bare binaries, so a checksum is the checksum of what runs.
+  - formats: [binary]
+    name_template: '{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}'
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - artifacts: binary
+    documents:
+      - '{{ .ArtifactName }}.spdx.json'
+
+release:
+  # Published by the workflow once the checksums match the committed ones.
+  draft: true
+  replace_existing_draft: true
+
+changelog:
+  disable: true
