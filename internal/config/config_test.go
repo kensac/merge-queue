@@ -76,6 +76,9 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"wait reason":  {checksSection + "[batching]\nwait = \"5m\"\n", "wait needs wait_reason"},
 		"wait":         {checksSection + "[batching]\nwait = \"soon\"\nwait_reason = \"x\"\n", "not a duration"},
 		"long wait":    {checksSection + "[batching]\nwait = \"48h\"\nwait_reason = \"x\"\n", "between 0 and 24h"},
+		"levels":       {checksSection + "[priority]\nlevels = [\"high\"]\n", "must be a table"},
+		"level":        {checksSection + "[priority]\nlevels = { high = \"2\" }\n", "must be a whole number"},
+		"none level":   {checksSection + "[priority]\nlevels = { none = 2 }\n", "cannot name a level"},
 		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
 	}
 	for name, tc := range cases {
@@ -115,5 +118,16 @@ isolate_paths = ["db/migrations/**"]
 	if c.LandingStyle != domain.MergeLanding || c.BatchWait != 3*time.Minute || !c.AdaptiveBatchSize ||
 		c.IsolateLabel != "merge-queue:isolate" || !slices.Equal(c.IsolatePaths, []string{"db/migrations/**"}) {
 		t.Fatalf("settings = %+v", c.Settings)
+	}
+}
+
+func TestPriorityLevelsAreConfigured(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "[priority]\nlevels = { High = 2, low = -1 }\nlabel_prefix = \"p/\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PriorityLevels["high"] != 2 || c.PriorityLevels["low"] != -1 || c.PriorityLabel("high") != "p/high" {
+		t.Fatalf("levels = %v, prefix %q", c.PriorityLevels, c.PriorityLabelPrefix)
 	}
 }

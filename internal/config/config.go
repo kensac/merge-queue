@@ -60,14 +60,15 @@ type Config struct {
 func Default() Config {
 	return Config{
 		Settings: domain.Settings{
-			Base:              "main",
-			QueueLabel:        "ready-to-merge",
-			HotfixLabel:       "ready-to-merge:hotfix",
-			BatchBranchPrefix: "merge-queue/batch-",
-			LandingStyle:      domain.SquashLanding,
-			Ordering:          "priority-fifo",
-			Formation:         "greedy",
-			DeleteHeadBranch:  true,
+			Base:                "main",
+			QueueLabel:          "ready-to-merge",
+			HotfixLabel:         "ready-to-merge:hotfix",
+			BatchBranchPrefix:   "merge-queue/batch-",
+			LandingStyle:        domain.SquashLanding,
+			Ordering:            "priority-fifo",
+			Formation:           "greedy",
+			DeleteHeadBranch:    true,
+			PriorityLabelPrefix: "priority:",
 		},
 		StateBranch:         "merge-queue/state",
 		StatePath:           "state.json",
@@ -94,6 +95,7 @@ var known = map[string][]string{
 	"checks":    {"sources", "fallback", "workflows", "after_land_dispatch"},
 	"admission": {"reject_patterns"},
 	"batching":  {"wait", "wait_reason", "adaptive", "isolate_label", "isolate_paths"},
+	"priority":  {"levels", "label_prefix"},
 }
 
 // Load reads and checks the configuration file.
@@ -200,6 +202,7 @@ func Parse(data map[string]any) (Config, error) {
 		c.FallbackRequirements = append(c.FallbackRequirements, domain.CheckName(name))
 	}
 	collect(parseBatching(batching, &c))
+	collect(parsePriority(tables["priority"], &c))
 	var patterns []string
 	collect(admission.strs("reject_patterns", &patterns))
 	for _, pattern := range patterns {
@@ -362,6 +365,37 @@ func parseBatching(batching table, c *Config) error {
 				collect(errorf("[batching] isolate_paths: bad pattern %q: %v", pattern, err))
 				break
 			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// parsePriority reads [priority]: named levels, each a label.
+func parsePriority(priority table, c *Config) error {
+	var errs []error
+	if err := priority.str("label_prefix", &c.PriorityLabelPrefix); err != nil {
+		errs = append(errs, err)
+	}
+	raw, ok := priority.values["levels"]
+	if !ok {
+		return errors.Join(errs...)
+	}
+	levels, isTable := raw.(map[string]any)
+	if !isTable {
+		return errors.Join(append(errs, errorf("[priority] levels must be a table of names to whole numbers, like { high = 2, low = -1 }"))...)
+	}
+	c.PriorityLevels = map[string]int{}
+	for name, value := range levels {
+		level, isInt := value.(int64)
+		switch {
+		case !isInt:
+			errs = append(errs, errorf("[priority] levels: %q must be a whole number", name))
+		case name == "none" || name == "" || strings.ContainsAny(name, " \t,"):
+			errs = append(errs, errorf("[priority] levels: %q cannot name a level", name))
+		case level < -100 || level > 100:
+			errs = append(errs, errorf("[priority] levels: %q is %d, not between -100 and 100", name, level))
+		default:
+			c.PriorityLevels[strings.ToLower(name)] = int(level)
 		}
 	}
 	return errors.Join(errs...)

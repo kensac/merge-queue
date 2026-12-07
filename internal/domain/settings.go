@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -36,6 +37,10 @@ type Settings struct {
 	// their own ([batching] isolate_label, isolate_paths).
 	IsolateLabel LabelName
 	IsolatePaths []string
+	// PriorityLevels name priorities ([priority] levels); a pull request
+	// carrying PriorityLabelPrefix plus a level's name has that priority.
+	PriorityLevels      map[string]int
+	PriorityLabelPrefix string
 	// AdmissionRules refuse a pull request whose title or body matches.
 	AdmissionRules []*regexp.Regexp
 	// AfterLandingWorkflows are dispatched on the base branch after a
@@ -62,12 +67,41 @@ func (s Settings) BatchBranch(id BatchID) BranchName {
 	return BranchName(fmt.Sprintf("%s%d", s.BatchBranchPrefix, id))
 }
 
-// PriorityOf is a pull request's priority from its labels.
+// UrgentPriority is the priority of a hotfix, above every level [priority]
+// can name (-100 to 100). Only a hotfix is urgent: it is never held for more
+// entries, and with hotfix_preempts it preempts batches that carry none. A
+// level only orders the queue.
+const UrgentPriority = 1000
+
+// PriorityOf is a pull request's priority from its labels: UrgentPriority
+// with the hotfix label, else the highest of its priority labels' levels,
+// else 0.
 func (s Settings) PriorityOf(pullRequest *PullRequest) int {
-	if pullRequest.HasLabel(s.HotfixLabel) {
-		return 1
+	priority, labelled := 0, false
+	for name, level := range s.PriorityLevels {
+		if pullRequest.HasLabel(s.PriorityLabel(name)) && (!labelled || level > priority) {
+			priority, labelled = level, true
+		}
 	}
-	return 0
+	if pullRequest.HasLabel(s.HotfixLabel) && priority < UrgentPriority {
+		priority = UrgentPriority
+	}
+	return priority
+}
+
+// PriorityLabel is the label of a priority level.
+func (s Settings) PriorityLabel(level string) LabelName {
+	return LabelName(s.PriorityLabelPrefix + level)
+}
+
+// PriorityLabels are the labels of every priority level.
+func (s Settings) PriorityLabels() []LabelName {
+	labels := make([]LabelName, 0, len(s.PriorityLevels))
+	for name := range s.PriorityLevels {
+		labels = append(labels, s.PriorityLabel(name))
+	}
+	slices.Sort(labels)
+	return labels
 }
 
 // BrokenAdmissionRule is the first admission rule the pull request breaks,

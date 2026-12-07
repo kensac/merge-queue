@@ -14,7 +14,8 @@ func FuzzParse(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, body string) {
-		command, ok, err := commands.Parse(body)
+		invocation, ok, err := commands.Parse(body)
+		command := invocation.Command
 		first, _, _ := strings.Cut(strings.TrimSpace(body), "\n")
 		fields := strings.Fields(first)
 		isCommand := len(fields) > 0 && strings.EqualFold(fields[0], "/queue")

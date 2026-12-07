@@ -12,6 +12,9 @@ top and become the release's notes.
 - `[queue] landing = "merge"`: each pull request lands with its own commits
   behind a merge commit, and GitHub shows it as merged. `"squash"`, the
   default, is v1's landing.
+- `[priority] levels`: named priorities, each a label (`priority:high`), set
+  by hand or with `/queue priority <level>` (`none` clears it). Only the
+  hotfix label is urgent; a hotfix entry's priority is now 1000 in the state.
 - `[batching]`: `wait` holds a batch that could grow until its oldest entry
   has waited that long; `adaptive` halves the batch size bound after a
   failure and grows it after each landing; `isolate_label` and

@@ -185,3 +185,31 @@ func TestADryRunWritesNothing(t *testing.T) {
 		t.Fatal("a dry run saved the state")
 	}
 }
+
+// /queue priority moves a pull request to a level: the queue label and the
+// level's label on, any other level's label off, and the next reconcile
+// serves it first.
+func TestAPriorityCommandMovesAPullRequestUpTheQueue(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[priority]\nlevels = { high = 10, low = -10 }\n[capacity]\nmax_batch_size = 1\nmax_batch_size_reason = \"one at a time\"\n")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.openPullRequest(2, file("b.txt"), "priority:low")
+	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER", "priority:low"), "merge-queue.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labels := w.gh.PullRequests[2].Labels; !slices.Equal(labels, []string{"ready-to-merge", "priority:high"}) {
+		t.Fatalf("labels = %v", labels)
+	}
+	w.reconcileOK()
+	if state := w.state(); len(state.Batches) == 0 || !slices.Equal(state.Batches[0].Entries, []domain.PullRequestNumber{2}) {
+		t.Fatalf("batches = %+v", state.Batches)
+	}
+	err = w.command(w.executor(false), commentEvent(1, "/queue priority urgent", "OWNER"), "merge-queue.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply := w.gh.Comments[len(w.gh.Comments)-1].Body; !strings.Contains(reply, "high, low, none") {
+		t.Fatalf("reply = %q", reply)
+	}
+}

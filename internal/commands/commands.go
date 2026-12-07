@@ -3,6 +3,8 @@
 //
 //	/queue            enqueue (adds the queue label)
 //	/queue hotfix     enqueue at the front (adds the hotfix label)
+//	/queue priority L enqueue at priority level L of [priority] levels, or
+//	                  `none` to drop the priority (adds or removes its label)
 //	/queue dequeue    leave the queue (removes both labels); `remove` also works
 //	/queue status     refresh the status comment
 //
@@ -28,7 +30,19 @@ const (
 	Hotfix  Command = "hotfix"
 	Dequeue Command = "dequeue"
 	Status  Command = "status"
+	// Priority sets the priority level named by the invocation's Level.
+	Priority Command = "priority"
 )
+
+// Invocation is a parsed command: Level is the priority level that
+// Priority names.
+type Invocation struct {
+	Command Command
+	Level   string
+}
+
+// NoPriority is the level that removes a pull request's priority.
+const NoPriority = "none"
 
 var words = map[string]Command{
 	"":         Enqueue,
@@ -46,27 +60,42 @@ var words = map[string]Command{
 type UnknownError struct{ Argument string }
 
 func (e *UnknownError) Error() string {
-	return fmt.Sprintf("Unknown queue command `%s`. Use /queue, /queue hotfix, /queue dequeue or /queue status.",
+	return fmt.Sprintf("Unknown queue command `%s`. Use /queue, /queue hotfix, /queue priority <level>, /queue dequeue or /queue status.",
 		e.Argument)
 }
 
 // Parse is the command on the comment's first line; ok is false if the
 // comment is not a command.
-func Parse(body string) (command Command, ok bool, err error) {
+func Parse(body string) (invocation Invocation, ok bool, err error) {
 	first, _, _ := strings.Cut(strings.TrimSpace(body), "\n")
 	fields := strings.Fields(first)
 	if len(fields) == 0 || strings.ToLower(fields[0]) != "/queue" {
-		return "", false, nil
+		return Invocation{}, false, nil
 	}
 	argument := ""
 	if len(fields) > 1 {
 		argument = strings.ToLower(fields[1])
 	}
+	if argument == "priority" && len(fields) > 2 {
+		return Invocation{Command: Priority, Level: strings.ToLower(fields[2])}, true, nil
+	}
 	command, known := words[argument]
 	if !known {
-		return "", true, &UnknownError{argument}
+		return Invocation{}, true, &UnknownError{argument}
 	}
-	return command, true, nil
+	return Invocation{Command: command}, true, nil
+}
+
+// UnknownLevelError is /queue priority naming no configured level. Its text
+// is the reply to post.
+type UnknownLevelError struct {
+	Level  string
+	Levels []string
+}
+
+func (e *UnknownLevelError) Error() string {
+	known := append(slices.Clone(e.Levels), NoPriority)
+	return fmt.Sprintf("Unknown priority `%s`. Use /queue priority with one of: %s.", e.Level, strings.Join(known, ", "))
 }
 
 // LabelChange is what a command does to a pull request's labels.
@@ -75,8 +104,39 @@ type LabelChange struct {
 	Remove []domain.LabelName
 }
 
-// LabelChangeOf is the label change a command makes.
-func LabelChangeOf(command Command, settings domain.Settings) LabelChange {
+// LabelChangeOf is the label change a command makes. A priority level it
+// does not know is an *UnknownLevelError.
+func LabelChangeOf(invocation Invocation, settings domain.Settings) (LabelChange, error) {
+	if invocation.Command == Priority {
+		return priorityChange(invocation.Level, settings)
+	}
+	return labelChange(invocation.Command, settings), nil
+}
+
+// priorityChange queues at a level: its label and the queue label on, every
+// other level's label off.
+func priorityChange(level string, settings domain.Settings) (LabelChange, error) {
+	if _, known := settings.PriorityLevels[level]; !known && level != NoPriority {
+		levels := make([]string, 0, len(settings.PriorityLevels))
+		for name := range settings.PriorityLevels {
+			levels = append(levels, name)
+		}
+		slices.Sort(levels)
+		return LabelChange{}, &UnknownLevelError{Level: level, Levels: levels}
+	}
+	change := LabelChange{Add: []domain.LabelName{settings.QueueLabel}}
+	if level != NoPriority {
+		change.Add = append(change.Add, settings.PriorityLabel(level))
+	}
+	for _, label := range settings.PriorityLabels() {
+		if !slices.Contains(change.Add, label) {
+			change.Remove = append(change.Remove, label)
+		}
+	}
+	return change, nil
+}
+
+func labelChange(command Command, settings domain.Settings) LabelChange {
 	switch command {
 	case Enqueue:
 		return LabelChange{Add: []domain.LabelName{settings.QueueLabel}}

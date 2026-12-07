@@ -42,6 +42,13 @@ workflows = ["ci.yml"]
 # a deploy). Each needs a workflow_dispatch trigger.
 # after_land_dispatch = ["build.yml"]
 
+# [priority]
+# Named priorities, from -100 to 100; higher is served first. A pull request
+# takes a level from its label, label_prefix plus the name (priority:high),
+# or with `/queue priority high`. A hotfix stays ahead of every level.
+# levels = { high = 10, low = -10 }
+# label_prefix = "priority:"
+
 # [batching]
 # Hold a batch that could still grow until its oldest pull request has
 # waited this long, so more share one CI run. A hotfix never waits.

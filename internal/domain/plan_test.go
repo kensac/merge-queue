@@ -334,6 +334,43 @@ var scenarios = map[string]func(f *fixture){
 		f.queued(1, 2)
 		f.batch(&passed, 1, 2)
 	},
+	// Priorities.
+	"a higher priority level is served first, a negative one last": func(f *fixture) {
+		f.settings.PriorityLevels = map[string]int{"high": 2, "low": -1}
+		f.settings.PriorityLabelPrefix = "priority:"
+		f.pullRequest(1, func(p *domain.PullRequest) { p.Labels = append(p.Labels, "priority:low") })
+		f.pullRequest(2)
+		f.pullRequest(3, func(p *domain.PullRequest) { p.Labels = append(p.Labels, "priority:high") })
+		f.snapshot.Capacity = 3
+		f.settings.MaxBatchSize = 1
+	},
+	"a priority label changed while queued reorders the queue": func(f *fixture) {
+		f.settings.PriorityLevels = map[string]int{"high": 2}
+		f.settings.PriorityLabelPrefix = "priority:"
+		f.queued(1, 2)
+		f.snapshot.PullRequests[2].Labels = append(f.snapshot.PullRequests[2].Labels, "priority:high")
+		f.settings.MaxBatchSize = 1
+	},
+	"a missing priority label is created": func(f *fixture) {
+		f.settings.PriorityLevels = map[string]int{"high": 2}
+		f.settings.PriorityLabelPrefix = "priority:"
+		f.snapshot.MissingLabels = []domain.LabelName{"priority:high"}
+	},
+	"a priority level is held for more entries like any other": func(f *fixture) {
+		f.settings.PriorityLevels = map[string]int{"high": 100}
+		f.settings.PriorityLabelPrefix = "priority:"
+		f.settings.BatchWait = 15 * time.Minute
+		f.queued(1)
+		f.snapshot.PullRequests[1].Labels = append(f.snapshot.PullRequests[1].Labels, "priority:high")
+	},
+	"a hotfix is served before the highest priority level": func(f *fixture) {
+		f.settings.PriorityLevels = map[string]int{"high": 100}
+		f.settings.PriorityLabelPrefix = "priority:"
+		f.settings.MaxBatchSize = 1
+		f.pullRequest(1, func(p *domain.PullRequest) { p.Labels = append(p.Labels, "priority:high") })
+		f.pullRequest(2, func(p *domain.PullRequest) { p.Labels = []domain.LabelName{"ready-to-merge:hotfix"} })
+	},
+
 	// Batching.
 	"an entry with the isolate label is tested alone and no batch reaches past it": func(f *fixture) {
 		f.settings.IsolateLabel = "merge-queue:isolate"
@@ -478,7 +515,7 @@ var scenarios = map[string]func(f *fixture){
 	"the hotfix goes first in the next batch": func(f *fixture) {
 		f.queued(1, 2)
 		f.snapshot.PullRequests[2].Labels = []domain.LabelName{"ready-to-merge:hotfix"}
-		f.state.Entries[2].Priority = 1
+		f.state.Entries[2].Priority = domain.UrgentPriority
 		f.state.Entries[1].SizeLimit = limit(1)
 		f.state.Entries[2].SizeLimit = limit(1)
 	},
