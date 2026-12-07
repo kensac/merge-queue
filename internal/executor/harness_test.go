@@ -46,7 +46,17 @@ func newWorld(t *testing.T, toml string) *world {
 	gh := fakegithub.New(t, remote.Bare)
 	gh.Protection = []string{ci}
 	gh.WorkflowJobs["ci.yml"] = 4
-	c, err := config.ParseTOML("[checks]\nworkflows = [\"ci.yml\"]\n" + toml)
+	// Keys the test gives [checks] join the workflows every world has.
+	checks := "[checks]\nworkflows = [\"ci.yml\"]\n"
+	if before, after, found := strings.Cut(toml, "[checks]\n"); found {
+		keys, rest, _ := strings.Cut(after, "\n[")
+		checks += keys + "\n"
+		toml = before
+		if rest != "" {
+			toml += "[" + rest
+		}
+	}
+	c, err := config.ParseTOML(checks + toml)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +188,9 @@ func (w *world) expectComment(number int, says string) {
 // Broken marks a file content that fails CI wherever it is in the tree.
 const Broken = "BROKEN"
 
+// Flaky in a file fails a candidate's first CI run, and only that one.
+const Flaky = "FLAKY"
+
 // ci runs CI on every open batch pull request that has not been tested yet,
 // and finishes any rerun: the check fails where any file says Broken, and
 // passes otherwise.
@@ -190,7 +203,11 @@ func (w *world) ci() {
 			continue
 		}
 		if len(w.gh.Checks[pullRequest.Head]) == 0 {
-			w.gh.SetCheck(pullRequest.Head, ci, w.verdict(pullRequest.Head))
+			verdict := w.verdict(pullRequest.Head)
+			if w.contains(pullRequest.Head, Flaky) {
+				verdict = "failure" // flaky: fails the first run only
+			}
+			w.gh.SetCheck(pullRequest.Head, ci, verdict)
 		} else {
 			// A rerun the queue asked for.
 			w.gh.Complete(pullRequest.Head, ci, w.verdict(pullRequest.Head))
@@ -200,12 +217,17 @@ func (w *world) ci() {
 
 func (w *world) verdict(sha string) string {
 	w.t.Helper()
-	cmd := exec.Command("git", "grep", "--quiet", Broken, sha)
-	cmd.Dir = w.remote.Bare
-	if cmd.Run() == nil {
+	if w.contains(sha, Broken) {
 		return "failure"
 	}
 	return "success"
+}
+
+// contains reports whether a commit's tree holds the marker.
+func (w *world) contains(sha, marker string) bool {
+	cmd := exec.Command("git", "grep", "--quiet", marker, sha)
+	cmd.Dir = w.remote.Bare
+	return cmd.Run() == nil
 }
 
 func sortedPRs(gh *fakegithub.Fake) []int {
@@ -352,8 +374,10 @@ func (w *world) isolatedEntriesAreAlone() {
 		if w.config.IsolateLabel != "" && slices.Contains(pullRequest.Labels, string(w.config.IsolateLabel)) {
 			return true
 		}
-		changed := w.changedFiles(state, number)
-		for _, file := range changed {
+		if len(w.config.IsolatePaths) == 0 {
+			return false
+		}
+		for _, file := range w.changedFiles(state, number) {
 			for _, pattern := range w.config.IsolatePaths {
 				if domain.MatchPathGlob(pattern, file) {
 					return true
@@ -402,24 +426,21 @@ func (w *world) stacksAreBatchedInOrder() {
 }
 
 // stacksLandedInOrder checks that a stacked pull request landed only after
-// the one it was stacked on. Its base may since have been retargeted, so the
-// stack is read from its history: it was opened on the other's head.
-func (w *world) stacksLandedInOrder(landed []int) {
+// the one it was opened stacked on (its base may since have been
+// retargeted).
+func (w *world) stacksLandedInOrder(landed []int, stackedOn map[int]int) {
 	w.t.Helper()
 	at := map[int]int{}
 	for i, number := range landed {
 		at[number] = i
 	}
 	for _, number := range landed {
-		for _, parent := range landed {
-			child, below := w.gh.PullRequests[number], w.gh.PullRequests[parent]
-			if parent == number || child == nil || below == nil || below.Batch {
-				continue
-			}
-			stacked := testutilOK(w.remote.Bare, "merge-base", "--is-ancestor", below.Head, child.Head) == nil
-			if stacked && at[parent] > at[number] {
-				w.t.Fatalf("#%d landed before #%d, which it is stacked on", number, parent)
-			}
+		parent, stacked := stackedOn[number]
+		if !stacked {
+			continue
+		}
+		if parentAt, parentLanded := at[parent]; !parentLanded || parentAt > at[number] {
+			w.t.Fatalf("#%d landed before #%d, which it is stacked on (landed %v)", number, parent, landed)
 		}
 	}
 }

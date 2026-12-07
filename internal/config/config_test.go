@@ -83,6 +83,8 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"lane name":    {checksSection + "[lanes]\npaths = { \"a+b\" = [\"x\"] }\n", "cannot name a lane"},
 		"lane globs":   {checksSection + "[lanes]\npaths = { web = \"web/**\" }\n", "list of globs"},
 		"lane glob":    {checksSection + "[lanes]\npaths = { web = [\"web/[\"] }\n", "bad pattern"},
+		"retries":      {checksSection + "retries = 2\n", "retries needs retries_reason"},
+		"many retries": {checksSection + "retries = 9\nretries_reason = \"x\"\n", "at most 5"},
 		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
 	}
 	for name, tc := range cases {

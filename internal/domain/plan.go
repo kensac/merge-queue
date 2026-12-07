@@ -239,11 +239,19 @@ type (
 	}
 	// BatchLanded is the base fast-forwarding to a batch's candidate commit.
 	BatchLanded struct{ Batch *Batch }
-	// AttemptStarted is a batch's cancelled checks being rerun.
+	// AttemptStarted is a batch's cancelled checks being rerun, or with
+	// Retry its failed checks, in case they are flaky.
 	AttemptStarted struct {
 		Batch   *Batch
 		Attempt int
 		Checks  []CheckName
+		Retry   bool
+	}
+
+	// FlakeRecorded is checks that failed on a batch and passed when rerun.
+	FlakeRecorded struct {
+		Batch  *Batch
+		Checks []CheckName
 	}
 )
 
@@ -290,7 +298,16 @@ func (e BatchLanded) Describe() string {
 
 // Describe implements Event.
 func (e AttemptStarted) Describe() string {
+	if e.Retry {
+		return fmt.Sprintf("started attempt %d of batch %d: %s failed; rerunning in case it is flaky ([checks] retries)",
+			e.Attempt, e.Batch.ID, joinNames(e.Checks))
+	}
 	return fmt.Sprintf("started attempt %d of batch %d: %s was cancelled", e.Attempt, e.Batch.ID, joinNames(e.Checks))
+}
+
+// Describe implements Event.
+func (e FlakeRecorded) Describe() string {
+	return fmt.Sprintf("recorded %s as flaky: it failed on batch %d and passed when rerun", joinNames(e.Checks), e.Batch.ID)
 }
 
 // Plan is what a reconcile decided: the actions to perform, in order, what

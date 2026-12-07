@@ -41,6 +41,11 @@ workflows = ["ci.yml"]
 # here any workflow that must run on the base after a landing (an image build,
 # a deploy). Each needs a workflow_dispatch trigger.
 # after_land_dispatch = ["build.yml"]
+# Rerun a batch's failed checks this many times (Actions checks only) before
+# bisecting it, in case they are flaky; a check that then passes is recorded
+# as a flake.
+# retries = 1
+# retries_reason = "..."
 
 # [priority]
 # Named priorities, from -100 to 100; higher is served first. A pull request
