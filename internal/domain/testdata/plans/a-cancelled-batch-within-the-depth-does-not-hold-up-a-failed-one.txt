@@ -1,0 +1,19 @@
+events:
+  - abandoned batch 1: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - abandoned batch 2: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - evicted #1: its batch failed and it failed again when tested on its own (failed: [check](https://github.com/o/r/actions/runs/40/job/41))
+  - formed batch 3 on base as b3: #2 (the only ready entry)
+actions:
+  - delete branch merge-queue/batch-1 (batch 1 was abandoned)
+  - delete branch merge-queue/batch-2 (batch 2 was abandoned)
+  - write the status comment on #1: **Merge queue:** removed from the queue: its batch failed and it failed again when tested on its own (failed: [check](https://github.com/o/r/actions/runs/40/job/41)).
+  - remove labels ready-to-merge from #1
+  - set merge-queue status failure on h1: Removed: its batch failed and it failed again when tested on its own
+  - build batch 3 on base from #2 and push it to merge-queue/batch-3 -> applied #2
+  - open the pull request for merge-queue/batch-3
+  - write the status comment on #2: **Merge queue:** Testing in batch 3 (starting checks).
+  - set merge-queue status pending on h2: Testing in batch 3 (starting checks)
+state:
+  next batch: 4
+  entry #2: queued head h2, priority 0, in batch 3
+  batch 3: #2 on base, candidate b3

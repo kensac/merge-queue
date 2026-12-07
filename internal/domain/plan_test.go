@@ -461,6 +461,48 @@ var scenarios = map[string]func(f *fixture){
 		f.batch(&failed, 2)
 	},
 
+	// Optimistic landing and pending-failure depth.
+	"a batch still testing lands through a later batch that passed": func(f *fixture) {
+		f.settings.OptimisticLanding = true
+		f.queued(1, 2, 3)
+		f.batch(&pending, 1)
+		f.batch(&pending, 2)
+		f.batch(&passed, 3)
+	},
+	"without optimistic landing a passed later batch waits for the first": func(f *fixture) {
+		f.queued(1, 2)
+		f.batch(&pending, 1)
+		f.batch(&passed, 2)
+	},
+	"a failed batch waits for the batches within the pending-failure depth": func(f *fixture) {
+		f.settings.PendingFailureDepth = 2
+		f.queued(1, 2, 3)
+		f.batch(&failed, 1)
+		f.batch(&failed, 2)
+		f.batch(&pending, 3)
+	},
+	"a failed batch lands through a batch within the depth that passed and records a flake": func(f *fixture) {
+		f.settings.PendingFailureDepth = 2
+		f.queued(1, 2, 3)
+		f.batch(&failed, 1)
+		f.batch(&failed, 2)
+		f.batch(&passed, 3)
+	},
+	"a cancelled batch within the depth does not hold up a failed one": func(f *fixture) {
+		f.settings.PendingFailureDepth = 1
+		f.queued(1, 2)
+		f.batch(&failed, 1)
+		cancelled := cancelledBy("https://github.com/o/r/actions/runs/50/job/51")
+		f.batch(&cancelled, 2)
+	},
+	"a failed batch is bisected when the batches within the depth failed too": func(f *fixture) {
+		f.settings.PendingFailureDepth = 1
+		f.queued(1, 2, 3, 4)
+		f.batch(&failed, 1, 2)
+		f.batch(&failed, 3)
+		f.batch(&passed, 4)
+	},
+
 	// Lanes.
 	"a batch takes only its lane's entries": func(f *fixture) {
 		f.settings.LanePaths = map[string][]string{"web": {"web/**"}, "api": {"api/**"}}
@@ -586,7 +628,15 @@ var scenarios = map[string]func(f *fixture){
 		f.queued(1)
 		f.batch(&passed, 1)
 		f.snapshot.BaseHead = "b1"
-		f.snapshot.FirstBatchLanded = true
+		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
+	},
+	"a landing through a later batch the last reconcile made is completed for every batch": func(f *fixture) {
+		f.queued(1, 2, 3)
+		f.batch(&pending, 1)
+		f.batch(&failed, 2)
+		f.batch(&passed, 3)
+		f.snapshot.BaseHead = "b3"
+		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true, 2: true, 3: true}
 	},
 	"a landing with no workflows to dispatch dispatches none": func(f *fixture) {
 		f.settings.LandingStartsWorkflows = true

@@ -92,7 +92,9 @@ var known = map[string][]string{
 		"concurrent_batches", "concurrent_batches_reason",
 		"max_batch_size", "max_batch_size_reason",
 	},
-	"checks":    {"sources", "fallback", "workflows", "after_land_dispatch", "retries", "retries_reason"},
+	"checks": {"sources", "fallback", "workflows", "after_land_dispatch", "retries", "retries_reason",
+		"optimistic", "pending_failure_depth", "pending_failure_depth_reason",
+	},
 	"admission": {"reject_patterns"},
 	"batching":  {"wait", "wait_reason", "adaptive", "isolate_label", "isolate_paths"},
 	"priority":  {"levels", "label_prefix"},
@@ -191,6 +193,9 @@ func Parse(data map[string]any) (Config, error) {
 	collect(checks.strs("after_land_dispatch", &c.AfterLandingWorkflows))
 	collect(checks.reasonedInt("retries"))
 	collect(checks.integer("retries", &c.FailedCheckRetries))
+	collect(checks.boolean("optimistic", &c.OptimisticLanding))
+	collect(checks.reasonedInt("pending_failure_depth"))
+	collect(checks.integer("pending_failure_depth", &c.PendingFailureDepth))
 	if c.FailedCheckRetries > 5 {
 		collect(errorf("[checks] retries: %d reruns of a failed batch is too many to be about flakes; at most 5", c.FailedCheckRetries))
 	}

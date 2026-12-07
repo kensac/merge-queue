@@ -85,9 +85,9 @@ type Reconciliation struct {
 	// retargeted are pull requests stacked on an entry that landed in this
 	// reconcile, now pointed at the base.
 	retargeted map[PullRequestNumber]bool
-	// initialFirstBatch is the first batch of the state the reconcile began
-	// with: the one the snapshot's FirstBatchLanded is about.
-	initialFirstBatch *Batch
+	// landingThrough are the batches the landing NextLanding asked for
+	// lands: the batch it fast-forwards to and every batch before it.
+	landingThrough []*Batch
 }
 
 // Begin plans a reconcile of a copy of the state.
@@ -97,9 +97,6 @@ func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
 		state: state.Clone(), snapshot: snapshot, baseHead: snapshot.BaseHead,
 		departed: map[PullRequestNumber]bool{}, deleted: map[BranchName]bool{},
 		retargeted: map[PullRequestNumber]bool{}, heldLanes: map[Lane]bool{},
-	}
-	if len(r.state.Batches) > 0 {
-		r.initialFirstBatch = r.state.Batches[0]
 	}
 	for _, label := range snapshot.MissingLabels {
 		colour := "0e8a16"
@@ -276,7 +273,7 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 	}
 	for !r.advanced && len(r.state.Batches) > 0 {
 		first := r.state.Batches[0]
-		if r.snapshot.FirstBatchLanded && first == r.initialFirstBatch {
+		if r.snapshot.LandedBatches[first.ID] {
 			// A reconcile that landed it stopped before writing the state.
 			r.completeLanding(first)
 			continue
@@ -298,12 +295,20 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 			r.rerunCancelled(first, verdict)
 		case verdict.Outcome == Failed && r.retryFailed(first, verdict):
 		case verdict.Outcome == Failed:
-			r.bisect(first, verdict)
+			switch stands, through := r.failureStands(0); {
+			case through > 0:
+				return r.landThrough(through, fmt.Sprintf("it failed, but batch %d, built on it, passed",
+					r.state.Batches[through].ID))
+			case stands:
+				r.bisect(first, verdict)
+			}
 		case verdict.Outcome == Passed:
-			r.landing = first
-			action := FastForwardBase{Batch: first.ID, Candidate: first.Candidate}
-			r.act(action)
-			return &action
+			return r.landThrough(0, "")
+		case r.settings.OptimisticLanding:
+			if through := r.passedBehind(0); through > 0 {
+				return r.landThrough(through, fmt.Sprintf("it is still testing, but batch %d, built on it, passed",
+					r.state.Batches[through].ID))
+			}
 		}
 		break
 	}
@@ -316,16 +321,70 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 // NextLanding returned. Protection may refuse; the batch then waits for the
 // next reconcile, and nothing behind it lands first.
 func (r *Reconciliation) RecordLanding(landed bool) {
-	batch := r.landing
-	r.landing = nil
-	if batch == nil {
+	batches := r.landingThrough
+	r.landing, r.landingThrough = nil, nil
+	if len(batches) == 0 {
 		panic("RecordLanding called without NextLanding")
 	}
 	if !landed {
 		r.advanced = true
 		return
 	}
-	r.completeLanding(batch)
+	for _, batch := range batches {
+		// A batch that failed and landed through a later one failed on a
+		// flake: its changes passed in the later batch.
+		if verdict := r.snapshot.BatchVerdicts[batch.ID]; verdict.Outcome == Failed {
+			r.recordFlake(batch, verdict.Failed)
+		}
+		r.completeLanding(batch)
+	}
+}
+
+// landThrough asks to land the batch at index, and with it every batch
+// before it: its candidate holds theirs. why says why the batches before it
+// land without having passed themselves.
+func (r *Reconciliation) landThrough(index int, why string) *FastForwardBase {
+	through := r.state.Batches[index]
+	r.landing = through
+	r.landingThrough = slices.Clone(r.state.Batches[:index+1])
+	if index > 0 {
+		r.record(BatchLandedThrough{Batches: r.landingThrough[:index], Through: through, Why: why})
+	}
+	action := FastForwardBase{Batch: through.ID, Candidate: through.Candidate}
+	r.act(action)
+	return &action
+}
+
+// passedBehind is the index of the first batch behind the one at index whose
+// candidate passed, or 0 when none has.
+func (r *Reconciliation) passedBehind(index int) int {
+	for later := index + 1; later < len(r.state.Batches); later++ {
+		if verdict, judged := r.snapshot.BatchVerdicts[r.state.Batches[later].ID]; judged && verdict.Outcome == Passed {
+			return later
+		}
+	}
+	return 0
+}
+
+// failureStands decides on a batch that failed past its retries. With
+// [checks] pending_failure_depth, a batch within that many behind it that
+// passed holds its changes and passed, so the failure was a flake: through
+// is that batch's index, to land through it. While one of them is still
+// testing, the failure waits; a cancelled one counts as failed. Otherwise
+// it stands.
+func (r *Reconciliation) failureStands(index int) (stands bool, through int) {
+	for later := index + 1; later < len(r.state.Batches) && later <= index+r.settings.PendingFailureDepth; later++ {
+		verdict, judged := r.snapshot.BatchVerdicts[r.state.Batches[later].ID]
+		switch {
+		case !judged || verdict.Outcome == Pending && len(verdict.Cancelled) == 0:
+			return false, 0
+		case verdict.Outcome == Passed:
+			return false, later
+		}
+		// Failed, or cancelled: it will not pass while this batch fails, as
+		// only the first batch's cancelled checks are rerun.
+	}
+	return true, 0
 }
 
 func (r *Reconciliation) completeLanding(batch *Batch) {
@@ -467,11 +526,16 @@ func (r *Reconciliation) retryFailed(batch *Batch, verdict Verdict) bool {
 // recordFlakes records the checks a landed batch retried as flaky: they
 // failed, and passed when rerun.
 func (r *Reconciliation) recordFlakes(batch *Batch) {
-	if len(batch.FlakyCandidates) == 0 {
+	r.recordFlake(batch, batch.FlakyCandidates)
+}
+
+// recordFlake records checks that failed on a batch that then landed.
+func (r *Reconciliation) recordFlake(batch *Batch, checks []CheckName) {
+	if len(checks) == 0 || slices.ContainsFunc(r.state.Flakes, func(flake Flake) bool { return flake.Batch == batch.ID }) {
 		return
 	}
-	r.record(FlakeRecorded{Batch: batch, Checks: batch.FlakyCandidates})
-	for _, name := range batch.FlakyCandidates {
+	r.record(FlakeRecorded{Batch: batch, Checks: checks})
+	for _, name := range checks {
 		r.state.Flakes = append(r.state.Flakes, Flake{Check: name, Batch: batch.ID, Entries: batch.Entries, At: r.snapshot.Now})
 	}
 	if excess := len(r.state.Flakes) - MaxFlakes; excess > 0 {
@@ -489,6 +553,9 @@ func (r *Reconciliation) failFast() {
 		batch := r.state.Batches[index]
 		verdict, judged := r.snapshot.BatchVerdicts[batch.ID]
 		if !judged || verdict.Outcome != Failed || r.retryFailed(batch, verdict) || len(batch.Entries) < 2 {
+			continue
+		}
+		if stands, _ := r.failureStands(index); !stands {
 			continue
 		}
 		r.bisect(batch, verdict)

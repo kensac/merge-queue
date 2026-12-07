@@ -1,0 +1,26 @@
+events:
+  - abandoned batch 1: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - abandoned batch 2: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - abandoned batch 3: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - formed batch 4 on base as b4: #1 (the first ready entry: #1 is retested in batches of at most 1 after its batch failed)
+actions:
+  - delete branch merge-queue/batch-1 (batch 1 was abandoned)
+  - delete branch merge-queue/batch-2 (batch 2 was abandoned)
+  - delete branch merge-queue/batch-3 (batch 3 was abandoned)
+  - build batch 4 on base from #1 and push it to merge-queue/batch-4 -> applied #1
+  - open the pull request for merge-queue/batch-4
+  - write the status comment on #1: **Merge queue:** Testing in batch 4 (starting checks).
+  - set merge-queue status pending on h1: Testing in batch 4 (starting checks)
+  - write the status comment on #2: **Merge queue:** Queued, position 2 of 4.
+  - set merge-queue status pending on h2: Queued, position 2 of 4
+  - write the status comment on #3: **Merge queue:** Queued, position 3 of 4.
+  - set merge-queue status pending on h3: Queued, position 3 of 4
+  - write the status comment on #4: **Merge queue:** Queued, position 4 of 4.
+  - set merge-queue status pending on h4: Queued, position 4 of 4
+state:
+  next batch: 5
+  entry #1: queued head h1, priority 0, size limit 1, in batch 4
+  entry #2: queued head h2, priority 0, size limit 1
+  entry #3: queued head h3, priority 0
+  entry #4: queued head h4, priority 0
+  batch 4: #1 on base, candidate b4

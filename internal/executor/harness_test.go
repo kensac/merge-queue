@@ -194,12 +194,15 @@ const Flaky = "FLAKY"
 // ci runs CI on every open batch pull request that has not been tested yet,
 // and finishes any rerun: the check fails where any file says Broken, and
 // passes otherwise.
-func (w *world) ci() {
+func (w *world) ci() { w.ciOn(func(int) bool { return true }) }
+
+// ciOn runs CI on the open batch pull requests chosen, in any order.
+func (w *world) ciOn(chosen func(number int) bool) {
 	w.t.Helper()
 	w.gh.FollowPushes()
 	for _, number := range sortedPRs(w.gh) {
 		pullRequest := w.gh.PullRequests[number]
-		if !pullRequest.Batch || pullRequest.State != "OPEN" {
+		if !pullRequest.Batch || pullRequest.State != "OPEN" || !chosen(number) {
 			continue
 		}
 		if len(w.gh.Checks[pullRequest.Head]) == 0 {

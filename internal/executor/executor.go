@@ -113,15 +113,21 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 			return nil, err
 		}
 	}
+	snapshot.LandedBatches = map[domain.BatchID]bool{}
 	if len(state.Batches) > 0 && snapshot.BaseHead != state.Batches[0].BatchBase {
-		first := state.Batches[0]
-		landed := snapshot.BaseHead == first.Candidate
-		if !landed {
-			if landed, err = e.GitHub.Contains(ctx, first.Candidate, snapshot.BaseHead); err != nil {
-				return nil, err
+		// A landing through a later batch lands every batch before it.
+		for _, batch := range state.Batches {
+			landed := snapshot.BaseHead == batch.Candidate
+			if !landed {
+				if landed, err = e.GitHub.Contains(ctx, batch.Candidate, snapshot.BaseHead); err != nil {
+					return nil, err
+				}
 			}
+			if !landed {
+				break
+			}
+			snapshot.LandedBatches[batch.ID] = true
 		}
-		snapshot.FirstBatchLanded = landed
 	}
 	if snapshot.BatchBranches, err = e.GitHub.BatchBranches(ctx); err != nil {
 		return nil, err

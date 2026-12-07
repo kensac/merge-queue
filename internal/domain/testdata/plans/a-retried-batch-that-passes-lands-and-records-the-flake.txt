@@ -1,6 +1,6 @@
 events:
   - landed batch 1 (#1)
-  - recorded check as flaky: it failed on batch 1 and passed when rerun
+  - recorded check as flaky: it failed on batch 1, which landed
 actions:
   - fast-forward the base to b1 (batch 1) -> landed
   - write the status comment on #1: **Merge queue:** landed on main as https://github.com/o/r/commit/c1 in batch 1 (with #1).
