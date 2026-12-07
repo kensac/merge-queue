@@ -1,0 +1,994 @@
+// Package fakegithub is an in-memory GitHub for tests: the REST and GraphQL
+// endpoints the queue calls, served by httptest, with refs, commits and the
+// state file kept in a real bare git repository.
+//
+// It enforces what GitHub enforces where the queue relies on it: a ref
+// update is a fast-forward unless forced, branch protection refuses a base
+// update whose required checks have not passed, the contents API refuses a
+// write based on a stale blob, and a pull request whose head the base comes
+// to contain is marked merged.
+package fakegithub
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Repository is the fake's repository name.
+const Repository = "o/r"
+
+// ActionsApp is the app id GitHub Actions check runs carry.
+const ActionsApp = 15368
+
+// PR is a pull request.
+type PR struct {
+	Number    int
+	State     string // OPEN, CLOSED or MERGED
+	Draft     bool
+	Base      string
+	HeadRef   string
+	HeadRepo  string
+	Head      string
+	Title     string
+	Body      string
+	Author    string
+	Labels    []string
+	AutoMerge bool
+	// Batch marks a pull request the queue opened for a batch.
+	Batch bool
+}
+
+// CheckRun is one check run on a commit.
+type CheckRun struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Conclusion  string `json:"conclusion,omitempty"`
+	DetailsURL  string `json:"details_url"`
+	StartedAt   string `json:"started_at"`
+	CompletedAt string `json:"completed_at,omitempty"`
+	App         struct {
+		ID int64 `json:"id"`
+	} `json:"app"`
+}
+
+// Status is one commit status.
+type Status struct {
+	ID          int64  `json:"id"`
+	Context     string `json:"context"`
+	State       string `json:"state"`
+	Description string `json:"description"`
+	TargetURL   string `json:"target_url"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+// Comment is an issue comment.
+type Comment struct {
+	ID   int64  `json:"id"`
+	Body string `json:"body"`
+	PR   int    `json:"-"`
+}
+
+// Call is one request the fake answered.
+type Call struct {
+	Method string
+	Path   string
+	Body   string
+}
+
+// Write reports whether the call changes something.
+func (c Call) Write() bool {
+	return c.Method != http.MethodGet && !(c.Method == http.MethodPost && c.Path == "/graphql" &&
+		!strings.Contains(c.Body, "mutation"))
+}
+
+func (c Call) String() string { return c.Method + " " + c.Path }
+
+// Fake is the fake GitHub.
+type Fake struct {
+	t    testing.TB
+	mu   sync.Mutex
+	Bare string
+	// Server serves the API; its URL is the API root.
+	Server *httptest.Server
+
+	PRs       map[int]*PR
+	Checks    map[string][]*CheckRun
+	Statuses  map[string][]*Status
+	Comments  []*Comment
+	Labels    map[string]bool
+	Reactions []string
+	// Dispatches lists the workflows dispatched, as "file@ref".
+	Dispatches []string
+	// Protection lists the required checks classic branch protection
+	// reports for the base, or nil for an unprotected base.
+	Protection []string
+	// Rules lists required checks from rulesets.
+	Rules []string
+	// ProtectionReadable: the protection endpoint answers (it needs admin).
+	ProtectionReadable bool
+	// WorkflowJobs is the jobs in each workflow's latest successful run on
+	// the base; a workflow not listed has no run.
+	WorkflowJobs map[string]int
+	// PageSize is the largest page a list returns, so pagination is tested.
+	PageSize int
+	// Fault, when set, is asked before each request; a status it returns is
+	// answered instead of serving the request.
+	Fault func(call Call, index int) int
+	// OnWrite is called after each write succeeds.
+	OnWrite func(call Call)
+
+	Calls  []Call
+	nextID int64
+	clock  int
+}
+
+// New starts a fake GitHub over the bare repository at bare.
+func New(t testing.TB, bare string) *Fake {
+	f := &Fake{
+		t:                  t,
+		Bare:               bare,
+		PRs:                map[int]*PR{},
+		Checks:             map[string][]*CheckRun{},
+		Statuses:           map[string][]*Status{},
+		Labels:             map[string]bool{},
+		WorkflowJobs:       map[string]int{},
+		ProtectionReadable: true,
+		PageSize:           100,
+		nextID:             1000,
+	}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Server.Close)
+	return f
+}
+
+// URL is the API root.
+func (f *Fake) URL() string { return f.Server.URL }
+
+func (f *Fake) id() int64 { f.nextID++; return f.nextID }
+
+func (f *Fake) tick() string {
+	f.clock++
+	return fmt.Sprintf("2026-01-01T00:%02d:%02dZ", f.clock/60, f.clock%60)
+}
+
+// git runs git in the bare repository.
+func (f *Fake) git(args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = f.Bare
+	output, err := cmd.Output()
+	if err != nil {
+		var stderr string
+		if exit, ok := err.(*exec.ExitError); ok { //nolint:errorlint // exec returns it unwrapped
+			stderr = string(exit.Stderr)
+		}
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, stderr)
+	}
+	return strings.TrimSpace(string(output)), nil
+}
+
+func (f *Fake) gitInput(input string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = f.Bare
+	cmd.Stdin = strings.NewReader(input)
+	cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=GitHub", "GIT_AUTHOR_EMAIL=noreply@github.com",
+		"GIT_COMMITTER_NAME=GitHub", "GIT_COMMITTER_EMAIL=noreply@github.com")
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return strings.TrimSpace(string(output)), nil
+}
+
+// Ref is what a branch points at, or "".
+func (f *Fake) Ref(branch string) string {
+	sha, err := f.git("rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	if err != nil {
+		return ""
+	}
+	return sha
+}
+
+func (f *Fake) isAncestor(ancestor, descendant string) bool {
+	_, err := f.git("merge-base", "--is-ancestor", ancestor, descendant)
+	return err == nil
+}
+
+func (f *Fake) hasCommit(sha string) bool {
+	_, err := f.git("cat-file", "-e", sha+"^{commit}")
+	return err == nil
+}
+
+// AddPR registers a pull request whose head is already at refs/pull/N/head.
+func (f *Fake) AddPR(pr *PR) *PR {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if pr.State == "" {
+		pr.State = "OPEN"
+	}
+	if pr.Base == "" {
+		pr.Base = "main"
+	}
+	if pr.HeadRef == "" {
+		pr.HeadRef = fmt.Sprintf("feature-%d", pr.Number)
+	}
+	if pr.HeadRepo == "" {
+		pr.HeadRepo = Repository
+	}
+	if pr.Title == "" {
+		pr.Title = fmt.Sprintf("Change %d", pr.Number)
+	}
+	if pr.Author == "" {
+		pr.Author = "someone"
+	}
+	if pr.Head == "" {
+		pr.Head, _ = f.git("rev-parse", fmt.Sprintf("refs/pull/%d/head", pr.Number))
+	}
+	if pr.HeadRepo == Repository {
+		_, _ = f.git("update-ref", "refs/heads/"+pr.HeadRef, pr.Head)
+	}
+	f.PRs[pr.Number] = pr
+	return pr
+}
+
+// SetCheck records a check run on a commit: state is "pending", or a
+// conclusion such as "success", "failure" or "cancelled". A later call for
+// the same name is a rerun, and supersedes the earlier one.
+func (f *Fake) SetCheck(sha, name, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	run := &CheckRun{ID: f.id(), Name: name, DetailsURL: fmt.Sprintf("https://ci.example/%s/%s", name, sha[:7])}
+	run.App.ID = ActionsApp
+	run.StartedAt = f.tick()
+	if state == "pending" {
+		run.Status = "in_progress"
+	} else {
+		run.Status, run.Conclusion, run.CompletedAt = "completed", state, f.tick()
+	}
+	f.Checks[sha] = append(f.Checks[sha], run)
+}
+
+// Pass records a passing run of each check on a commit.
+func (f *Fake) Pass(sha string, names ...string) {
+	for _, name := range names {
+		f.SetCheck(sha, name, "success")
+	}
+}
+
+// Comment is the queue's comment on a pull request, or "".
+func (f *Fake) Comment(number int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, comment := range f.Comments {
+		if comment.PR == number && strings.Contains(comment.Body, "<!-- merge-queue-status -->") {
+			return comment.Body
+		}
+	}
+	return ""
+}
+
+// CommentsOn is every comment on a pull request.
+func (f *Fake) CommentsOn(number int) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, comment := range f.Comments {
+		if comment.PR == number {
+			out = append(out, comment.Body)
+		}
+	}
+	return out
+}
+
+// BatchPR is the open pull request from a branch, or nil.
+func (f *Fake) BatchPR(branch string) *PR {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, pr := range f.PRs {
+		if pr.HeadRef == branch && pr.State == "OPEN" {
+			return pr
+		}
+	}
+	return nil
+}
+
+// Writes is every write made, as "METHOD path".
+func (f *Fake) Writes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, call := range f.Calls {
+		if call.Write() {
+			out = append(out, call.String())
+		}
+	}
+	return out
+}
+
+// StatusOf is the newest merge-queue commit status on a commit, or nil.
+func (f *Fake) StatusOf(sha string) *Status {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var found *Status
+	for _, status := range f.Statuses[sha] {
+		if status.Context == "merge-queue" {
+			found = status
+		}
+	}
+	return found
+}
+
+// serving -------------------------------------------------------------------
+
+type answer struct {
+	status int
+	body   any
+	link   string
+}
+
+func ok(body any) answer      { return answer{status: 200, body: body} }
+func created(body any) answer { return answer{status: 201, body: body} }
+func fail(status int) answer {
+	return answer{status: status, body: map[string]string{"message": http.StatusText(status)}}
+}
+func failed(status int, message string) answer {
+	return answer{status: status, body: map[string]string{"message": message}}
+}
+
+func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
+	data, _ := io.ReadAll(r.Body)
+	path := r.URL.EscapedPath()
+	if r.URL.RawQuery != "" {
+		path += "?" + r.URL.RawQuery
+	}
+	call := Call{Method: r.Method, Path: path, Body: string(data)}
+	f.mu.Lock()
+	index := len(f.Calls)
+	f.Calls = append(f.Calls, call)
+	fault := f.Fault
+	f.mu.Unlock()
+	if r.Header.Get("Authorization") == "" {
+		f.write(w, fail(401))
+		return
+	}
+	if fault != nil {
+		if status := fault(call, index); status != 0 {
+			f.write(w, failed(status, "injected failure"))
+			return
+		}
+	}
+	f.mu.Lock()
+	result := f.route(r, data)
+	onWrite := f.OnWrite
+	f.mu.Unlock()
+	if onWrite != nil && call.Write() && result.status < 300 {
+		onWrite(call)
+	}
+	f.write(w, result)
+}
+
+func (f *Fake) write(w http.ResponseWriter, a answer) {
+	if a.link != "" {
+		w.Header().Set("Link", a.link)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if a.status == 204 {
+		w.WriteHeader(204)
+		return
+	}
+	w.WriteHeader(a.status)
+	_ = json.NewEncoder(w).Encode(a.body)
+}
+
+type route struct {
+	method  string
+	pattern *regexp.Regexp
+	handle  func(f *Fake, match []string, query url.Values, body []byte) answer
+}
+
+func r(method, pattern string, handle func(*Fake, []string, url.Values, []byte) answer) route {
+	return route{method, regexp.MustCompile("^/repos/" + Repository + pattern + "$"), handle}
+}
+
+var routes = []route{
+	r("GET", `/branches/([^/]+)/protection/required_status_checks`, (*Fake).getProtection),
+	r("GET", `/branches/([^/]+)`, (*Fake).getBranch),
+	r("GET", `/rules/branches/([^/]+)`, (*Fake).getRules),
+	r("GET", `/git/ref/heads/(.+)`, (*Fake).getRef),
+	r("GET", `/git/matching-refs/heads/(.*)`, (*Fake).matchingRefs),
+	r("PATCH", `/git/refs/heads/(.+)`, (*Fake).updateRef),
+	r("DELETE", `/git/refs/heads/(.+)`, (*Fake).deleteRef),
+	r("POST", `/git/refs`, (*Fake).createRef),
+	r("POST", `/git/trees`, (*Fake).createTree),
+	r("POST", `/git/commits`, (*Fake).createCommit),
+	r("GET", `/compare/([0-9a-f]+)\.\.\.([0-9a-f]+)`, (*Fake).compare),
+	r("GET", `/contents/(.+)`, (*Fake).getContents),
+	r("PUT", `/contents/(.+)`, (*Fake).putContents),
+	r("GET", `/commits/([0-9a-f]+)/check-runs`, (*Fake).checkRuns),
+	r("GET", `/commits/([0-9a-f]+)/status`, (*Fake).combinedStatus),
+	r("POST", `/statuses/([0-9a-f]+)`, (*Fake).postStatus),
+	r("GET", `/labels/(.+)`, (*Fake).getLabel),
+	r("POST", `/labels`, (*Fake).createLabel),
+	r("POST", `/issues/(\d+)/labels`, (*Fake).addLabels),
+	r("DELETE", `/issues/(\d+)/labels/(.+)`, (*Fake).removeLabel),
+	r("GET", `/issues/(\d+)/comments`, (*Fake).listComments),
+	r("POST", `/issues/(\d+)/comments`, (*Fake).createComment),
+	r("PATCH", `/issues/comments/(\d+)`, (*Fake).editComment),
+	r("POST", `/issues/comments/(\d+)/reactions`, (*Fake).react),
+	r("GET", `/pulls`, (*Fake).listPulls),
+	r("POST", `/pulls`, (*Fake).createPull),
+	r("PATCH", `/pulls/(\d+)`, (*Fake).updatePull),
+	r("POST", `/actions/workflows/([^/]+)/dispatches`, (*Fake).dispatch),
+	r("GET", `/actions/workflows/([^/]+)/runs`, (*Fake).workflowRuns),
+	r("GET", `/actions/runs/(\d+)/jobs`, (*Fake).jobs),
+}
+
+func (f *Fake) route(request *http.Request, body []byte) answer {
+	if request.URL.Path == "/graphql" && request.Method == http.MethodPost {
+		return f.graphql(body)
+	}
+	for _, route := range routes {
+		if route.method != request.Method {
+			continue
+		}
+		match := route.pattern.FindStringSubmatch(request.URL.EscapedPath())
+		if match == nil {
+			continue
+		}
+		for i := range match {
+			match[i], _ = url.PathUnescape(match[i])
+		}
+		return route.handle(f, match, request.URL.Query(), body)
+	}
+	f.t.Errorf("fake GitHub has no route for %s %s", request.Method, request.URL)
+	return fail(404)
+}
+
+// paginate answers one page of items, linking the next.
+func (f *Fake) paginate(path string, query url.Values, items []any) answer {
+	size := f.PageSize
+	if requested, err := strconv.Atoi(query.Get("per_page")); err == nil && requested < size {
+		size = requested
+	}
+	pageNumber := max(1, atoi(query.Get("page")))
+	start := min(len(items), (pageNumber-1)*size)
+	end := min(len(items), start+size)
+	a := ok(items[start:end])
+	if end < len(items) {
+		next := maps.Clone(query)
+		next.Set("page", strconv.Itoa(pageNumber+1))
+		a.link = fmt.Sprintf(`<%s%s?%s>; rel="next"`, f.Server.URL, path, next.Encode())
+	}
+	return a
+}
+
+func atoi(text string) int { n, _ := strconv.Atoi(text); return n }
+
+func decode(body []byte, into any) {
+	_ = json.Unmarshal(body, into)
+}
+
+// protection -----------------------------------------------------------------
+
+func (f *Fake) getProtection(match []string, _ url.Values, _ []byte) answer {
+	if match[1] != "main" || f.Protection == nil {
+		return fail(404)
+	}
+	if !f.ProtectionReadable {
+		return fail(403)
+	}
+	return ok(map[string]any{"contexts": f.Protection})
+}
+
+func (f *Fake) getBranch(match []string, _ url.Values, _ []byte) answer {
+	sha := f.Ref(match[1])
+	if sha == "" {
+		return fail(404)
+	}
+	payload := map[string]any{"name": match[1], "commit": map[string]string{"sha": sha}}
+	if match[1] == "main" && f.Protection != nil {
+		payload["protected"] = true
+		payload["protection"] = map[string]any{"required_status_checks": map[string]any{"contexts": f.Protection}}
+	}
+	return ok(payload)
+}
+
+func (f *Fake) getRules(match []string, _ url.Values, _ []byte) answer {
+	if match[1] != "main" || len(f.Rules) == 0 {
+		return ok([]any{})
+	}
+	var checks []map[string]any
+	for _, name := range f.Rules {
+		checks = append(checks, map[string]any{"context": name})
+	}
+	return ok([]any{map[string]any{"type": "required_status_checks",
+		"parameters": map[string]any{"required_status_checks": checks}}})
+}
+
+// required is every check the base requires.
+func (f *Fake) required() []string {
+	return append(append([]string(nil), f.Protection...), f.Rules...)
+}
+
+// passed reports whether every required check's newest run on sha passed.
+func (f *Fake) passed(sha string) bool {
+	for _, name := range f.required() {
+		var newest *CheckRun
+		for _, run := range f.Checks[sha] {
+			if run.Name == name {
+				newest = run
+			}
+		}
+		if newest == nil || newest.Conclusion != "success" {
+			return false
+		}
+	}
+	return true
+}
+
+// refs -------------------------------------------------------------------------
+
+func (f *Fake) getRef(match []string, _ url.Values, _ []byte) answer {
+	sha := f.Ref(match[1])
+	if sha == "" {
+		return fail(404)
+	}
+	return ok(map[string]any{"ref": "refs/heads/" + match[1], "object": map[string]string{"sha": sha, "type": "commit"}})
+}
+
+func (f *Fake) matchingRefs(match []string, query url.Values, _ []byte) answer {
+	output, _ := f.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"+match[1])
+	var items []any
+	for line := range strings.SplitSeq(output, "\n") {
+		if name, sha, found := strings.Cut(line, " "); found && strings.HasPrefix(name, "refs/heads/"+match[1]) {
+			items = append(items, map[string]any{"ref": name, "object": map[string]string{"sha": sha}})
+		}
+	}
+	return f.paginate("/repos/"+Repository+"/git/matching-refs/heads/"+match[1], query, items)
+}
+
+func (f *Fake) updateRef(match []string, _ url.Values, body []byte) answer {
+	var request struct {
+		SHA   string `json:"sha"`
+		Force bool   `json:"force"`
+	}
+	decode(body, &request)
+	branch := match[1]
+	current := f.Ref(branch)
+	if current == "" {
+		return failed(422, "Reference does not exist")
+	}
+	if !f.hasCommit(request.SHA) {
+		return failed(422, "Object does not exist")
+	}
+	if !request.Force && !f.isAncestor(current, request.SHA) {
+		return failed(422, "Update is not a fast forward")
+	}
+	if branch == "main" && len(f.required()) > 0 && !f.passed(request.SHA) {
+		return failed(422, "Required status checks have not passed")
+	}
+	if _, err := f.git("update-ref", "refs/heads/"+branch, request.SHA, current); err != nil {
+		return failed(422, err.Error())
+	}
+	if branch == "main" {
+		f.markMerged(request.SHA)
+	}
+	return ok(map[string]any{"ref": "refs/heads/" + branch, "object": map[string]string{"sha": request.SHA}})
+}
+
+// markMerged marks merged every open pull request into the base whose head
+// the base now contains, as GitHub does on a push.
+func (f *Fake) markMerged(main string) {
+	for _, pr := range f.PRs {
+		if pr.State == "OPEN" && pr.Base == "main" && pr.Head != "" && f.isAncestor(pr.Head, main) {
+			pr.State = "MERGED"
+		}
+	}
+}
+
+// Push moves a branch outside the queue (a person pushing), with no checks.
+func (f *Fake) Push(branch, sha string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.git("update-ref", "refs/heads/"+branch, sha); err != nil {
+		f.t.Fatal(err)
+	}
+	if branch == "main" {
+		f.markMerged(sha)
+	}
+}
+
+func (f *Fake) deleteRef(match []string, _ url.Values, _ []byte) answer {
+	if f.Ref(match[1]) == "" {
+		return failed(422, "Reference does not exist")
+	}
+	if _, err := f.git("update-ref", "-d", "refs/heads/"+match[1]); err != nil {
+		return failed(422, err.Error())
+	}
+	// Deleting a pull request's head branch closes it.
+	for _, pr := range f.PRs {
+		if pr.State == "OPEN" && pr.HeadRef == match[1] && pr.HeadRepo == Repository {
+			pr.State = "CLOSED"
+		}
+	}
+	return answer{status: 204}
+}
+
+func (f *Fake) createRef(_ []string, _ url.Values, body []byte) answer {
+	var request struct {
+		Ref string `json:"ref"`
+		SHA string `json:"sha"`
+	}
+	decode(body, &request)
+	if _, err := f.git("rev-parse", "--verify", "--quiet", request.Ref); err == nil {
+		return failed(422, "Reference already exists")
+	}
+	if _, err := f.git("update-ref", request.Ref, request.SHA); err != nil {
+		return failed(422, err.Error())
+	}
+	return created(map[string]any{"ref": request.Ref, "object": map[string]string{"sha": request.SHA}})
+}
+
+func (f *Fake) createTree(_ []string, _ url.Values, body []byte) answer {
+	var request struct {
+		Tree []struct {
+			Path    string `json:"path"`
+			Mode    string `json:"mode"`
+			Content string `json:"content"`
+		} `json:"tree"`
+	}
+	decode(body, &request)
+	var lines []string
+	for _, item := range request.Tree {
+		blob, err := f.gitInput(item.Content, "hash-object", "-w", "--stdin")
+		if err != nil {
+			return failed(422, err.Error())
+		}
+		lines = append(lines, fmt.Sprintf("%s blob %s\t%s", item.Mode, blob, item.Path))
+	}
+	tree, err := f.gitInput(strings.Join(lines, "\n")+"\n", "mktree")
+	if err != nil {
+		return failed(422, err.Error())
+	}
+	return created(map[string]string{"sha": tree})
+}
+
+func (f *Fake) createCommit(_ []string, _ url.Values, body []byte) answer {
+	var request struct {
+		Message string   `json:"message"`
+		Tree    string   `json:"tree"`
+		Parents []string `json:"parents"`
+	}
+	decode(body, &request)
+	args := []string{"commit-tree", request.Tree}
+	for _, parent := range request.Parents {
+		args = append(args, "-p", parent)
+	}
+	commit, err := f.gitInput(request.Message, args...)
+	if err != nil {
+		return failed(422, err.Error())
+	}
+	return created(map[string]string{"sha": commit})
+}
+
+func (f *Fake) compare(match []string, _ url.Values, _ []byte) answer {
+	base, head := match[1], match[2]
+	if !f.hasCommit(base) || !f.hasCommit(head) {
+		return fail(404)
+	}
+	status := "diverged"
+	switch {
+	case base == head:
+		status = "identical"
+	case f.isAncestor(base, head):
+		status = "ahead"
+	case f.isAncestor(head, base):
+		status = "behind"
+	}
+	return ok(map[string]string{"status": status})
+}
+
+// contents ---------------------------------------------------------------------
+
+func (f *Fake) getContents(match []string, query url.Values, _ []byte) answer {
+	ref := query.Get("ref")
+	blob, err := f.git("rev-parse", "--verify", "--quiet", "refs/heads/"+ref+":"+match[1])
+	if err != nil {
+		return fail(404)
+	}
+	content, err := f.git("cat-file", "blob", blob)
+	if err != nil {
+		return fail(404)
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(content + "\n"))
+	// GitHub wraps the content at 60 characters.
+	var wrapped strings.Builder
+	for i := 0; i < len(encoded); i += 60 {
+		wrapped.WriteString(encoded[i:min(len(encoded), i+60)])
+		wrapped.WriteString("\n")
+	}
+	return ok(map[string]string{"sha": blob, "content": wrapped.String(), "encoding": "base64"})
+}
+
+func (f *Fake) putContents(match []string, _ url.Values, body []byte) answer {
+	var request struct {
+		Message string `json:"message"`
+		Content string `json:"content"`
+		SHA     string `json:"sha"`
+		Branch  string `json:"branch"`
+	}
+	decode(body, &request)
+	head := f.Ref(request.Branch)
+	if head == "" {
+		return fail(404)
+	}
+	current, _ := f.git("rev-parse", "--verify", "--quiet", head+":"+match[1])
+	if current != request.SHA {
+		return failed(409, fmt.Sprintf("%s does not match %s", match[1], request.SHA))
+	}
+	content, err := base64.StdEncoding.DecodeString(request.Content)
+	if err != nil {
+		return failed(422, "content is not base64")
+	}
+	blob, err := f.gitInput(string(content), "hash-object", "-w", "--stdin")
+	if err != nil {
+		return failed(422, err.Error())
+	}
+	tree, err := f.gitInput(fmt.Sprintf("100644 blob %s\t%s\n", blob, match[1]), "mktree")
+	if err != nil {
+		return failed(422, err.Error())
+	}
+	commit, err := f.gitInput(request.Message, "commit-tree", tree, "-p", head)
+	if err != nil {
+		return failed(422, err.Error())
+	}
+	if _, err := f.git("update-ref", "refs/heads/"+request.Branch, commit, head); err != nil {
+		return failed(409, err.Error())
+	}
+	return ok(map[string]any{"content": map[string]string{"sha": blob}, "commit": map[string]string{"sha": commit}})
+}
+
+// StateFile is the state file's text on the state branch, or "".
+func (f *Fake) StateFile() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	content, err := f.git("show", "refs/heads/merge-queue/state:state.json")
+	if err != nil {
+		return ""
+	}
+	return content
+}
+
+// checks and statuses -----------------------------------------------------------
+
+func (f *Fake) checkRuns(match []string, query url.Values, _ []byte) answer {
+	var items []any
+	for _, run := range f.Checks[match[1]] {
+		items = append(items, run)
+	}
+	a := f.paginate("/repos/"+Repository+"/commits/"+match[1]+"/check-runs", query, items)
+	a.body = map[string]any{"total_count": len(items), "check_runs": a.body}
+	return a
+}
+
+func (f *Fake) combinedStatus(match []string, _ url.Values, _ []byte) answer {
+	latest := map[string]*Status{}
+	for _, status := range f.Statuses[match[1]] {
+		latest[status.Context] = status
+	}
+	var statuses []*Status
+	for _, name := range slices.Sorted(maps.Keys(latest)) {
+		statuses = append(statuses, latest[name])
+	}
+	return ok(map[string]any{"statuses": statuses})
+}
+
+func (f *Fake) postStatus(match []string, _ url.Values, body []byte) answer {
+	status := &Status{ID: f.id(), UpdatedAt: f.tick()}
+	decode(body, status)
+	f.Statuses[match[1]] = append(f.Statuses[match[1]], status)
+	return created(status)
+}
+
+// labels and comments -------------------------------------------------------------
+
+func (f *Fake) getLabel(match []string, _ url.Values, _ []byte) answer {
+	if !f.Labels[match[1]] {
+		return fail(404)
+	}
+	return ok(map[string]string{"name": match[1]})
+}
+
+func (f *Fake) createLabel(_ []string, _ url.Values, body []byte) answer {
+	var request struct {
+		Name string `json:"name"`
+	}
+	decode(body, &request)
+	if f.Labels[request.Name] {
+		return failed(422, "already_exists")
+	}
+	f.Labels[request.Name] = true
+	return created(request)
+}
+
+func (f *Fake) addLabels(match []string, _ url.Values, body []byte) answer {
+	pr := f.PRs[atoi(match[1])]
+	if pr == nil {
+		return fail(404)
+	}
+	var request struct {
+		Labels []string `json:"labels"`
+	}
+	decode(body, &request)
+	for _, label := range request.Labels {
+		if !slices.Contains(pr.Labels, label) {
+			pr.Labels = append(pr.Labels, label)
+		}
+	}
+	return ok(pr.Labels)
+}
+
+func (f *Fake) removeLabel(match []string, _ url.Values, _ []byte) answer {
+	pr := f.PRs[atoi(match[1])]
+	if pr == nil || !slices.Contains(pr.Labels, match[2]) {
+		return failed(404, "Label does not exist")
+	}
+	pr.Labels = slices.DeleteFunc(pr.Labels, func(label string) bool { return label == match[2] })
+	return ok(pr.Labels)
+}
+
+func (f *Fake) listComments(match []string, query url.Values, _ []byte) answer {
+	var items []any
+	for _, comment := range f.Comments {
+		if comment.PR == atoi(match[1]) {
+			items = append(items, comment)
+		}
+	}
+	return f.paginate("/repos/"+Repository+"/issues/"+match[1]+"/comments", query, items)
+}
+
+func (f *Fake) createComment(match []string, _ url.Values, body []byte) answer {
+	comment := &Comment{ID: f.id(), PR: atoi(match[1])}
+	decode(body, comment)
+	f.Comments = append(f.Comments, comment)
+	return created(comment)
+}
+
+func (f *Fake) editComment(match []string, _ url.Values, body []byte) answer {
+	for _, comment := range f.Comments {
+		if comment.ID == int64(atoi(match[1])) {
+			decode(body, comment)
+			return ok(comment)
+		}
+	}
+	return fail(404)
+}
+
+func (f *Fake) react(match []string, _ url.Values, body []byte) answer {
+	var request struct {
+		Content string `json:"content"`
+	}
+	decode(body, &request)
+	f.Reactions = append(f.Reactions, match[1]+":"+request.Content)
+	return created(request)
+}
+
+// pulls ------------------------------------------------------------------------
+
+func (f *Fake) pullJSON(pr *PR) map[string]any {
+	return map[string]any{
+		"number": pr.Number, "state": strings.ToLower(pr.State), "title": pr.Title, "body": pr.Body,
+		"html_url": fmt.Sprintf("https://github.com/%s/pull/%d", Repository, pr.Number),
+		"head":     map[string]any{"ref": pr.HeadRef, "sha": pr.Head},
+		"base":     map[string]any{"ref": pr.Base},
+	}
+}
+
+func (f *Fake) listPulls(_ []string, query url.Values, _ []byte) answer {
+	var items []any
+	for _, number := range slices.Sorted(maps.Keys(f.PRs)) {
+		pr := f.PRs[number]
+		if query.Get("state") == "open" && pr.State != "OPEN" {
+			continue
+		}
+		if head := query.Get("head"); head != "" && head != strings.Split(Repository, "/")[0]+":"+pr.HeadRef {
+			continue
+		}
+		if base := query.Get("base"); base != "" && base != pr.Base {
+			continue
+		}
+		items = append(items, f.pullJSON(pr))
+	}
+	return f.paginate("/repos/"+Repository+"/pulls", query, items)
+}
+
+func (f *Fake) createPull(_ []string, _ url.Values, body []byte) answer {
+	var request struct {
+		Title string `json:"title"`
+		Head  string `json:"head"`
+		Base  string `json:"base"`
+		Body  string `json:"body"`
+	}
+	decode(body, &request)
+	head := f.Ref(request.Head)
+	if head == "" {
+		return failed(422, "head does not exist")
+	}
+	for _, pr := range f.PRs {
+		if pr.State == "OPEN" && pr.HeadRef == request.Head {
+			return failed(422, "A pull request already exists")
+		}
+	}
+	number := 1
+	for existing := range f.PRs {
+		number = max(number, existing+1)
+	}
+	pr := &PR{Number: number, State: "OPEN", Base: request.Base, HeadRef: request.Head, HeadRepo: Repository,
+		Head: head, Title: request.Title, Body: request.Body, Author: "merge-queue-bot", Batch: true}
+	f.PRs[number] = pr
+	return created(f.pullJSON(pr))
+}
+
+func (f *Fake) updatePull(match []string, _ url.Values, body []byte) answer {
+	pr := f.PRs[atoi(match[1])]
+	if pr == nil {
+		return fail(404)
+	}
+	var request struct {
+		State string `json:"state"`
+		Base  string `json:"base"`
+	}
+	decode(body, &request)
+	if request.State == "closed" && pr.State == "OPEN" {
+		pr.State = "CLOSED"
+	}
+	if request.Base != "" {
+		pr.Base = request.Base
+	}
+	return ok(f.pullJSON(pr))
+}
+
+// actions ----------------------------------------------------------------------
+
+func (f *Fake) dispatch(match []string, _ url.Values, body []byte) answer {
+	var request struct {
+		Ref string `json:"ref"`
+	}
+	decode(body, &request)
+	f.Dispatches = append(f.Dispatches, match[1]+"@"+request.Ref)
+	return answer{status: 204}
+}
+
+func (f *Fake) workflowRuns(match []string, _ url.Values, _ []byte) answer {
+	jobs, found := f.WorkflowJobs[match[1]]
+	if !found {
+		return ok(map[string]any{"workflow_runs": []any{}})
+	}
+	return ok(map[string]any{"workflow_runs": []any{map[string]any{"id": 9000 + jobs}}})
+}
+
+func (f *Fake) jobs(match []string, query url.Values, _ []byte) answer {
+	count := atoi(match[1]) - 9000
+	var items []any
+	for i := range count {
+		items = append(items, map[string]any{"id": i, "conclusion": "success"})
+	}
+	// A skipped job takes no runner slot.
+	items = append(items, map[string]any{"id": count, "conclusion": "skipped"})
+	a := f.paginate("/repos/"+Repository+"/actions/runs/"+match[1]+"/jobs", query, items)
+	a.body = map[string]any{"jobs": a.body}
+	return a
+}
