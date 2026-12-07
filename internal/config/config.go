@@ -96,7 +96,7 @@ var known = map[string][]string{
 func Load(path string) (Config, error) {
 	text, err := os.ReadFile(path)
 	if err != nil {
-		return Config{}, err
+		return Config{}, fmt.Errorf("reading the configuration: %w", err)
 	}
 	return ParseTOML(string(text))
 }

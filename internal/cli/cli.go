@@ -82,7 +82,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 		return o, fmt.Errorf("unknown action %q", o.action)
 	}
 	if err := flags.Parse(args[1:]); err != nil {
-		return o, err
+		return o, fmt.Errorf("%s: %w", o.action, err)
 	}
 	if flags.NArg() > 0 {
 		return o, fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))

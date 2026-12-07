@@ -63,10 +63,9 @@ func run(input io.Reader, out io.Writer, packageBudget, testBudget time.Duration
 			if e.Action == "fail" {
 				failed = append(failed, key)
 			}
-			switch {
-			case e.Test == "":
+			if e.Test == "" {
 				packages = append(packages, timing{e.Package, elapsed})
-			default:
+			} else {
 				tests = append(tests, timing{e.Package + "." + e.Test, elapsed})
 			}
 		}

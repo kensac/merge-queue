@@ -27,10 +27,10 @@ func client(t *testing.T, handler http.HandlerFunc) (*githubapi.Client, *[]time.
 func TestATransientFailureIsRetriedWithBackoff(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	c, waits := client(t, func(w http.ResponseWriter, r *http.Request) {
+	c, waits := client(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		if calls < 3 {
-			w.WriteHeader(502)
+			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
 		_, _ = fmt.Fprint(w, `{"ok": true}`)
@@ -47,15 +47,15 @@ func TestATransientFailureIsRetriedWithBackoff(t *testing.T) {
 func TestTheSecondaryRateLimitWaitsAsLongAsGitHubSays(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	c, waits := client(t, func(w http.ResponseWriter, r *http.Request) {
+	c, waits := client(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		if calls == 1 {
 			w.Header().Set("Retry-After", "7")
-			w.WriteHeader(403)
+			w.WriteHeader(http.StatusForbidden)
 			_, _ = fmt.Fprint(w, `{"message": "You have exceeded a secondary rate limit"}`)
 			return
 		}
-		w.WriteHeader(204)
+		w.WriteHeader(http.StatusNoContent)
 	})
 	if err := c.Delete(context.Background(), "/x"); err != nil {
 		t.Fatal(err)
@@ -68,9 +68,9 @@ func TestTheSecondaryRateLimitWaitsAsLongAsGitHubSays(t *testing.T) {
 func TestAClientErrorIsNotRetriedAndKeepsItsStatus(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls++
-		w.WriteHeader(422)
+		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = fmt.Fprint(w, `{"message": "Update is not a fast forward"}`)
 	})
 	err := c.Patch(context.Background(), "/x", map[string]string{"sha": "a"}, nil)
@@ -82,7 +82,7 @@ func TestAClientErrorIsNotRetriedAndKeepsItsStatus(t *testing.T) {
 func TestPersistentFailureGivesUpAfterThreeAttempts(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(503) })
+	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) { calls++; w.WriteHeader(http.StatusServiceUnavailable) })
 	if err := c.Get(context.Background(), "/x", nil); githubapi.StatusOf(err) != 503 || calls != 3 {
 		t.Fatalf("err = %v, calls = %d", err, calls)
 	}
@@ -107,7 +107,7 @@ func TestPaginationFollowsTheLinkHeader(t *testing.T) {
 
 func TestGraphQLErrorsAreErrors(t *testing.T) {
 	t.Parallel()
-	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `{"data": null, "errors": [{"message": "bad"}]}`)
 	})
 	if err := c.GraphQL(context.Background(), "query", nil, nil); err == nil {
@@ -119,7 +119,7 @@ func TestRequestsCarryTheTokenAndAPIVersion(t *testing.T) {
 	t.Parallel()
 	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer token" || r.Header.Get("X-GitHub-Api-Version") == "" {
-			w.WriteHeader(401)
+			w.WriteHeader(http.StatusUnauthorized)
 		}
 	})
 	if err := c.Get(context.Background(), c.Repo("/x"), nil); err != nil {

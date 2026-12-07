@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/kensac/merge-queue/internal/domain"
@@ -85,7 +86,7 @@ func (WallClock) Sleep(ctx context.Context, d time.Duration) error {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("sleeping: %w", context.Cause(ctx))
 	case <-timer.C:
 		return nil
 	}

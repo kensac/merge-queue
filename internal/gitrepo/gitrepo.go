@@ -144,7 +144,7 @@ func (g *Repository) BuildBatch(ctx context.Context, build domain.BuildBatch) (d
 	}
 	worktree, err := os.MkdirTemp("", "merge-queue-")
 	if err != nil {
-		return domain.BuildOutcome{}, err
+		return domain.BuildOutcome{}, fmt.Errorf("building batch %d: %w", build.Batch, err)
 	}
 	defer func() {
 		_, _ = g.Run(context.WithoutCancel(ctx), "", nil, "worktree", "remove", "--force", worktree)

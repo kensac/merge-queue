@@ -1,0 +1,35 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - errname
+    - gocritic
+    - misspell
+    - nolintlint
+    - revive
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - wrapcheck
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    wrapcheck:
+      # The ports return errors their adapters already put in context.
+      ignore-package-globs:
+        - github.com/kensac/merge-queue/*
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # Tests and the test fakes may return errors as they get them.
+      - path: _test\.go|internal/fakegithub/|internal/testutil/
+        linters: [wrapcheck, unparam]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
