@@ -1,5 +1,5 @@
 # Merge queue configuration: copy to .github/merge-queue.toml in the
-# repository the queue merges for. merge_queue/config.py says what each key
+# repository the queue merges for. docs/configuration.md says what each key
 # means. A number that bounds the queue needs a `<key>_reason` beside it, or
 # the queue refuses to start.
 

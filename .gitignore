@@ -1,6 +1,3 @@
-__pycache__/
-.pytest_cache/
-.ruff_cache/
 /merge-queue
 /merge-queue.exe
 coverage.out
