@@ -107,7 +107,7 @@ type template struct {
 var (
 	templateOnce   sync.Once
 	templateRemote template
-	templateErr    error
+	errTemplate    error
 )
 
 // remoteTemplate makes, once, the remote every NewRemote copies. It lives
@@ -116,7 +116,7 @@ func remoteTemplate() (template, error) {
 	templateOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "merge-queue-remote-")
 		if err != nil {
-			templateErr = err
+			errTemplate = err
 			return
 		}
 		run := func(in string, args ...string) (string, error) {
@@ -139,36 +139,36 @@ func remoteTemplate() (template, error) {
 		}
 		for _, step := range steps {
 			if _, err := run(step[0], step[1:]...); err != nil {
-				templateErr = err
+				errTemplate = err
 				return
 			}
 		}
 		if err := os.WriteFile(filepath.Join(work, "shared.txt"), []byte("base\n"), 0o644); err != nil {
-			templateErr = err
+			errTemplate = err
 			return
 		}
 		for _, step := range [][]string{{"add", "-A"}, {"commit", "--quiet", "-m", "base"}} {
 			if _, err := run(work, step...); err != nil {
-				templateErr = err
+				errTemplate = err
 				return
 			}
 		}
 		base, err := run(work, "rev-parse", "HEAD")
 		if err != nil {
-			templateErr = err
+			errTemplate = err
 			return
 		}
 		if _, err := run(work, "push", "--quiet", bare, base+":refs/heads/main"); err != nil {
-			templateErr = err
+			errTemplate = err
 			return
 		}
 		if _, err := run(dir, "clone", "--quiet", bare, clone); err != nil {
-			templateErr = err
+			errTemplate = err
 			return
 		}
 		templateRemote = template{dir: dir, base: base}
 	})
-	return templateRemote, templateErr
+	return templateRemote, errTemplate
 }
 
 // Write writes a file in the work tree.

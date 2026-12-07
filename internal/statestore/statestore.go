@@ -132,7 +132,7 @@ func (b *Branch) Save(ctx context.Context, state *domain.State, version, message
 		"branch":  string(b.Branch),
 	}, &payload)
 	if status := githubapi.StatusOf(err); status == 409 || status == 422 {
-		return "", fmt.Errorf("%w: %v", ErrConflict, err)
+		return "", fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	if err != nil {
 		return "", err

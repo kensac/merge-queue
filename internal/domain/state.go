@@ -122,7 +122,11 @@ func (s *State) MarshalJSON() ([]byte, error) {
 	if copied.Entries == nil {
 		copied.Entries = map[PullRequestNumber]*Entry{}
 	}
-	return json.Marshal(copied)
+	data, err := json.Marshal(copied)
+	if err != nil {
+		return nil, fmt.Errorf("encoding the state: %w", err)
+	}
+	return data, nil
 }
 
 // Encode is the state file's text: indented, keys sorted and
@@ -131,7 +135,7 @@ func (s *State) MarshalJSON() ([]byte, error) {
 func (s *State) Encode() ([]byte, error) {
 	data, err := json.Marshal(s)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encoding the state: %w", err)
 	}
 	// Through generic maps, so every key is written in sorted order whatever
 	// the struct field order, with numbers kept exact.
@@ -139,11 +143,11 @@ func (s *State) Encode() ([]byte, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err := decoder.Decode(&sorted); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("sorting the state's keys: %w", err)
 	}
 	data, err = json.MarshalIndent(sorted, "", "  ")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encoding the state: %w", err)
 	}
 	return append(data, '\n'), nil
 }

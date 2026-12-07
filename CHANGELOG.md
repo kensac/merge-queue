@@ -1,0 +1,61 @@
+# Changelog
+
+Every release, newest first. Versions follow [semantic versioning](https://semver.org):
+the configuration keys, labels, comment commands, status comment and state
+file are the interface. Unreleased changes collect under the heading at the
+top and become the release's notes.
+
+## Unreleased
+
+### Fixed
+
+- On Windows runners the action refused the binary it had downloaded: the
+  checksum was read with a backslash before it (#13).
+
+### Changed
+
+- Errors from the standard library and the network now say what the queue
+  was doing when they happened.
+
+## v2.0.0-rc.1 (2026-12-07)
+
+The queue rewritten in Go, at parity with v1.2.0, as a pre-release. Same
+labels, commands, status comment text, state file and configuration keys:
+a repository can move to it and back by changing its pin.
+
+### Added
+
+- The action downloads a prebuilt binary for the runner, checks it against
+  the checksums committed at the pinned commit, and builds from source when
+  the pinned commit is not a release. Releases are reproducible and carry an
+  SBOM and build provenance attestations.
+- A required check that was cancelled on a batch from GitHub Actions is
+  rerun (its workflow run's failed jobs), up to three times, instead of
+  leaving the batch waiting.
+- `docs/design.md`: the queue's vocabulary, lifecycles and invariants.
+
+### Fixed
+
+- A tag with a suffix is published as a pre-release.
+
+## v1.2.0 (2026-12-05)
+
+### Changed
+
+- `/queue` comments are applied in a job outside the queue's concurrency
+  group, so a comment's intent is not lost when GitHub cancels a pending run
+  (#3).
+
+## v1.1.0 (2026-12-05)
+
+### Fixed
+
+- Every form of a `workflow_dispatch` trigger is recognised, and the
+  caller's checkout is kept off the Python path.
+
+## v1.0.0 (2026-12-05)
+
+The queue as a reusable action of its own repository, extracted from
+kensac/job-scripts: batches tested as pull requests on top of the base and
+landed by fast-forward, bisection of failed batches, hotfixes, status
+comments and `/queue` commands.

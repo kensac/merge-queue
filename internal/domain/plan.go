@@ -202,25 +202,25 @@ type Event interface {
 
 // The events.
 type (
-	// EntryQueued: a pull request became an entry.
+	// EntryQueued is a pull request becoming an entry.
 	EntryQueued struct{ Entry PullRequestNumber }
-	// EntryDeparted: an entry left without landing, or a labelled pull
-	// request was refused entry.
+	// EntryDeparted is an entry leaving without landing, or a labelled
+	// pull request being refused entry.
 	EntryDeparted struct {
 		Entry  PullRequestNumber
 		Reason DepartureReason
 		Detail string
 	}
-	// BatchFormed: a batch was built and pushed.
+	// BatchFormed is a batch being built and pushed.
 	BatchFormed struct{ Batch *Batch }
-	// BatchAbandoned: a batch was given up before it could land.
+	// BatchAbandoned is a batch given up before it could land.
 	BatchAbandoned struct {
 		Batch *Batch
 		Why   string
 	}
-	// BatchLanded: the base fast-forwarded to a batch's candidate commit.
+	// BatchLanded is the base fast-forwarding to a batch's candidate commit.
 	BatchLanded struct{ Batch *Batch }
-	// AttemptStarted: a batch's cancelled checks were rerun.
+	// AttemptStarted is a batch's cancelled checks being rerun.
 	AttemptStarted struct {
 		Batch   *Batch
 		Attempt int

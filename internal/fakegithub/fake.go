@@ -95,8 +95,8 @@ type Call struct {
 
 // Write reports whether the call changes something.
 func (c Call) Write() bool {
-	return c.Method != http.MethodGet && !(c.Method == http.MethodPost && c.Path == "/graphql" &&
-		!strings.Contains(c.Body, "mutation"))
+	query := c.Method == http.MethodPost && c.Path == "/graphql" && !strings.Contains(c.Body, "mutation")
+	return c.Method != http.MethodGet && !query
 }
 
 func (c Call) String() string { return c.Method + " " + c.Path }
@@ -436,8 +436,8 @@ func (f *Fake) write(w http.ResponseWriter, a answer) {
 		w.Header().Set("Link", a.link)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if a.status == 204 {
-		w.WriteHeader(204)
+	if a.status == http.StatusNoContent {
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	w.WriteHeader(a.status)

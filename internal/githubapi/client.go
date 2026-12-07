@@ -96,7 +96,7 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 	if body != nil {
 		var err error
 		if payload, err = json.Marshal(body); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s %s: encoding the body: %w", method, path, err)
 		}
 	}
 	for attempt := 1; ; attempt++ {
@@ -106,7 +106,7 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 		}
 		request, err := http.NewRequestWithContext(ctx, method, target, reader)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s %s: %w", method, path, err)
 		}
 		request.Header.Set("Authorization", "Bearer "+c.Token)
 		request.Header.Set("Accept", "application/vnd.github+json")
@@ -123,17 +123,17 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 				c.Sleep(backoff(attempt, ""))
 				continue
 			}
-			return nil, err
+			return nil, fmt.Errorf("%s %s: %w", method, path, err)
 		}
 		raw, err := io.ReadAll(response.Body)
 		_ = response.Body.Close()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s %s: reading the response: %w", method, path, err)
 		}
 		if response.StatusCode >= 300 {
 			retryAfter := response.Header.Get("Retry-After")
 			retryable := response.StatusCode >= 500 ||
-				((response.StatusCode == 403 || response.StatusCode == 429) &&
+				((response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests) &&
 					(strings.Contains(strings.ToLower(string(raw)), "secondary rate limit") || retryAfter != ""))
 			if retryable && attempt < c.Attempts {
 				wait := backoff(attempt, retryAfter)
@@ -253,7 +253,10 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 	if out == nil {
 		return nil
 	}
-	return json.Unmarshal(payload.Data, out)
+	if err := json.Unmarshal(payload.Data, out); err != nil {
+		return fmt.Errorf("decoding a GraphQL response: %w", err)
+	}
+	return nil
 }
 
 // Quote escapes a path segment, slashes included.

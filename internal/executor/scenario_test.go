@@ -78,14 +78,14 @@ func TestAPullRequestLeavesTheQueueWithItsReason(t *testing.T) {
 		// them, or the pull request is closed).
 		keepsLabel bool
 	}{
-		"closed":     {func(w *world, pullRequest *fakegithub.PullRequest) { pullRequest.State = "CLOSED" }, domain.WithdrawnClosed, true},
-		"unlabelled": {func(w *world, pullRequest *fakegithub.PullRequest) { pullRequest.Labels = nil }, domain.WithdrawnUnlabelled, true},
+		"closed":     {func(_ *world, pullRequest *fakegithub.PullRequest) { pullRequest.State = "CLOSED" }, domain.WithdrawnClosed, true},
+		"unlabelled": {func(_ *world, pullRequest *fakegithub.PullRequest) { pullRequest.Labels = nil }, domain.WithdrawnUnlabelled, true},
 		"pushed": {func(w *world, pullRequest *fakegithub.PullRequest) {
 			pullRequest.Head = w.remote.PullRequest(pullRequest.Number, pullRequest.Head, file("more.txt"))
 			w.gh.Pass(pullRequest.Head, ci)
 		}, domain.WithdrawnNewPush, false},
-		"draft":      {func(w *world, pullRequest *fakegithub.PullRequest) { pullRequest.Draft = true }, domain.WithdrawnDraft, false},
-		"retargeted": {func(w *world, pullRequest *fakegithub.PullRequest) { pullRequest.Base = "release" }, domain.WithdrawnRetargeted, false},
+		"draft":      {func(_ *world, pullRequest *fakegithub.PullRequest) { pullRequest.Draft = true }, domain.WithdrawnDraft, false},
+		"retargeted": {func(_ *world, pullRequest *fakegithub.PullRequest) { pullRequest.Base = "release" }, domain.WithdrawnRetargeted, false},
 		"red":        {func(w *world, pullRequest *fakegithub.PullRequest) { w.gh.SetCheck(pullRequest.Head, ci, "failure") }, domain.EvictedOwnChecksFailed, false},
 	}
 	for name, tc := range cases {
