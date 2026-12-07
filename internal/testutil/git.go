@@ -2,11 +2,13 @@
 package testutil
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -38,7 +40,12 @@ func IsolateProcess() (func(), error) {
 			return nil, err
 		}
 	}
-	return func() { _ = os.RemoveAll(dir) }, nil
+	return func() {
+		_ = os.RemoveAll(dir)
+		if templateRemote.dir != "" {
+			_ = os.RemoveAll(templateRemote.dir)
+		}
+	}, nil
 }
 
 // Git runs git in dir and returns its trimmed output, failing the test on
@@ -69,20 +76,99 @@ type Remote struct {
 }
 
 // NewRemote is a bare remote whose base branch has one commit holding
-// shared.txt, and a clone of it.
+// shared.txt, and a clone of it. Every remote starts as a copy of one made
+// once per test process: copying files is much cheaper than the git
+// processes that make them, on Windows most of all.
 func NewRemote(t testing.TB) *Remote {
 	t.Helper()
 	Isolate(t)
+	template, err := remoteTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(template.dir)); err != nil {
+		t.Fatal(err)
+	}
 	r := &Remote{t: t, Bare: filepath.Join(dir, "origin.git"), Work: filepath.Join(dir, "work"),
-		Clone: filepath.Join(dir, "clone"), Branch: "main"}
-	Git(t, dir, "init", "--quiet", "--bare", "-b", "main", r.Bare)
-	Git(t, dir, "init", "--quiet", "-b", "main", r.Work)
-	r.Write("shared.txt", "base\n")
-	r.Base = r.Commit("base")
-	Git(t, r.Work, "push", "--quiet", r.Bare, r.Base+":refs/heads/main")
-	Git(t, dir, "clone", "--quiet", r.Bare, r.Clone)
+		Clone: filepath.Join(dir, "clone"), Branch: "main", Base: template.base}
+	// The clone's origin is the template's remote; point it at this copy.
+	// git writes the path, so git rewrites it: on Windows how it is spelled
+	// in the configuration (separators, escaping, short names) varies.
+	Git(t, r.Clone, "config", "remote.origin.url", r.Bare)
 	return r
+}
+
+type template struct {
+	dir  string
+	base string
+}
+
+var (
+	templateOnce   sync.Once
+	templateRemote template
+	templateErr    error
+)
+
+// remoteTemplate makes, once, the remote every NewRemote copies. It lives
+// for the test process; the cleanup IsolateProcess returns removes it.
+func remoteTemplate() (template, error) {
+	templateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "merge-queue-remote-")
+		if err != nil {
+			templateErr = err
+			return
+		}
+		run := func(in string, args ...string) (string, error) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = in
+			cmd.Env = append(os.Environ(),
+				"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(dir, "gitconfig"),
+				"GIT_AUTHOR_NAME=Author", "GIT_AUTHOR_EMAIL=author@example.com",
+				"GIT_COMMITTER_NAME=Author", "GIT_COMMITTER_EMAIL=author@example.com")
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, output)
+			}
+			return strings.TrimSpace(string(output)), nil
+		}
+		bare, work, clone := filepath.Join(dir, "origin.git"), filepath.Join(dir, "work"), filepath.Join(dir, "clone")
+		steps := [][]string{
+			{dir, "init", "--quiet", "--bare", "-b", "main", bare},
+			{dir, "init", "--quiet", "-b", "main", work},
+		}
+		for _, step := range steps {
+			if _, err := run(step[0], step[1:]...); err != nil {
+				templateErr = err
+				return
+			}
+		}
+		if err := os.WriteFile(filepath.Join(work, "shared.txt"), []byte("base\n"), 0o644); err != nil {
+			templateErr = err
+			return
+		}
+		for _, step := range [][]string{{"add", "-A"}, {"commit", "--quiet", "-m", "base"}} {
+			if _, err := run(work, step...); err != nil {
+				templateErr = err
+				return
+			}
+		}
+		base, err := run(work, "rev-parse", "HEAD")
+		if err != nil {
+			templateErr = err
+			return
+		}
+		if _, err := run(work, "push", "--quiet", bare, base+":refs/heads/main"); err != nil {
+			templateErr = err
+			return
+		}
+		if _, err := run(dir, "clone", "--quiet", bare, clone); err != nil {
+			templateErr = err
+			return
+		}
+		templateRemote = template{dir: dir, base: base}
+	})
+	return templateRemote, templateErr
 }
 
 // Write writes a file in the work tree.
@@ -137,6 +223,9 @@ func (r *Remote) Advance(files map[string]string) string {
 // Ref is what a ref of the bare remote points at, or "".
 func (r *Remote) Ref(ref string) string {
 	r.t.Helper()
+	if strings.HasPrefix(ref, "refs/") {
+		return ReadRef(r.Bare, ref)
+	}
 	cmd := exec.Command("git", "rev-parse", "--verify", "--quiet", ref)
 	cmd.Dir = r.Bare
 	output, err := cmd.Output()
@@ -147,3 +236,27 @@ func (r *Remote) Ref(ref string) string {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// ReadRef is what a full ref name of the repository at gitDir points at, or
+// "", read from its files rather than by running git: the fakes look refs up
+// on every request, and a process each made the tests slow. A loose ref
+// shadows a packed one, as in git.
+func ReadRef(gitDir, ref string) string {
+	if data, err := os.ReadFile(filepath.Join(gitDir, filepath.FromSlash(ref))); err == nil {
+		value := strings.TrimSpace(string(data))
+		if target, symbolic := strings.CutPrefix(value, "ref: "); symbolic {
+			return ReadRef(gitDir, target)
+		}
+		return value
+	}
+	packed, err := os.ReadFile(filepath.Join(gitDir, "packed-refs"))
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(string(packed), "\n") {
+		if sha, name, ok := strings.Cut(line, " "); ok && name == ref && !strings.HasPrefix(line, "#") {
+			return sha
+		}
+	}
+	return ""
+}

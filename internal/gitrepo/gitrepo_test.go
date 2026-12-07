@@ -64,6 +64,7 @@ type built struct {
 type skip = domain.LeftOut
 
 func TestEachPullRequestBecomesOneSquashedCommitWithItsTitle(t *testing.T) {
+	t.Parallel()
 	r, heads := fixture(t)
 	result := build(t, r, r.Base, false, candidate(1, heads, "Why.\r\n\r\n# kept heading"), candidate(2, heads, ""))
 	if !slices.Equal(result.order, []int{1, 2}) {
@@ -83,6 +84,7 @@ func TestEachPullRequestBecomesOneSquashedCommitWithItsTitle(t *testing.T) {
 }
 
 func TestAConflictingPullRequestIsLeftOutAndTheRestStillBuild(t *testing.T) {
+	t.Parallel()
 	r, heads := fixture(t)
 	result := build(t, r, r.Base, false, candidate(2, heads, ""), candidate(3, heads, ""), candidate(1, heads, ""))
 	if !slices.Equal(result.order, []int{2, 1}) {
@@ -98,6 +100,7 @@ func TestAConflictingPullRequestIsLeftOutAndTheRestStillBuild(t *testing.T) {
 }
 
 func TestAConflictWithTheBaseItselfSaysSo(t *testing.T) {
+	t.Parallel()
 	r, heads := fixture(t)
 	first := build(t, r, r.Base, false, candidate(2, heads, ""))
 	result := build(t, r, first.head, false, candidate(3, heads, ""))
@@ -107,6 +110,7 @@ func TestAConflictWithTheBaseItselfSaysSo(t *testing.T) {
 }
 
 func TestAWorkflowChangeNeedsATokenThatCanPushIt(t *testing.T) {
+	t.Parallel()
 	r, heads := fixture(t)
 	refused := build(t, r, r.Base, false, candidate(4, heads, ""))
 	if refused.skipped[4].Reason != domain.EvictedWorkflowChange || refused.head != r.Base ||
@@ -119,6 +123,7 @@ func TestAWorkflowChangeNeedsATokenThatCanPushIt(t *testing.T) {
 }
 
 func TestAPullRequestThatMovedSinceItWasQueuedIsLeftOut(t *testing.T) {
+	t.Parallel()
 	r, _ := fixture(t)
 	stale := domain.BatchCandidate{Entry: 1, Head: domain.CommitSHA(r.Base), Title: "Change 1"}
 	result := build(t, r, r.Base, false, stale)
@@ -128,6 +133,7 @@ func TestAPullRequestThatMovedSinceItWasQueuedIsLeftOut(t *testing.T) {
 }
 
 func TestAPullRequestAlreadyOnTheBaseHasNoChanges(t *testing.T) {
+	t.Parallel()
 	r, heads := fixture(t)
 	first := build(t, r, r.Base, false, candidate(1, heads, ""))
 	again := build(t, r, first.head, false, candidate(1, heads, ""))
@@ -137,6 +143,7 @@ func TestAPullRequestAlreadyOnTheBaseHasNoChanges(t *testing.T) {
 }
 
 func TestBuildingLeavesTheCheckoutUntouched(t *testing.T) {
+	t.Parallel()
 	r, heads := fixture(t)
 	before := testutil.Git(t, r.Clone, "status", "--porcelain") + testutil.Git(t, r.Clone, "rev-parse", "HEAD")
 	build(t, r, r.Base, false, candidate(1, heads, ""), candidate(3, heads, ""))
@@ -150,6 +157,7 @@ func TestBuildingLeavesTheCheckoutUntouched(t *testing.T) {
 }
 
 func TestABaseTheCloneDoesNotHaveIsFetched(t *testing.T) {
+	t.Parallel()
 	r, heads := fixture(t)
 	moved := r.Advance(map[string]string{"other.txt": "x\n"})
 	result := build(t, r, moved, false, candidate(1, heads, ""))
@@ -162,6 +170,7 @@ func TestABaseTheCloneDoesNotHaveIsFetched(t *testing.T) {
 }
 
 func TestPushingSendsTheBatchToTheRemote(t *testing.T) {
+	t.Parallel()
 	r, heads := fixture(t)
 	git := gitrepo.New(r.Clone, false)
 	result := build(t, r, r.Base, false, candidate(1, heads, ""))
@@ -174,6 +183,7 @@ func TestPushingSendsTheBatchToTheRemote(t *testing.T) {
 }
 
 func TestAMessageTrimsTheTitleAndNormalisesLineEndings(t *testing.T) {
+	t.Parallel()
 	cases := map[string]domain.BatchCandidate{
 		"Fix it (#7)\n":                 {Entry: 7, Title: "  Fix it "},
 		"Fix it (#7)\n\nLine\n\nMore\n": {Entry: 7, Title: "Fix it", Body: "\r\nLine\r\n\r\nMore\r\n"},

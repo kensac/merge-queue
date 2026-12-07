@@ -2,8 +2,9 @@ name: e2e
 
 # The queue against real GitHub. The dry run plans against this repository on
 # every change and every day, writing nothing. The live run lands a pull
-# request in a sandbox repository, daily and on demand, when the sandbox is
-# configured; without it the job says so and passes.
+# request in a sandbox repository after each change to main, daily and on
+# demand, when the sandbox is configured; without it the job says so and
+# passes. It is slow, so pull requests do not wait for it.
 on:
   pull_request:
   push:
@@ -51,7 +52,7 @@ jobs:
           if [ -n "$NUMBER" ]; then grep -q "queued #$NUMBER" plan.txt; fi
 
   live:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

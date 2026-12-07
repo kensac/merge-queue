@@ -10,6 +10,7 @@ import (
 )
 
 func TestTheMemoryStoreRefusesAWriteBasedOnAStaleRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	memory := statestore.NewMemory(nil)
 	state, version, err := memory.Load(ctx)

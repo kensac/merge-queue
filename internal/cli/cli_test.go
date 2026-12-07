@@ -12,6 +12,10 @@ import (
 	"github.com/kensac/merge-queue/internal/cli"
 )
 
+// These tests run one at a time: Main sets the process's default logger to
+// write to the stderr it is given, as a command's entry point should, so two
+// at once would log into each other's output.
+
 func root() string {
 	_, file, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(file), "..", "..")
