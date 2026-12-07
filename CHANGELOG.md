@@ -7,6 +7,11 @@ top and become the release's notes.
 
 ## Unreleased
 
+## v2.0.1 (2026-12-07)
+
+Install with `go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.0.1`;
+the action is unchanged for callers (pin it by this release's commit).
+
 ### Fixed
 
 - `go install` and `go run` of the module failed for everyone: a golden
