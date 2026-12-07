@@ -1,0 +1,14 @@
+events:
+  - formed batch 1 on base as b1: #1, #2 (both ready entries)
+actions:
+  - build batch 1 on base from #1, #2 and push it to merge-queue/batch-1 -> applied #1, #2
+  - open the pull request for merge-queue/batch-1
+  - write the status comment on #1: **Merge queue:** Testing in batch 1 (starting checks).
+  - set merge-queue status pending on h1: Testing in batch 1 (starting checks)
+  - write the status comment on #2: **Merge queue:** Testing in batch 1 (starting checks).
+  - set merge-queue status pending on h2: Testing in batch 1 (starting checks)
+state:
+  next batch: 2
+  entry #1: queued head h1, priority 0, in batch 1
+  entry #2: queued head h2, priority 0, stacked on h1, in batch 1
+  batch 1: #1, #2 on base, candidate b1

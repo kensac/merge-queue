@@ -109,6 +109,15 @@ type (
 		Entry  PullRequestNumber
 		Labels []LabelName
 	}
+	// RetargetPullRequest points a pull request stacked on a landed one at
+	// the base: what it was stacked on is on the base now.
+	RetargetPullRequest struct {
+		Entry PullRequestNumber
+		Base  BranchName
+		// Landed is the pull request it was stacked on.
+		Landed PullRequestNumber
+	}
+
 	// ClosePullRequest closes a landed pull request.
 	ClosePullRequest struct {
 		Entry PullRequestNumber
@@ -180,6 +189,11 @@ func (a RemoveLabels) Describe() string {
 
 // Describe implements Action.
 func (a ClosePullRequest) Describe() string { return "close " + a.Entry.String() }
+
+// Describe implements Action.
+func (a RetargetPullRequest) Describe() string {
+	return fmt.Sprintf("retarget %s at %s (%s, which it is stacked on, landed)", a.Entry, a.Base, a.Landed)
+}
 
 // Describe implements Action.
 func (a DisableAutoMerge) Describe() string { return "turn off auto-merge on " + a.Entry.String() }

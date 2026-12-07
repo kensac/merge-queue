@@ -83,6 +83,12 @@ func history(t *testing.T, seed uint64) {
 	next := 1
 	files := []string{"a.txt", "b.txt", "c.txt", "shared.txt", "d.txt"}
 	var queued []*fakegithub.PullRequest
+	pick := func() *fakegithub.PullRequest {
+		if len(queued) == 0 {
+			return nil
+		}
+		return queued[random.IntN(len(queued))]
+	}
 	open := func() {
 		content := map[string]string{files[random.IntN(len(files))]: fmt.Sprintf("change %d\n", next)}
 		switch roll := random.IntN(20); {
@@ -101,14 +107,12 @@ func history(t *testing.T, seed uint64) {
 		if batching != "" && random.IntN(3) == 0 {
 			labels = append(labels, []string{"priority:high", "priority:low"}[random.IntN(2)])
 		}
-		queued = append(queued, w.openPullRequest(next, content, labels...))
-		next++
-	}
-	pick := func() *fakegithub.PullRequest {
-		if len(queued) == 0 {
-			return nil
+		if on := pick(); on != nil && on.State == "OPEN" && !on.Batch && random.IntN(3) == 0 {
+			queued = append(queued, w.openStackedPullRequest(next, on, content, labels...))
+		} else {
+			queued = append(queued, w.openPullRequest(next, content, labels...))
 		}
-		return queued[random.IntN(len(queued))]
+		next++
 	}
 	for range 40 {
 		switch roll := random.IntN(20); {
@@ -145,8 +149,15 @@ func history(t *testing.T, seed uint64) {
 	}
 	w.settle(30)
 	landed := w.landed()
-	t.Logf("%d pull requests, %d landed in %d landings, %d reruns", len(queued), len(landed),
-		len(w.gh.Landings), len(w.gh.Reruns))
+	w.stacksLandedInOrder(landed)
+	stacked := 0
+	for _, number := range landed {
+		if testutilOK(w.remote.Bare, "merge-base", "--is-ancestor", "refs/pull/"+strconv.Itoa(number)+"/head^", "main") != nil {
+			stacked++ // its parent commit is not on main: a squashed stack
+		}
+	}
+	t.Logf("%d pull requests, %d landed (%d stacked on a squash) in %d landings, %d reruns", len(queued), len(landed),
+		stacked, len(w.gh.Landings), len(w.gh.Reruns))
 	for _, pullRequest := range queued {
 		broken := strings.Contains(testOutput(t, w.remote.Bare, "show", pullRequest.Head), Broken)
 		switch {

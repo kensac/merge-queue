@@ -103,6 +103,9 @@ func (f *fixture) queued(numbers ...int) {
 		if f.snapshot.PullRequests[number] == nil {
 			f.pullRequest(n)
 		}
+		if base := f.snapshot.PullRequests[number].BaseBranch; strings.HasPrefix(string(base), "branch-") {
+			f.state.Entries[number].StackedOnHead = domain.CommitSHA("h" + strings.TrimPrefix(string(base), "branch-"))
+		}
 	}
 }
 
@@ -230,6 +233,9 @@ func transcript(plan domain.Plan, outcomes map[int]string) string {
 		fmt.Fprintf(&b, "  entry %s: queued head %s, priority %d", number, entry.QueuedHead, entry.Priority)
 		if entry.SizeLimit != nil {
 			fmt.Fprintf(&b, ", size limit %d", *entry.SizeLimit)
+		}
+		if entry.StackedOnHead != "" {
+			fmt.Fprintf(&b, ", stacked on %s", entry.StackedOnHead)
 		}
 		if batch := state.BatchHolding(number); batch != nil {
 			fmt.Fprintf(&b, ", in batch %d", batch.ID)
@@ -369,6 +375,40 @@ var scenarios = map[string]func(f *fixture){
 		f.settings.MaxBatchSize = 1
 		f.pullRequest(1, func(p *domain.PullRequest) { p.Labels = append(p.Labels, "priority:high") })
 		f.pullRequest(2, func(p *domain.PullRequest) { p.Labels = []domain.LabelName{"ready-to-merge:hotfix"} })
+	},
+
+	// Stacks.
+	"a pull request stacked on a queued one is queued behind it": func(f *fixture) {
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" }, func(p *domain.PullRequest) {
+			p.Labels = []domain.LabelName{"ready-to-merge:hotfix"}
+		})
+		f.pullRequest(1)
+		f.snapshot.Capacity = 3
+		f.settings.MaxBatchSize = 1
+	},
+	"a pull request stacked on one not queued is refused": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.Labels = nil })
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+	},
+	"a stacked entry waits for the one it is stacked on to be ready": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.OwnVerdict = domain.Verdict{Outcome: domain.Pending} })
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(1, 2)
+	},
+	"a stack is batched together in order": func(f *fixture) {
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(2, 1)
+	},
+	"an entry leaving the queue withdraws the entries stacked on it": func(f *fixture) {
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.pullRequest(3, func(p *domain.PullRequest) { p.BaseBranch = "branch-2" })
+		f.queued(1, 2, 3)
+		f.snapshot.PullRequests[1].Labels = nil
+	},
+	"a landing retargets the pull requests stacked on it before deleting its branch": func(f *fixture) {
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(1, 2)
+		f.batch(&passed, 1)
 	},
 
 	// Batching.

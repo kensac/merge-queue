@@ -1,0 +1,8 @@
+events:
+  - withdrew #2: it does not target the queue's base branch (it is stacked on #1, which is not queued)
+actions:
+  - write the status comment on #2: **Merge queue:** removed from the queue: it does not target the queue's base branch (it is stacked on #1, which is not queued).
+  - remove labels ready-to-merge from #2
+  - set merge-queue status failure on h2: Removed: it does not target the queue's base branch
+state:
+  next batch: 1

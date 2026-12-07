@@ -694,9 +694,11 @@ func (f *Fake) deleteRef(match []string, _ url.Values, _ []byte) answer {
 	if _, err := f.git("update-ref", "-d", "refs/heads/"+match[1]); err != nil {
 		return failed(422, err.Error())
 	}
-	// Deleting a pull request's head branch closes it.
+	// Deleting a pull request's head branch closes it, and so does deleting
+	// its base branch.
 	for _, pullRequest := range f.PullRequests {
-		if pullRequest.State == "OPEN" && pullRequest.HeadRef == match[1] && pullRequest.HeadRepo == Repository {
+		if pullRequest.State == "OPEN" && (pullRequest.Base == match[1] ||
+			pullRequest.HeadRef == match[1] && pullRequest.HeadRepo == Repository) {
 			pullRequest.State = "CLOSED"
 		}
 	}
@@ -1050,6 +1052,9 @@ func (f *Fake) updatePull(match []string, _ url.Values, body []byte) answer {
 	}
 	if request.Base != "" {
 		pullRequest.Base = request.Base
+		// GitHub marks a pull request merged once its base holds its head,
+		// retargeted onto one or not.
+		f.markMerged(f.Ref("main"))
 	}
 	return ok(f.pullJSON(pullRequest))
 }

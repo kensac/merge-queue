@@ -251,6 +251,8 @@ func logAttributes(action domain.Action) []any {
 		attributes = append(attributes, "entry", int(act.Entry))
 	case domain.ClosePullRequest:
 		attributes = append(attributes, "entry", int(act.Entry))
+	case domain.RetargetPullRequest:
+		attributes = append(attributes, "entry", int(act.Entry), "landed", int(act.Landed))
 	case domain.DisableAutoMerge:
 		attributes = append(attributes, "entry", int(act.Entry))
 	case domain.DeleteHeadBranch:
@@ -322,6 +324,8 @@ func (a *applier) apply(ctx context.Context, action domain.Action, state *domain
 		})
 	case domain.ClosePullRequest:
 		return write(func() error { return gh.ClosePullRequest(ctx, act.Entry) })
+	case domain.RetargetPullRequest:
+		return write(func() error { return gh.RetargetPullRequest(ctx, act.Entry, act.Base) })
 	case domain.DisableAutoMerge:
 		return write(func() error { return gh.DisableAutoMerge(ctx, act.NodeID) })
 	case domain.RerunFailedJobs:

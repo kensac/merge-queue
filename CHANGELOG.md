@@ -12,6 +12,10 @@ top and become the release's notes.
 - `[queue] landing = "merge"`: each pull request lands with its own commits
   behind a merge commit, and GitHub shows it as merged. `"squash"`, the
   default, is v1's landing.
+- Stacks: a pull request targeting another's head branch is queued behind
+  it (while that one is queued, or after it landed), batched after it, and
+  retargeted at main when it lands; leaving the queue withdraws what is
+  stacked on it. Under the squash landing only its own change is applied.
 - `[priority] levels`: named priorities, each a label (`priority:high`), set
   by hand or with `/queue priority <level>` (`none` clears it). Only the
   hotfix label is urgent; a hotfix entry's priority is now 1000 in the state.

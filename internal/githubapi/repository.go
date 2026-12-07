@@ -454,6 +454,18 @@ func (r *Repository) PullRequests(ctx context.Context, numbers []domain.PullRequ
 			seen[number] = true
 		}
 	}
+	// A pull request stacked on another needs that one, open or not: the
+	// queue serves the stack in order, and admits it once that one landed.
+	stackedOn, err := r.stackedOn(ctx, nodes)
+	if err != nil {
+		return nil, err
+	}
+	for _, number := range stackedOn {
+		if !seen[number] {
+			missing = append(missing, number)
+			seen[number] = true
+		}
+	}
 	slices.Sort(missing)
 	if len(missing) > 0 {
 		aliases := make([]string, len(missing))
@@ -568,6 +580,31 @@ func (r *Repository) HasOpenPullRequestFrom(ctx context.Context, branch domain.B
 // targets the branch.
 func (r *Repository) HasOpenPullRequestInto(ctx context.Context, branch domain.BranchName) (bool, error) {
 	return r.hasOpenPullRequest(ctx, "base="+url.QueryEscape(string(branch)))
+}
+
+// stackedOn are the pull requests the labelled ones target the head
+// branches of, when they are not among them.
+func (r *Repository) stackedOn(ctx context.Context, nodes []pullRequestNode) ([]domain.PullRequestNumber, error) {
+	heads := map[string]bool{}
+	for _, node := range nodes {
+		heads[node.HeadRefName] = true
+	}
+	var numbers []domain.PullRequestNumber
+	for _, node := range nodes {
+		if node.BaseRefName == string(r.Settings.Base) || heads[node.BaseRefName] {
+			continue
+		}
+		heads[node.BaseRefName] = true
+		var found []pullRequestPayload
+		query := "/pulls?state=all&per_page=1&head=" + url.QueryEscape(r.Client.Owner()+":"+node.BaseRefName)
+		if err := r.Client.Get(ctx, r.path(query), &found); err != nil {
+			return nil, fmt.Errorf("reading the pull request %d is stacked on: %w", node.Number, err)
+		}
+		for _, pullRequest := range found {
+			numbers = append(numbers, domain.PullRequestNumber(pullRequest.Number))
+		}
+	}
+	return numbers, nil
 }
 
 // BatchBranches implements the port.
@@ -788,6 +825,13 @@ func (r *Repository) RemoveLabel(ctx context.Context, entry domain.PullRequestNu
 // ClosePullRequest implements the port.
 func (r *Repository) ClosePullRequest(ctx context.Context, entry domain.PullRequestNumber) error {
 	return r.Client.Patch(ctx, r.path(fmt.Sprintf("/pulls/%d", entry)), map[string]string{"state": "closed"}, nil)
+}
+
+// RetargetPullRequest implements the port.
+func (r *Repository) RetargetPullRequest(ctx context.Context, entry domain.PullRequestNumber,
+	base domain.BranchName,
+) error {
+	return r.Client.Patch(ctx, r.path(fmt.Sprintf("/pulls/%d", entry)), map[string]string{"base": string(base)}, nil)
 }
 
 // DisableAutoMerge implements the port.

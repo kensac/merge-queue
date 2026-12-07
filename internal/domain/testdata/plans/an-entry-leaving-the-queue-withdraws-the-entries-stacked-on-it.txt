@@ -1,0 +1,15 @@
+events:
+  - withdrew #1: the queue label was removed
+  - withdrew #2: the pull request it is stacked on left the queue; label it again once that one is queued (it is stacked on #1)
+  - withdrew #3: the pull request it is stacked on left the queue; label it again once that one is queued (it is stacked on #2)
+actions:
+  - write the status comment on #1: **Merge queue:** removed from the queue: the queue label was removed.
+  - set merge-queue status failure on h1: Removed: the queue label was removed
+  - write the status comment on #2: **Merge queue:** removed from the queue: the pull request it is stacked on left the queue; label it again once that one is queued (it is stacked on #1).
+  - remove labels ready-to-merge from #2
+  - set merge-queue status failure on h2: Removed: the pull request it is stacked on left the queue; label it again once that one is queued
+  - write the status comment on #3: **Merge queue:** removed from the queue: the pull request it is stacked on left the queue; label it again once that one is queued (it is stacked on #2).
+  - remove labels ready-to-merge from #3
+  - set merge-queue status failure on h3: Removed: the pull request it is stacked on left the queue; label it again once that one is queued
+state:
+  next batch: 1
