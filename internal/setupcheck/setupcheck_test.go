@@ -51,6 +51,7 @@ func parse(t *testing.T, text string) *config.Config {
 }
 
 func TestTheExampleConfigurationAndWorkflowAreAWorkingSetup(t *testing.T) {
+	t.Parallel()
 	c, err := config.Load(filepath.Join(root(), "examples", "merge-queue.toml"))
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +67,7 @@ func TestTheExampleConfigurationAndWorkflowAreAWorkingSetup(t *testing.T) {
 }
 
 func TestAConfiguredWorkflowThatDoesNotExistIsAProblem(t *testing.T) {
+	t.Parallel()
 	c := parse(t, "[checks]\nworkflows = [\"ci.yml\", \"scan.yml\"]\n")
 	dir := repository(t, map[string]string{"ci.yml": "on: pull_request\n"})
 	want := []string{".github/workflows/scan.yml is named in the configuration and does not exist"}
@@ -75,6 +77,7 @@ func TestAConfiguredWorkflowThatDoesNotExistIsAProblem(t *testing.T) {
 }
 
 func TestAWorkflowDispatchedAfterLandingMustBeDispatchable(t *testing.T) {
+	t.Parallel()
 	c := parse(t, "[checks]\nworkflows = [\"ci.yml\"]\nafter_land_dispatch = [\"build.yml\", \"deploy.yml\"]\n")
 	dir := repository(t, map[string]string{
 		"ci.yml": "on: pull_request\n", "build.yml": "on:\n  push:\n", "deploy.yml": "on:\n  workflow_dispatch:\n",
@@ -86,6 +89,7 @@ func TestAWorkflowDispatchedAfterLandingMustBeDispatchable(t *testing.T) {
 }
 
 func TestTheCallingWorkflowMustFilterByTheConfiguredNames(t *testing.T) {
+	t.Parallel()
 	c := parse(t, "[queue]\nlabel = \"queue-me\"\n[checks]\nworkflows = [\"ci.yml\"]\n")
 	dir := repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": caller(t)})
 	want := []string{".github/workflows/merge-queue.yml does not filter events by 'queue-me'"}
@@ -95,6 +99,7 @@ func TestTheCallingWorkflowMustFilterByTheConfiguredNames(t *testing.T) {
 }
 
 func TestEveryFormOfADispatchTriggerIsRecognised(t *testing.T) {
+	t.Parallel()
 	cases := map[string]bool{
 		"on:\n  workflow_dispatch:\n":                 true,
 		"on:\n  workflow_dispatch:\n    inputs: {}\n": true,
@@ -112,6 +117,7 @@ func TestEveryFormOfADispatchTriggerIsRecognised(t *testing.T) {
 }
 
 func TestTheCallingWorkflowMustBeDispatchableToHandOver(t *testing.T) {
+	t.Parallel()
 	c := parse(t, "[checks]\nworkflows = [\"ci.yml\"]\n")
 	text := strings.Replace(caller(t), "  workflow_dispatch:\n", "", 1)
 	dir := repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": text})
@@ -122,6 +128,7 @@ func TestTheCallingWorkflowMustBeDispatchableToHandOver(t *testing.T) {
 }
 
 func TestACallerThatReceivesCommentsWithoutCommandModeIsAProblem(t *testing.T) {
+	t.Parallel()
 	c := parse(t, "[checks]\nworkflows = [\"ci.yml\"]\n")
 	text := strings.ReplaceAll(caller(t), "mode: command", "mode: reconcile")
 	dir := repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": text})
@@ -132,6 +139,7 @@ func TestACallerThatReceivesCommentsWithoutCommandModeIsAProblem(t *testing.T) {
 }
 
 func TestTheCallingWorkflowIsReadFromTheWorkflowRef(t *testing.T) {
+	t.Parallel()
 	got := setupcheck.CallingWorkflowFrom("/r", "owner/repo/.github/workflows/queue.yml@refs/heads/main")
 	if got != filepath.Join("/r", ".github/workflows/queue.yml") {
 		t.Fatalf("calling workflow = %q", got)

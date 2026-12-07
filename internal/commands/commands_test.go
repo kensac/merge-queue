@@ -12,6 +12,7 @@ import (
 )
 
 func TestCommandsParseFromTheFirstLine(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		body string
 		want commands.Command
@@ -39,6 +40,7 @@ func TestCommandsParseFromTheFirstLine(t *testing.T) {
 }
 
 func TestAnUnknownCommandSaysWhatIsKnown(t *testing.T) {
+	t.Parallel()
 	_, ok, err := commands.Parse("/queue launch")
 	var unknown *commands.UnknownError
 	if !ok || !errors.As(err, &unknown) || !strings.Contains(err.Error(), "/queue hotfix") {
@@ -47,6 +49,7 @@ func TestAnUnknownCommandSaysWhatIsKnown(t *testing.T) {
 }
 
 func TestCommandsOnlyChangeLabels(t *testing.T) {
+	t.Parallel()
 	c := config.Default()
 	if got := commands.LabelChangeOf(commands.Enqueue, c.Settings); !slices.Equal(got.Add, []domain.LabelName{c.QueueLabel}) {
 		t.Fatalf("enqueue = %+v", got)

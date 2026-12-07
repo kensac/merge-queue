@@ -21,6 +21,7 @@ const label = "ready-to-merge"
 func file(name string) map[string]string { return map[string]string{name: name + "\n"} }
 
 func TestPullRequestsQueuedTogetherLandTogetherAsOneCommitEach(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	for n := 1; n <= 3; n++ {
 		w.openPullRequest(n, file(fmt.Sprintf("f%d.txt", n)), label)
@@ -46,6 +47,7 @@ func TestPullRequestsQueuedTogetherLandTogetherAsOneCommitEach(t *testing.T) {
 // the half with #3 in halves again, until #3 fails alone and is removed with
 // the failing check linked. The rest land.
 func TestAFailingPullRequestIsFoundByBisectionAndTheRestLand(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	for n := 1; n <= 4; n++ {
 		content := file(fmt.Sprintf("f%d.txt", n))
@@ -68,6 +70,7 @@ func TestAFailingPullRequestIsFoundByBisectionAndTheRestLand(t *testing.T) {
 }
 
 func TestAPullRequestLeavesTheQueueWithItsReason(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		act    func(w *world, pullRequest *fakegithub.PullRequest)
 		reason domain.DepartureReason
@@ -87,6 +90,7 @@ func TestAPullRequestLeavesTheQueueWithItsReason(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t, "")
 			pullRequest := w.openPullRequest(1, file("a.txt"), label)
 			w.reconcileOK()
@@ -111,6 +115,7 @@ func TestAPullRequestLeavesTheQueueWithItsReason(t *testing.T) {
 }
 
 func TestPullRequestsTheBatchCannotHoldAreRemovedAndTheRestLand(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, map[string]string{"shared.txt": "one\n"}, label)
 	w.openPullRequest(2, map[string]string{"shared.txt": "two\n"}, label)
@@ -126,6 +131,7 @@ func TestPullRequestsTheBatchCannotHoldAreRemovedAndTheRestLand(t *testing.T) {
 }
 
 func TestAPullRequestWithFailingOwnChecksIsRefusedEntry(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	pullRequest := w.openPullRequest(1, file("a.txt"))
 	w.gh.SetCheck(pullRequest.Head, ci, "failure")
@@ -138,6 +144,7 @@ func TestAPullRequestWithFailingOwnChecksIsRefusedEntry(t *testing.T) {
 }
 
 func TestAPullRequestWaitsForItsOwnChecksBeforeJoiningABatch(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	pullRequest := w.openPullRequest(1, file("a.txt"))
 	w.gh.Checks[pullRequest.Head] = nil
@@ -156,6 +163,7 @@ func TestAPullRequestWaitsForItsOwnChecksBeforeJoiningABatch(t *testing.T) {
 }
 
 func TestTheBaseMovingOutsideTheQueueRebuildsTheBatchOnTheNewBase(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"), label)
 	w.reconcileOK()
@@ -178,6 +186,7 @@ func TestTheBaseMovingOutsideTheQueueRebuildsTheBatchOnTheNewBase(t *testing.T) 
 }
 
 func TestACancelledAttemptIsRerunRatherThanWaitedOn(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"), label)
 	w.reconcileOK()
@@ -198,6 +207,7 @@ func TestACancelledAttemptIsRerunRatherThanWaitedOn(t *testing.T) {
 }
 
 func TestABatchCancelledAgainAndAgainIsRebuilt(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"), label)
 	w.reconcileOK()
@@ -217,6 +227,7 @@ func TestABatchCancelledAgainAndAgainIsRebuilt(t *testing.T) {
 }
 
 func TestACancelledCheckFromOutsideActionsAbandonsTheBatch(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"), label)
 	w.reconcileOK()
@@ -236,7 +247,9 @@ func TestACancelledCheckFromOutsideActionsAbandonsTheBatch(t *testing.T) {
 // A second batch builds on the first while it is in flight, and lands right
 // after it. When the first fails, the second is abandoned with it and rebuilt.
 func TestABatchBuiltOnABatchInFlightLandsInOrderOrIsRebuilt(t *testing.T) {
+	t.Parallel()
 	t.Run("both pass", func(t *testing.T) {
+		t.Parallel()
 		w := newWorld(t, "")
 		w.openPullRequest(1, file("a.txt"), label)
 		w.reconcileOK()
@@ -256,6 +269,7 @@ func TestABatchBuiltOnABatchInFlightLandsInOrderOrIsRebuilt(t *testing.T) {
 		}
 	})
 	t.Run("the first fails", func(t *testing.T) {
+		t.Parallel()
 		w := newWorld(t, "")
 		w.openPullRequest(1, map[string]string{"a.txt": Broken}, label)
 		w.reconcileOK()
@@ -275,6 +289,7 @@ func TestABatchBuiltOnABatchInFlightLandsInOrderOrIsRebuilt(t *testing.T) {
 }
 
 func TestTheHotfixLabelGoesFirst(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "[capacity]\nmax_batch_size = 1\nmax_batch_size_reason = \"one at a time, to see the order\"\n"+
 		"concurrent_batches = 1\nconcurrent_batches_reason = \"the same\"\n")
 	w.openPullRequest(1, file("a.txt"), label)
@@ -287,6 +302,7 @@ func TestTheHotfixLabelGoesFirst(t *testing.T) {
 }
 
 func TestQueuedPullRequestsHaveAutoMergeTurnedOff(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	pullRequest := w.openPullRequest(1, file("a.txt"), label)
 	pullRequest.AutoMerge = true
@@ -297,6 +313,7 @@ func TestQueuedPullRequestsHaveAutoMergeTurnedOff(t *testing.T) {
 }
 
 func TestAHeadBranchIsDeletedUnlessAnotherPullRequestTargetsItOrItIsAFork(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	own := w.openPullRequest(1, file("a.txt"), label)
 	fork := w.openPullRequest(2, file("b.txt"), label)
@@ -313,6 +330,7 @@ func TestAHeadBranchIsDeletedUnlessAnotherPullRequestTargetsItOrItIsAFork(t *tes
 }
 
 func TestWorkflowsThatMustRunAfterALandingAreDispatched(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.config.AfterLandingWorkflows = []string{"build.yml"}
 	w.openPullRequest(1, file("a.txt"), label)
@@ -323,6 +341,7 @@ func TestWorkflowsThatMustRunAfterALandingAreDispatched(t *testing.T) {
 }
 
 func TestWithoutAPullRequestTokenTheReconcileSaysWhoMustOpenTheBatchPullRequest(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"), label)
 	ctx := w.executor(false)
@@ -341,6 +360,7 @@ func TestWithoutAPullRequestTokenTheReconcileSaysWhoMustOpenTheBatchPullRequest(
 }
 
 func TestABatchBuildThatFailsKeepsItsPullRequestsQueuedAndSaysSo(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"), label)
 	ctx := w.executor(false)
@@ -359,6 +379,7 @@ func TestABatchBuildThatFailsKeepsItsPullRequestsQueuedAndSaysSo(t *testing.T) {
 }
 
 func TestAReconcileThatLostTheStateRaceLeavesItToTheNext(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"), label)
 	w.reconcileOK()
@@ -393,6 +414,8 @@ func TestAReconcileThatLostTheStateRaceLeavesItToTheNext(t *testing.T) {
 // A reconcile can stop after any write. Whichever write it was, the next
 // reconciles finish the work: everything lands once, and nothing is duplicated.
 func TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite(t *testing.T) {
+	t.Parallel()
+	skipSweepIfShort(t)
 	scenario := func(w *world) {
 		w.openPullRequest(1, file("a.txt"), label)
 		w.openPullRequest(2, file("b.txt"), label)
@@ -411,6 +434,7 @@ func TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite(t *testing.T) {
 	}
 	for k := range writes {
 		t.Run(fmt.Sprintf("stops after write %d", k), func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t, "")
 			scenario(w)
 			made := 0

@@ -13,8 +13,10 @@ import (
 // to this one with work in flight, so they must read, and write back
 // unchanged.
 func TestAStateThePythonImplementationWroteRoundTripsByteForByte(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"testdata/python-state.json", "testdata/python-empty.json"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			data, err := os.ReadFile(name)
 			if err != nil {
 				t.Fatal(err)
@@ -35,6 +37,7 @@ func TestAStateThePythonImplementationWroteRoundTripsByteForByte(t *testing.T) {
 }
 
 func TestTheDecodedPythonStateHasEveryField(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/python-state.json")
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +68,7 @@ func TestTheDecodedPythonStateHasEveryField(t *testing.T) {
 // dispatched CI with batch pull requests found batches carrying `dispatched`
 // and could not start (2026-11-29).
 func TestFieldsAnotherVersionWroteAreIgnored(t *testing.T) {
+	t.Parallel()
 	data := `{"version": 1, "next_batch": 2, "entries": {"1": {"pr": 1, "head": "h", "enqueued_at": "t",
 		"retired_field": true}}, "batches": [{"id": 1, "branch": "b", "base": "m", "head": "x", "prs": [1],
 		"commits": {"1": "c"}, "created_at": "t", "dispatched": {"ci.yml": 1}}], "future": [1, 2]}`
@@ -78,6 +82,7 @@ func TestFieldsAnotherVersionWroteAreIgnored(t *testing.T) {
 }
 
 func TestAnUnknownStateVersionIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, data := range []string{`{"version": 2}`, `{}`, `not json`} {
 		if _, err := domain.DecodeState([]byte(data)); err == nil {
 			t.Fatalf("decoded %s", data)
@@ -86,6 +91,7 @@ func TestAnUnknownStateVersionIsRefused(t *testing.T) {
 }
 
 func TestAnEmptyStateEncodesItsListsAsEmpty(t *testing.T) {
+	t.Parallel()
 	encoded, err := domain.NewState().Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +105,7 @@ func TestAnEmptyStateEncodesItsListsAsEmpty(t *testing.T) {
 // A batch's reruns are written only once there are any, so a state without
 // them is byte for byte what v1 wrote, and v1 ignores them when there are.
 func TestRerunsAreWrittenOnlyWhenThereAreAny(t *testing.T) {
+	t.Parallel()
 	state := domain.NewState()
 	state.Batches = []*domain.Batch{{ID: 1, Entries: []domain.PullRequestNumber{1}}}
 	encoded, _ := state.Encode()

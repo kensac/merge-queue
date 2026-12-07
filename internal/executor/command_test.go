@@ -34,6 +34,7 @@ func (w *world) command(e *executor.Executor, event executor.CommentEvent, workf
 }
 
 func TestAQueueCommandBecomesItsLabelAndDispatchesAReconcile(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"})
 	err := w.command(w.executor(false), commentEvent(7, "/queue hotfix", "OWNER"), "merge-queue.yml")
@@ -55,6 +56,7 @@ func TestAQueueCommandBecomesItsLabelAndDispatchesAReconcile(t *testing.T) {
 }
 
 func TestDequeueRemovesOnlyTheLabelsPresentAndDispatches(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"}, "ready-to-merge", "bug")
 	event := commentEvent(7, "/queue dequeue", "MEMBER", "ready-to-merge", "bug")
@@ -75,6 +77,7 @@ func TestDequeueRemovesOnlyTheLabelsPresentAndDispatches(t *testing.T) {
 }
 
 func TestACommandThatChangesNoLabelDispatchesNothing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"})
 	for _, body := range []string{"/queue dequeue", "/queue status"} {
@@ -88,6 +91,7 @@ func TestACommandThatChangesNoLabelDispatchesNothing(t *testing.T) {
 }
 
 func TestStatusRewritesTheCommentFromTheSavedStateWithoutSavingIt(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"}, "ready-to-merge")
 	w.config.ConcurrentBatches = 1
@@ -107,6 +111,7 @@ func TestStatusRewritesTheCommentFromTheSavedStateWithoutSavingIt(t *testing.T) 
 }
 
 func TestAnUnauthorisedCommandChangesNothing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"})
 	if err := w.command(w.executor(false), commentEvent(7, "/queue", "NONE"), "q.yml"); err != nil {
@@ -118,6 +123,7 @@ func TestAnUnauthorisedCommandChangesNothing(t *testing.T) {
 }
 
 func TestAnUnknownCommandIsAnsweredWithWhatIsKnown(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"})
 	if err := w.command(w.executor(false), commentEvent(7, "/queue launch", "OWNER"), "q.yml"); err != nil {
@@ -132,6 +138,7 @@ func TestAnUnknownCommandIsAnsweredWithWhatIsKnown(t *testing.T) {
 // The whole path once: a labelled pull request is batched, its batch's pull
 // request is opened, its checks pass, and the base fast-forwards to it.
 func TestALabelledPullRequestLandsByFastForward(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	pullRequest := w.openPullRequest(1, map[string]string{"one.txt": "one\n"}, "ready-to-merge")
 	w.reconcileOK()
@@ -164,6 +171,7 @@ func TestALabelledPullRequestLandsByFastForward(t *testing.T) {
 }
 
 func TestADryRunWritesNothing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, map[string]string{"one.txt": "one\n"}, "ready-to-merge")
 	before := len(w.gh.Writes())

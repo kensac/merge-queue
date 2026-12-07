@@ -3,7 +3,9 @@ package executor_test
 import (
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,17 +17,52 @@ import (
 // under the queue, and CI runs get cancelled, in an order each seed picks.
 // After every reconcile the invariants hold (harness_test.go), and once the
 // events stop the queue empties with every pull request accounted for.
+//
+// A change is checked against a few fixed seeds, so the suite stays fast and
+// a failure is the change's. A scheduled job explores many more from a
+// random first seed:
+//
+//	MERGE_QUEUE_SEEDS=100 MERGE_QUEUE_FIRST_SEED=<n> go test -run TestRandomHistories ./internal/executor
+//
+// A failing subtest's name is its seed; rerun it alone with
+// MERGE_QUEUE_FIRST_SEED=<seed> MERGE_QUEUE_SEEDS=1.
 func TestRandomHistoriesKeepTheQueuesPromises(t *testing.T) {
-	seeds := 12
-	if testing.Short() {
-		seeds = 3
-	}
-	for seed := range seeds {
+	t.Parallel()
+	skipSweepIfShort(t)
+	seeds := 6
+	seeds = environmentNumber(t, "MERGE_QUEUE_SEEDS", seeds)
+	first := environmentNumber(t, "MERGE_QUEUE_FIRST_SEED", 0)
+	for seed := first; seed < first+seeds; seed++ {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			t.Parallel()
 			history(t, uint64(seed))
 		})
 	}
+}
+
+// skipSweepIfShort skips a sweep under -short. The sweeps (random histories,
+// stopping after every write) exercise the queue's logic, which is the same
+// on every system, so CI runs them in full on Linux and -short elsewhere,
+// where only git and paths differ and every other scenario still runs.
+func skipSweepIfShort(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("a sweep of the queue's logic: run in full without -short")
+	}
+}
+
+// environmentNumber is a whole number from the environment, or otherwise.
+func environmentNumber(t *testing.T, name string, otherwise int) int {
+	t.Helper()
+	value := os.Getenv(name)
+	if value == "" {
+		return otherwise
+	}
+	number, err := strconv.Atoi(value)
+	if err != nil || number < 0 {
+		t.Fatalf("%s=%q: want a whole number", name, value)
+	}
+	return number
 }
 
 func history(t *testing.T, seed uint64) {

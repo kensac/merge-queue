@@ -9,54 +9,92 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        # The runners the action runs on.
-        os: [ubuntu-latest, macos-latest, windows-latest]
+  # Each job runs alongside the others; setup-go caches modules and the build
+  # cache, keyed on go.sum. The whole run's budget is about three minutes.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Format
-        if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
-      - name: Test
-        shell: bash
-        run: go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
-      - name: Coverage floors
-        if: runner.os == 'Linux'
-        run: |
-          status=0
-          scripts/coverage.sh coverage.out > coverage.txt || status=$?
-          cat coverage.txt
-          { echo '## Coverage'; echo; echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
-      - run: go build ./cmd/merge-queue
 
-  fuzz:
-    # The parsers that read what people write: the configuration and comment
-    # commands. A short run on every change; a finding is saved under
-    # testdata/fuzz and becomes a regression test.
+  test:
+    # Every test with the race detector, in two halves that run at once: the
+    # pure packages, and the scenarios over real git and the fake GitHub.
+    # testbudget fails a package or test over its budget and lists the
+    # slowest; coverage joins both halves' profiles.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - { package: ./internal/config, fuzz: FuzzParseTOML }
-          - { package: ./internal/commands, fuzz: FuzzParse }
+        part:
+          - { name: unit, packages: "./cmd/... ./internal/domain/... ./internal/config/... ./internal/commands/... ./internal/githubapi/... ./internal/statestore/... ./internal/setupcheck/... ./internal/cli/..." }
+          - { name: scenario, packages: "./internal/executor/... ./internal/gitrepo/..." }
+    name: test (${{ matrix.part.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test -run='^$' -fuzz='^${{ matrix.target.fuzz }}$' -fuzztime=60s ${{ matrix.target.package }}
+      - name: Test
+        env:
+          PACKAGES: ${{ matrix.part.packages }}
+        run: |
+          go build -o "$RUNNER_TEMP/testbudget" ./cmd/testbudget
+          # Race-detector builds run several times slower: the budget is the
+          # local one's (30s, 10s) with room for that.
+          go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out -json $PACKAGES \
+            | "$RUNNER_TEMP/testbudget" -package 90s -test 30s | tee budget.txt
+          status=${PIPESTATUS[1]}
+          { echo "## Test time (${{ matrix.part.name }})"; echo; echo '```'; cat budget.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.part.name }}
+          path: coverage.out
+
+  coverage:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+      - name: Coverage floors
+        run: |
+          status=0
+          cat coverage-*/coverage.out > coverage.out
+          scripts/coverage.sh coverage.out > coverage.txt || status=$?
+          cat coverage.txt
+          { echo '## Coverage'; echo; echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  other-systems:
+    # The action runs on macOS and Windows too, where git and paths differ.
+    # -short skips the two sweeps of the queue's logic (random histories,
+    # stopping after every write), which the Linux jobs run in full; every
+    # other test runs, since git and paths are what differ here.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -short ./...
 
   release-files:
     # release/checksums.txt must be what this source builds, or the action

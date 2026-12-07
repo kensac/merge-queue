@@ -28,6 +28,7 @@ func judge(t *testing.T, checks ...domain.Check) domain.Verdict {
 }
 
 func TestEveryRequirementPassingIsPassed(t *testing.T) {
+	t.Parallel()
 	verdict := judge(t, check("check", domain.CheckPassed, 15368, 1), check("scan", domain.CheckPassed, 0, 1))
 	if verdict.Outcome != domain.Passed || verdict.Describe() != "all required checks passed" {
 		t.Fatalf("verdict = %+v", verdict)
@@ -35,6 +36,7 @@ func TestEveryRequirementPassingIsPassed(t *testing.T) {
 }
 
 func TestAMissingCheckIsPendingNeverPassed(t *testing.T) {
+	t.Parallel()
 	verdict := judge(t, check("check", domain.CheckPassed, 15368, 1))
 	if verdict.Outcome != domain.Pending || verdict.Describe() != "waiting on: scan" {
 		t.Fatalf("verdict = %+v", verdict)
@@ -42,6 +44,7 @@ func TestAMissingCheckIsPendingNeverPassed(t *testing.T) {
 }
 
 func TestTheNewestCheckOfARequirementDecides(t *testing.T) {
+	t.Parallel()
 	verdict := judge(t, check("check", domain.CheckFailed, 15368, 1), check("check", domain.CheckPassed, 15368, 2),
 		check("scan", domain.CheckPassed, 0, 1))
 	if verdict.Outcome != domain.Passed {
@@ -56,6 +59,7 @@ func TestTheNewestCheckOfARequirementDecides(t *testing.T) {
 }
 
 func TestACheckFromTheWrongAppDoesNotCount(t *testing.T) {
+	t.Parallel()
 	verdict := judge(t, check("check", domain.CheckPassed, 999, 1), check("scan", domain.CheckPassed, 0, 1))
 	if verdict.Outcome != domain.Pending {
 		t.Fatalf("outcome = %s", verdict.Outcome)
@@ -63,6 +67,7 @@ func TestACheckFromTheWrongAppDoesNotCount(t *testing.T) {
 }
 
 func TestACancelledCheckIsPending(t *testing.T) {
+	t.Parallel()
 	verdict := judge(t, check("check", domain.CheckCancelled, 15368, 1), check("scan", domain.CheckPassed, 0, 1))
 	if verdict.Outcome != domain.Pending || verdict.Describe() != "waiting on: check (cancelled)" ||
 		!slices.Equal(verdict.Cancelled, []domain.CheckName{"check"}) {
@@ -71,12 +76,14 @@ func TestACancelledCheckIsPending(t *testing.T) {
 }
 
 func TestJudgingAgainstNoRequirementsIsAnError(t *testing.T) {
+	t.Parallel()
 	if _, err := domain.Judge(nil, nil); !errors.Is(err, domain.ErrNoCheckRequirements) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestCheckStates(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		status, conclusion string
 		want               domain.CheckState
@@ -105,6 +112,7 @@ func TestCheckStates(t *testing.T) {
 }
 
 func TestAWorkflowRunIsReadFromAnActionsLinkOnly(t *testing.T) {
+	t.Parallel()
 	cases := map[string]domain.WorkflowRunID{
 		"https://github.com/o/r/actions/runs/123/job/456": 123,
 		"https://github.com/o/r/actions/runs/77":          77,
@@ -123,6 +131,7 @@ func reading(source domain.RequirementSource, readable bool, requirements ...dom
 }
 
 func TestRequirementsUnionClassicProtectionAndRulesetsPreferringAnApp(t *testing.T) {
+	t.Parallel()
 	readings := []domain.RequirementReading{
 		reading(domain.SourceProtection, false),
 		reading(domain.SourceBranch, true, domain.CheckRequirement{Name: "check"}),
@@ -137,6 +146,7 @@ func TestRequirementsUnionClassicProtectionAndRulesetsPreferringAnApp(t *testing
 }
 
 func TestTheSecondClassicSourceIsSkippedOnceOneAnswered(t *testing.T) {
+	t.Parallel()
 	answered := []domain.RequirementReading{reading(domain.SourceProtection, true)}
 	if !domain.SkipsSource(domain.SourceBranch, answered) || domain.SkipsSource(domain.SourceRulesets, answered) {
 		t.Fatal("classic protection is read twice, or rulesets are skipped")
@@ -148,6 +158,7 @@ func TestTheSecondClassicSourceIsSkippedOnceOneAnswered(t *testing.T) {
 }
 
 func TestTheFallbackIsUsedOnlyWhenNothingReportedAndNeverNothing(t *testing.T) {
+	t.Parallel()
 	unreadable := []domain.RequirementReading{reading(domain.SourceProtection, false)}
 	found, err := domain.CombineRequirements(unreadable, []domain.CheckName{"check"})
 	if err != nil || !slices.Equal(found, []domain.CheckRequirement{{Name: "check"}}) {
