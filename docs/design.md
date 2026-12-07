@@ -163,6 +163,13 @@ batch. The queue starts one when a required check was cancelled, and with
 `[checks] retries` when one failed (a **retry**, at most that many a batch,
 only for checks that ran on Actions), before it bisects or evicts.
 
+**Second stage.** Required checks that only run on a batch once every other
+required check passed on it (`[checks] second_stage_checks`), from
+workflows the queue dispatches on the batch branch then
+(`second_stage_workflows`, each with a `workflow_dispatch` trigger and not
+run on the batch pull request). A batch the first stage fails never spends
+the second; a pull request's own head is judged without it.
+
 **Flake.** A required check that failed on a batch's candidate and passed
 when the queue retried it, recorded with the batch and its entries when the
 batch lands. The state keeps the last 200.

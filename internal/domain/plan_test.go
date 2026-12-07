@@ -461,6 +461,23 @@ var scenarios = map[string]func(f *fixture){
 		f.batch(&failed, 2)
 	},
 
+	// Two check stages.
+	"the second stage starts once the first passed": func(f *fixture) {
+		f.settings.SecondStageChecks = []domain.CheckName{"e2e"}
+		f.settings.SecondStageWorkflows = []string{"e2e.yml"}
+		f.queued(1, 2)
+		waitingForE2E := domain.Verdict{Outcome: domain.Pending, Pending: []domain.CheckName{"e2e"}}
+		f.batch(&waitingForE2E, 1)
+		f.batch(&pending, 2)
+	},
+	"the second stage starts once per batch": func(f *fixture) {
+		f.settings.SecondStageChecks = []domain.CheckName{"e2e"}
+		f.settings.SecondStageWorkflows = []string{"e2e.yml"}
+		f.queued(1)
+		waitingForE2E := domain.Verdict{Outcome: domain.Pending, Pending: []domain.CheckName{"e2e"}}
+		f.batch(&waitingForE2E, 1).SecondStage = true
+	},
+
 	// Freezes.
 	"a frozen queue tests but does not land": func(f *fixture) {
 		f.queued(1, 2)

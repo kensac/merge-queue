@@ -88,7 +88,7 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 	for _, batch := range state.Batches {
 		named = append(named, batch.Entries...)
 	}
-	if snapshot.PullRequests, err = e.GitHub.PullRequests(ctx, named, snapshot.Requirements); err != nil {
+	if snapshot.PullRequests, err = e.GitHub.PullRequests(ctx, named, settings.OwnRequirements(snapshot.Requirements)); err != nil {
 		return nil, err
 	}
 	if settings.LaneCommand != "" && e.Lanes != nil {
@@ -438,7 +438,7 @@ func (e *Executor) RefreshStatusComment(ctx context.Context, number domain.PullR
 	if err != nil {
 		return false, err
 	}
-	pullRequests, err := e.GitHub.PullRequests(ctx, []domain.PullRequestNumber{number}, requirements)
+	pullRequests, err := e.GitHub.PullRequests(ctx, []domain.PullRequestNumber{number}, e.settings().OwnRequirements(requirements))
 	if err != nil {
 		return false, err
 	}

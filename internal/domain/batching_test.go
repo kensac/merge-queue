@@ -31,3 +31,15 @@ func TestPathGlobsMatchWithinASegmentAndAcrossThemWithDoubleStar(t *testing.T) {
 		}
 	}
 }
+
+func TestAPullRequestIsNotJudgedOnTheSecondStage(t *testing.T) {
+	t.Parallel()
+	settings := domain.Settings{SecondStageChecks: []domain.CheckName{"e2e"}}
+	both := []domain.CheckRequirement{{Name: "ci"}, {Name: "e2e"}}
+	if own := settings.OwnRequirements(both); len(own) != 1 || own[0].Name != "ci" {
+		t.Fatalf("own = %v", own)
+	}
+	if own := settings.OwnRequirements(both[1:]); len(own) != 1 || own[0].Name != "e2e" {
+		t.Fatalf("with only the second stage required, own = %v", own)
+	}
+}

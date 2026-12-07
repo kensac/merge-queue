@@ -15,6 +15,9 @@ top and become the release's notes.
 - `[checks] retries`: a batch's failed Actions checks are rerun up to that
   many times before it is bisected or its entry evicted; a check that then
   passes is recorded as a flake in the state (the last 200).
+- Two check stages: `[checks] second_stage_workflows` are dispatched on a
+  batch branch once every required check but `second_stage_checks` passed
+  there; a pull request's own head is judged without the second stage.
 - Freezes: `/queue freeze` on any issue or pull request adds the freeze
   label (`[queue] freeze_label`, `merge-queue:freeze`); while an open one
   carries it the queue tests but lands nothing, and status comments name it.

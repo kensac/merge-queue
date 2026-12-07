@@ -21,6 +21,8 @@ in seconds with nothing to install.
   A pull request targeting another's head branch is stacked on it: it is
   queued behind that one, batched after it and retargeted at main once it
   lands.
+  `[checks] second_stage_workflows` run expensive checks only on batches
+  whose other required checks passed.
   `/queue freeze` on any issue stops landing (testing goes on) until
   `/queue unfreeze` there or the issue is closed.
   `[checks] retries` reruns a failed batch's checks before bisecting it, and
