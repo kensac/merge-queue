@@ -1,0 +1,59 @@
+name: release
+
+# A tag publishes the release whose binaries the action downloads. The
+# binaries are reproducible, and the release pull request committed their
+# checksums (scripts/release-files.sh), so this builds them, refuses to
+# publish if they differ from what that commit says, and attests to how
+# they were built.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the tag is the recorded release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$(cat release/VERSION)" = "$TAG" ||
+            { echo "::error::release/VERSION says $(cat release/VERSION), not $TAG"; exit 1; }
+          test "$(scripts/source-digest.sh)" = "$(cat release/source.sha256)" ||
+            { echo "::error::the source differs from release/source.sha256"; exit 1; }
+      # GoReleaser makes an SPDX SBOM for each binary with syft.
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Check the binaries against the committed checksums
+        run: |
+          grep -v '\.spdx\.json$' dist/checksums.txt | LC_ALL=C sort -k2 > built.txt
+          diff built.txt release/checksums.txt ||
+            { echo "::error::the built binaries differ from release/checksums.txt; the release stays a draft"; exit 1; }
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/merge-queue_*
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false --verify-tag

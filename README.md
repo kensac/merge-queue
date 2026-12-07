@@ -10,8 +10,9 @@ merges. This queue replaces that loop: label a pull request, and the queue tests
 it together with the others on top of the base branch and lands them all at
 once, by fast-forward, with branch protection still deciding.
 
-It runs as a GitHub Action in the repository it merges for, on the runner's
-system Python with the standard library only.
+It runs as a GitHub Action in the repository it merges for: a single static
+binary, downloaded for the runner and checked before it runs, so a run starts
+in seconds with nothing to install.
 
 ## How it works
 
@@ -70,11 +71,30 @@ wiring fails before it lands:
 
 ```
 GITHUB_WORKFLOW_REF=owner/repo/.github/workflows/merge-queue.yml@ci \
-  PYTHONPATH=/path/to/merge-queue python3 -P -m merge_queue check-setup
+  go run github.com/kensac/merge-queue/cmd/merge-queue@<sha> check-setup
 ```
 
 Pin the action by commit, as for any action:
-`uses: kensac/merge-queue@<sha> # v1.2.0`.
+`uses: kensac/merge-queue@<sha> # v2.0.0`.
+
+### How the action gets its binary
+
+Each release commits, before it is tagged, the SHA-256 of every release
+binary (`release/checksums.txt`) and a digest of the source they are built
+from (`release/source.sha256`). The binaries are reproducible: the same source
+and Go toolchain give the same bytes wherever they are built, and the release
+workflow refuses to publish binaries that differ from the committed checksums.
+
+When the action runs at a commit whose source matches that digest, it
+downloads the release binary for the runner's OS and architecture
+(Linux, macOS or Windows; x64 or ARM64) and runs it only if its SHA-256
+matches the checksum committed at that same commit, so nothing downloaded is
+trusted beyond the commit you pinned. At any other commit (a branch you are
+trying, or a commit after a release) it builds the binary from the checkout
+with Go instead, which takes about a minute longer.
+
+Each release also carries an SPDX SBOM per binary and a build provenance
+attestation: `gh attestation verify merge-queue_linux_amd64 --repo kensac/merge-queue`.
 
 ### Inputs
 
@@ -93,7 +113,7 @@ From the root of a checkout of the repository the queue merges for, with `gh`
 signed in:
 
 ```
-PYTHONPATH=/path/to/merge-queue python3 -m merge_queue run --dry-run [--assume-labelled 12,15]
+go run github.com/kensac/merge-queue/cmd/merge-queue@latest run --dry-run [--assume-labelled 12,15]
 ```
 
 ## Try a change to the queue
@@ -104,15 +124,17 @@ workflow on that branch with `dry_run` set.
 
 ## Develop
 
-The queue is being rewritten in Go (`cmd/merge-queue`, `internal/`), with the
-same configuration, labels, commands, comments and state file. Until v2.0.0
-the action still runs the Python implementation in `merge_queue/`.
+The queue is written in Go (`cmd/merge-queue`, `internal/`). The Python
+implementation in `merge_queue/` is v1's, kept until v2.0.0 is released.
 
 ```
-go vet ./... && go test ./...      # Go; add -race where cgo is available
-uvx ruff check && uvx ruff format --check
-uvx pytest                         # Python
+go vet ./... && go test ./...      # add -race where cgo is available
+scripts/release-files.sh --check   # release/ matches what this source builds
 ```
+
+To release: on a branch, run `scripts/release-files.sh vX.Y.Z`, commit
+`release/` with the changelog, merge it, then tag the merge commit `vX.Y.Z`
+and push the tag. The release workflow builds, checks, attests and publishes.
 
 ## Licence
 

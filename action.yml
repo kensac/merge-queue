@@ -47,23 +47,45 @@ runs:
       env:
         MODE: ${{ inputs.mode }}
       run: |
-        echo "Error: mode is \"$MODE\"; use reconcile or command"
+        echo "::error::mode is \"$MODE\"; use reconcile or command"
         exit 1
+    # The release binary for this runner, checked against the checksums
+    # committed at the pinned commit; or, when this commit is not a
+    # release's source, a build of it.
+    - name: Install the queue
+      id: install
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        RELEASE_REPOSITORY: ${{ github.action_repository || 'kensac/merge-queue' }}
+      run: '"$ACTION_PATH/scripts/install.sh"'
+    - name: Set up Go to build the queue
+      if: steps.install.outputs.build == 'true'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    - name: Build the queue
+      if: steps.install.outputs.build == 'true'
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        BIN: ${{ steps.install.outputs.bin }}
+      run: CGO_ENABLED=0 go build -C "$ACTION_PATH" -trimpath -o "$BIN" ./cmd/merge-queue
     # The calling repository's checkout is the working directory: the queue
-    # reads its configuration there and builds batches in it. -P keeps that
-    # directory off sys.path, so nothing in it can stand in for the queue.
+    # reads its configuration there and builds batches in it.
     - name: Check the setup
       if: inputs.mode == 'reconcile'
       shell: bash
       env:
-        PYTHONPATH: ${{ github.action_path }}
+        BIN: ${{ steps.install.outputs.bin }}
         CONFIG: ${{ inputs.config }}
-      run: python3 -P -m merge_queue check-setup --config "$CONFIG"
+      run: '"$BIN" check-setup --config "$CONFIG"'
     - name: Reconcile
       if: inputs.mode == 'reconcile'
       shell: bash
       env:
-        PYTHONPATH: ${{ github.action_path }}
+        BIN: ${{ steps.install.outputs.bin }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         MERGE_QUEUE_TOKEN: ${{ inputs.pull-request-token }}
         CONFIG: ${{ inputs.config }}
@@ -72,16 +94,16 @@ runs:
       run: |
         args=(event --config "$CONFIG" --watch-minutes "$WATCH_MINUTES")
         if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
-        python3 -P -m merge_queue "${args[@]}"
+        "$BIN" "${args[@]}"
     - name: Apply the comment command
       if: inputs.mode == 'command'
       shell: bash
       env:
-        PYTHONPATH: ${{ github.action_path }}
+        BIN: ${{ steps.install.outputs.bin }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         CONFIG: ${{ inputs.config }}
         DRY_RUN: ${{ inputs.dry-run }}
       run: |
         args=(command --config "$CONFIG")
         if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
-        python3 -P -m merge_queue "${args[@]}"
+        "$BIN" "${args[@]}"
