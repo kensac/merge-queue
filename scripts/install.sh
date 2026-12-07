@@ -60,10 +60,12 @@ if ! curl --fail --silent --show-error --location --retry 3 --retry-delay 2 --ma
   --output "$out/$exe" "$url"; then
   build "Could not download $url"
 fi
+# Read from stdin: given a path with a backslash, as on Windows, sha256sum
+# escapes the name and puts a backslash before the digest.
 if command -v sha256sum >/dev/null; then
-  actual=$(sha256sum "$out/$exe" | cut -d' ' -f1)
+  actual=$(sha256sum < "$out/$exe" | cut -d' ' -f1)
 else
-  actual=$(shasum -a 256 "$out/$exe" | cut -d' ' -f1)
+  actual=$(shasum -a 256 < "$out/$exe" | cut -d' ' -f1)
 fi
 if [ "$actual" != "$expected" ]; then
   rm -f "$out/$exe"
