@@ -74,7 +74,8 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: e.now(),
 	}
 	var err error
-	if snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx, settings.QueueLabels()); err != nil {
+	if snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx,
+		append(settings.QueueLabels(), settings.PriorityLabels()...)); err != nil {
 		return nil, err
 	}
 	if snapshot.Requirements, err = e.GitHub.CheckRequirements(ctx); err != nil {

@@ -1,0 +1,28 @@
+events:
+  - queued #1
+  - queued #2
+  - queued #3
+  - formed batch 1 on base as b1: #3 (the first ready entry: max_batch_size is 1)
+  - formed batch 2 on b1 as b2: #2 (the first ready entry: max_batch_size is 1)
+  - formed batch 3 on b2 as b3: #1 (the only ready entry)
+actions:
+  - build batch 1 on base from #3 and push it to merge-queue/batch-1 -> applied #3
+  - build batch 2 on b1 from #2 and push it to merge-queue/batch-2 -> applied #2
+  - build batch 3 on b2 from #1 and push it to merge-queue/batch-3 -> applied #1
+  - open the pull request for merge-queue/batch-1
+  - open the pull request for merge-queue/batch-2
+  - open the pull request for merge-queue/batch-3
+  - write the status comment on #1: **Merge queue:** Testing in batch 3 (starting checks).
+  - set merge-queue status pending on h1: Testing in batch 3 (starting checks)
+  - write the status comment on #2: **Merge queue:** Testing in batch 2 (starting checks).
+  - set merge-queue status pending on h2: Testing in batch 2 (starting checks)
+  - write the status comment on #3: **Merge queue:** Testing in batch 1 (starting checks).
+  - set merge-queue status pending on h3: Testing in batch 1 (starting checks)
+state:
+  next batch: 4
+  entry #1: queued head h1, priority -1, in batch 3
+  entry #2: queued head h2, priority 0, in batch 2
+  entry #3: queued head h3, priority 2, in batch 1
+  batch 1: #3 on base, candidate b1
+  batch 2: #2 on b1, candidate b2
+  batch 3: #1 on b2, candidate b3

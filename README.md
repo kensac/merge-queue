@@ -18,8 +18,9 @@ in seconds with nothing to install.
 
 - **Intent lives in labels.** The queue label enqueues a pull request, the
   hotfix label enqueues it at the front, and removing the label dequeues it.
-  Comment commands (`/queue`, `/queue hotfix`, `/queue dequeue`) only change
-  those labels, in a job of their own outside the queue's concurrency group,
+  `[priority] levels` name more priorities, each a label such as
+  `priority:high`. Comment commands (`/queue`, `/queue hotfix`,
+  `/queue priority <level>`, `/queue dequeue`) only change those labels, in a job of their own outside the queue's concurrency group,
   so a cancelled pending run never loses one; `/queue status` rewrites the
   status comment there too.
 - **A batch is a branch** built from the base with one squashed commit per pull

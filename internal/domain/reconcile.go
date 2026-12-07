@@ -98,8 +98,11 @@ func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
 	}
 	for _, label := range snapshot.MissingLabels {
 		colour := "0e8a16"
-		if label == p.settings.HotfixLabel {
+		switch {
+		case label == p.settings.HotfixLabel:
 			colour = "b60205"
+		case slices.Contains(p.settings.PriorityLabels(), label):
+			colour = "fbca04"
 		}
 		r.act(CreateLabel{Label: label, Colour: colour})
 	}
@@ -439,14 +442,14 @@ func (r *Reconciliation) PreemptForHotfix() {
 	if !r.settings.HotfixPreempts || len(r.state.Batches) == 0 {
 		return
 	}
-	waiting := slices.ContainsFunc(r.readyEntries(), func(entry *Entry) bool { return entry.Priority > 0 })
+	waiting := slices.ContainsFunc(r.readyEntries(), func(entry *Entry) bool { return entry.Priority >= UrgentPriority })
 	if !waiting {
 		return
 	}
 	for index, batch := range r.state.Batches {
 		carries := slices.ContainsFunc(batch.Entries, func(number PullRequestNumber) bool {
 			entry := r.state.Entries[number]
-			return entry != nil && entry.Priority > 0
+			return entry != nil && entry.Priority >= UrgentPriority
 		})
 		if !carries {
 			r.abandonFrom(index, "a hotfix is waiting")

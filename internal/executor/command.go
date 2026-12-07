@@ -49,13 +49,14 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		return nil
 	}
 	number := domain.PullRequestNumber(event.Issue.Number)
-	command, isCommand, err := commands.Parse(event.Comment.Body)
+	invocation, isCommand, err := commands.Parse(event.Comment.Body)
 	var unknown *commands.UnknownError
 	if errors.As(err, &unknown) {
 		return e.writeCommand(fmt.Sprintf("reply to an unknown command on %s", number), func() error {
 			return e.GitHub.ReplyToComment(ctx, number, unknown.Error())
 		})
 	}
+	command := invocation.Command
 	if !isCommand {
 		return nil
 	}
@@ -64,7 +65,13 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 			"user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation)
 		return nil
 	}
-	change := commands.LabelChangeOf(command, e.settings())
+	change, err := commands.LabelChangeOf(invocation, e.settings())
+	var unknownLevel *commands.UnknownLevelError
+	if errors.As(err, &unknownLevel) {
+		return e.writeCommand(fmt.Sprintf("reply to an unknown priority on %s", number), func() error {
+			return e.GitHub.ReplyToComment(ctx, number, unknownLevel.Error())
+		})
+	}
 	// Adding a label it already has changes nothing, so additions are not
 	// filtered by the labels the event saw, which may be out of date.
 	var remove []domain.LabelName

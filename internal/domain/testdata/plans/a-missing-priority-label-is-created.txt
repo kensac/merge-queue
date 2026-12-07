@@ -1,0 +1,6 @@
+events:
+  (none)
+actions:
+  - create label priority:high
+state:
+  next batch: 1

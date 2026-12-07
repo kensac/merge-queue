@@ -58,8 +58,14 @@ changes, the entry is withdrawn: what was approved is no longer what would
 land.
 
 **Priority.** An integer ordering entries: higher first, then first queued
-first. It comes from the pull request's labels (the hotfix label is 1, the
-queue label 0).
+first. It comes from the pull request's labels, read afresh every reconcile:
+a **priority level** (`[priority] levels`, names to integers from -100 to 100)
+is its label, `label_prefix` plus the name, such as `priority:high`; with
+several the highest counts, and with none it is 0. A level only orders.
+
+**Urgent.** An entry with the hotfix label, whose priority (1000) is above
+every level. Only an urgent entry is never held for more entries and, with
+`[queue] hotfix_preempts`, preempts batches carrying none.
 
 **Stack** *(planned)*. A chain of pull requests, each based on the head
 branch of the one below. Queueing one queues the chain below it; they batch

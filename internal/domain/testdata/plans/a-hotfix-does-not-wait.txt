@@ -7,5 +7,5 @@ actions:
   - set merge-queue status pending on h1: Testing in batch 1 (starting checks)
 state:
   next batch: 2
-  entry #1: queued head h1, priority 1, in batch 1
+  entry #1: queued head h1, priority 1000, in batch 1
   batch 1: #1 on base, candidate b1

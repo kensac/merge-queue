@@ -72,11 +72,12 @@ func history(t *testing.T, seed uint64) {
 	if seed%2 == 1 {
 		landing = "merge"
 	}
-	// Every other pair of seeds batches adaptively and isolates labelled
-	// pull requests and changes to d.txt.
+	// Every other pair of seeds batches adaptively, isolates labelled pull
+	// requests and changes to d.txt, and has priority levels.
 	batching := ""
 	if seed%4 >= 2 {
-		batching = "[batching]\nadaptive = true\nisolate_label = \"isolate\"\nisolate_paths = [\"d.txt\"]\n"
+		batching = "[batching]\nadaptive = true\nisolate_label = \"isolate\"\nisolate_paths = [\"d.txt\"]\n" +
+			"[priority]\nlevels = { high = 5, low = -5 }\n"
 	}
 	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n"+batching)
 	next := 1
@@ -96,6 +97,9 @@ func history(t *testing.T, seed uint64) {
 		}
 		if batching != "" && random.IntN(5) == 0 {
 			labels = append(labels, "isolate")
+		}
+		if batching != "" && random.IntN(3) == 0 {
+			labels = append(labels, []string{"priority:high", "priority:low"}[random.IntN(2)])
 		}
 		queued = append(queued, w.openPullRequest(next, content, labels...))
 		next++

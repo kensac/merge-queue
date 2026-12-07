@@ -33,7 +33,7 @@ func TestCommandsParseFromTheFirstLine(t *testing.T) {
 	}
 	for _, tc := range cases {
 		got, ok, err := commands.Parse(tc.body)
-		if err != nil || ok != tc.ok || got != tc.want {
+		if err != nil || ok != tc.ok || got.Command != tc.want {
 			t.Errorf("Parse(%q) = %q, %v, %v; want %q, %v", tc.body, got, ok, err, tc.want, tc.ok)
 		}
 	}
@@ -51,19 +51,54 @@ func TestAnUnknownCommandSaysWhatIsKnown(t *testing.T) {
 func TestCommandsOnlyChangeLabels(t *testing.T) {
 	t.Parallel()
 	c := config.Default()
-	if got := commands.LabelChangeOf(commands.Enqueue, c.Settings); !slices.Equal(got.Add, []domain.LabelName{c.QueueLabel}) {
+	if got := labelChange(t, commands.Invocation{Command: commands.Enqueue}, c.Settings); !slices.Equal(got.Add, []domain.LabelName{c.QueueLabel}) {
 		t.Fatalf("enqueue = %+v", got)
 	}
-	if got := commands.LabelChangeOf(commands.Hotfix, c.Settings); !slices.Equal(got.Add, []domain.LabelName{c.HotfixLabel}) {
+	if got := labelChange(t, commands.Invocation{Command: commands.Hotfix}, c.Settings); !slices.Equal(got.Add, []domain.LabelName{c.HotfixLabel}) {
 		t.Fatalf("hotfix = %+v", got)
 	}
-	if got := commands.LabelChangeOf(commands.Dequeue, c.Settings); !slices.Equal(got.Remove, c.QueueLabels()) {
+	if got := labelChange(t, commands.Invocation{Command: commands.Dequeue}, c.Settings); !slices.Equal(got.Remove, c.QueueLabels()) {
 		t.Fatalf("dequeue = %+v", got)
 	}
-	if got := commands.LabelChangeOf(commands.Status, c.Settings); len(got.Add)+len(got.Remove) != 0 {
+	if got := labelChange(t, commands.Invocation{Command: commands.Status}, c.Settings); len(got.Add)+len(got.Remove) != 0 {
 		t.Fatalf("status = %+v", got)
 	}
 	if !commands.Authorised("owner", c.CommandAssociations) || commands.Authorised("NONE", c.CommandAssociations) {
 		t.Fatal("authorisation is wrong")
+	}
+}
+
+func labelChange(t *testing.T, invocation commands.Invocation, settings domain.Settings) commands.LabelChange {
+	t.Helper()
+	change, err := commands.LabelChangeOf(invocation, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return change
+}
+
+func TestAPriorityCommandQueuesAtThatLevelAlone(t *testing.T) {
+	t.Parallel()
+	c := config.Default()
+	c.PriorityLevels = map[string]int{"high": 2, "low": -1}
+	c.PriorityLabelPrefix = "priority:"
+	invocation, ok, err := commands.Parse("/queue priority HIGH")
+	if !ok || err != nil || invocation != (commands.Invocation{Command: commands.Priority, Level: "high"}) {
+		t.Fatalf("parse = %+v, %v, %v", invocation, ok, err)
+	}
+	got := labelChange(t, invocation, c.Settings)
+	if !slices.Equal(got.Add, []domain.LabelName{"ready-to-merge", "priority:high"}) ||
+		!slices.Equal(got.Remove, []domain.LabelName{"priority:low"}) {
+		t.Fatalf("high = %+v", got)
+	}
+	none := labelChange(t, commands.Invocation{Command: commands.Priority, Level: "none"}, c.Settings)
+	if !slices.Equal(none.Add, []domain.LabelName{"ready-to-merge"}) ||
+		!slices.Equal(none.Remove, []domain.LabelName{"priority:high", "priority:low"}) {
+		t.Fatalf("none = %+v", none)
+	}
+	_, err = commands.LabelChangeOf(commands.Invocation{Command: commands.Priority, Level: "urgent"}, c.Settings)
+	var unknown *commands.UnknownLevelError
+	if !errors.As(err, &unknown) || !strings.Contains(err.Error(), "high, low, none") {
+		t.Fatalf("err = %v", err)
 	}
 }

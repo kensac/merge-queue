@@ -145,7 +145,7 @@ func (r *Reconciliation) holdForMore(composition Composition, ready []*Entry) (s
 	}
 	oldest := composition.Entries[0].QueuedAt
 	for _, entry := range composition.Entries {
-		if entry.Priority > 0 {
+		if entry.Priority >= UrgentPriority {
 			return "", false
 		}
 		if entry.QueuedAt < oldest {
