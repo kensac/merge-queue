@@ -141,6 +141,10 @@ type Fake struct {
 	// order.
 	Landings []string
 
+	// RefusedTokens answers every request made with a token with a status,
+	// as GitHub answers an expired token (401) or one without access (403).
+	RefusedTokens map[string]int
+
 	Calls  []Call
 	nextID int64
 
@@ -412,6 +416,13 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	if r.Header.Get("Authorization") == "" {
 		f.write(w, fail(401))
+		return
+	}
+	f.mu.Lock()
+	refused := f.RefusedTokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
+	f.mu.Unlock()
+	if refused != 0 {
+		f.write(w, failed(refused, "Bad credentials"))
 		return
 	}
 	if fault != nil {

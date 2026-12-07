@@ -24,7 +24,13 @@ func (e *Executor) ReconcileAndReport(ctx context.Context, out, summary io.Write
 		return false
 	}
 	if err != nil {
+		// Also to the output and the job summary, where whoever looks at a
+		// failed run reads first: some failures (a refused token) need them.
 		slog.Error("reconcile failed", "error", err)
+		fmt.Fprintf(out, "Error: %v\n", err)
+		if summary != nil {
+			fmt.Fprintf(summary, "**Error:** %v\n", err)
+		}
 		return true
 	}
 	writeReport(report, e.DryRun, out)
