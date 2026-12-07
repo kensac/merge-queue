@@ -370,16 +370,19 @@ func (r *Reconciliation) passedBehind(index int) int {
 // [checks] pending_failure_depth, a batch within that many behind it that
 // passed holds its changes and passed, so the failure was a flake: through
 // is that batch's index, to land through it. While one of them is still
-// testing, the failure waits. Otherwise it stands.
+// testing, the failure waits; a cancelled one counts as failed. Otherwise
+// it stands.
 func (r *Reconciliation) failureStands(index int) (stands bool, through int) {
 	for later := index + 1; later < len(r.state.Batches) && later <= index+r.settings.PendingFailureDepth; later++ {
 		verdict, judged := r.snapshot.BatchVerdicts[r.state.Batches[later].ID]
 		switch {
-		case !judged || verdict.Outcome == Pending:
+		case !judged || verdict.Outcome == Pending && len(verdict.Cancelled) == 0:
 			return false, 0
 		case verdict.Outcome == Passed:
 			return false, later
 		}
+		// Failed, or cancelled: it will not pass while this batch fails, as
+		// only the first batch's cancelled checks are rerun.
 	}
 	return true, 0
 }

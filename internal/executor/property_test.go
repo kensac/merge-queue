@@ -167,7 +167,8 @@ func history(t *testing.T, seed uint64) {
 		case roll == 18:
 			w.gh.Push("main", w.remote.Advance(file(fmt.Sprintf("outside%d.txt", random.IntN(1000)))))
 		case roll == 19:
-			for _, pullRequest := range w.gh.PullRequests {
+			for _, number := range sortedPRs(w.gh) {
+				pullRequest := w.gh.PullRequests[number]
 				if pullRequest.Batch && pullRequest.State == "OPEN" && len(w.gh.Checks[pullRequest.Head]) == 0 {
 					w.gh.SetCheck(pullRequest.Head, ci, "cancelled")
 					break

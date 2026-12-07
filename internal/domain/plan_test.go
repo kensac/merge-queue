@@ -488,6 +488,13 @@ var scenarios = map[string]func(f *fixture){
 		f.batch(&failed, 2)
 		f.batch(&passed, 3)
 	},
+	"a cancelled batch within the depth does not hold up a failed one": func(f *fixture) {
+		f.settings.PendingFailureDepth = 1
+		f.queued(1, 2)
+		f.batch(&failed, 1)
+		cancelled := cancelledBy("https://github.com/o/r/actions/runs/50/job/51")
+		f.batch(&cancelled, 2)
+	},
 	"a failed batch is bisected when the batches within the depth failed too": func(f *fixture) {
 		f.settings.PendingFailureDepth = 1
 		f.queued(1, 2, 3, 4)
