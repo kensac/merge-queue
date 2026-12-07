@@ -304,8 +304,9 @@ the queue: the workflow token cannot push a workflow change.
 
 ## Develop
 
-The queue is written in Go (`cmd/merge-queue`, `internal/`). The Python
-implementation in `merge_queue/` is v1's, kept until v2.0.0 is released.
+The queue is written in Go (`cmd/merge-queue`, `internal/`). v1 was Python;
+v2 reads the state v1 wrote, and v1 ignores what v2 adds, so a repository can
+move between them by its pin.
 
 ```
 go vet ./... && go test ./...      # about 20s; add -race where cgo is available
