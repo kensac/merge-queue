@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 // Timeout bounds one run of the command.

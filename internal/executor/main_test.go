@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/testutil"
+	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
 
 // TestMain keeps the executor's log out of the test output unless -v asks for

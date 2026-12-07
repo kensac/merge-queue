@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/commands"
-	"github.com/kensac/merge-queue/internal/config"
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/commands"
+	"github.com/kensac/merge-queue/v2/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 func TestCommandsParseFromTheFirstLine(t *testing.T) {

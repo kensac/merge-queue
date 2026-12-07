@@ -26,7 +26,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/testutil"
+	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
 
 // Repository is the fake's repository name.

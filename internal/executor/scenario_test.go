@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/fakegithub"
-	"github.com/kensac/merge-queue/internal/gitrepo"
-	"github.com/kensac/merge-queue/internal/statestore"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/fakegithub"
+	"github.com/kensac/merge-queue/v2/internal/gitrepo"
+	"github.com/kensac/merge-queue/v2/internal/statestore"
 )
 
 const label = "ready-to-merge"

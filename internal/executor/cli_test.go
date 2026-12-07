@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/cli"
+	"github.com/kensac/merge-queue/v2/internal/cli"
 )
 
 // clock is time that passes only when the queue sleeps, running CI as it

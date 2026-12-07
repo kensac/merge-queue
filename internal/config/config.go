@@ -19,8 +19,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/notify"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/notify"
 )
 
 // DefaultPath is where the configuration lives in the calling repository.

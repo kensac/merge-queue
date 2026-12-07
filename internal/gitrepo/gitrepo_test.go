@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/gitrepo"
-	"github.com/kensac/merge-queue/internal/testutil"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/gitrepo"
+	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
 
 // fixture is a remote with four pull requests on its base: #1 adds a file,

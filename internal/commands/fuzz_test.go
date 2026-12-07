@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/commands"
+	"github.com/kensac/merge-queue/v2/internal/commands"
 )
 
 // Any comment is either not a command, a known command, or an unknown one

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 // The Python implementation (v1.x) wrote these files. A repository switches

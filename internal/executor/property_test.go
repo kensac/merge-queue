@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/fakegithub"
+	"github.com/kensac/merge-queue/v2/internal/fakegithub"
 )
 
 // Randomised histories: pull requests open, queue, break CI, conflict,

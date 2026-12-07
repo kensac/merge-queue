@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/statestore"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/statestore"
 )
 
 func TestTheMemoryStoreRefusesAWriteBasedOnAStaleRead(t *testing.T) {

@@ -17,13 +17,21 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
-	"github.com/kensac/merge-queue/internal/cli"
+	"github.com/kensac/merge-queue/v2/internal/cli"
 )
 
-// version is set at build time.
+// version is set at build time by the release and the action's own build.
+// Installed with go install or go run, it is the module's version instead.
 var version = "dev"
+
+func init() {
+	if info, ok := debug.ReadBuildInfo(); ok && version == "dev" && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		version = info.Main.Version
+	}
+}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

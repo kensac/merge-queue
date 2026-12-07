@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 // graphQLPage is the GraphQL API's largest page.

@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/notify"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/notify"
 )
 
 type received struct {
