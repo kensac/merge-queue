@@ -897,6 +897,7 @@ func (r *Reconciliation) Finish() Plan {
 			r.act(DispatchWorkflow{Workflow: workflow, Ref: r.settings.Base})
 		}
 	}
+	r.noticeFreezes()
 	r.writeDashboard()
 	order := servingOrder(r.state, r.ordering)
 	for _, number := range r.state.QueuedEntries() {

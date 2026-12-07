@@ -66,6 +66,9 @@ func writeReport(report *Report, dryRun bool, out io.Writer) {
 	for _, line := range report.Errors {
 		fmt.Fprintf(&b, "Error: %s\n", line)
 	}
+	for _, line := range report.Warnings {
+		fmt.Fprintf(&b, "Warning: %s\n", line)
+	}
 	if len(report.Writes) == 0 {
 		b.WriteString("Actions: none\n")
 	} else {
@@ -98,6 +101,9 @@ func writeSummary(report *Report, out io.Writer) {
 	}
 	for _, line := range report.Errors {
 		fmt.Fprintf(&b, "\n**Error:** %s\n", line)
+	}
+	for _, line := range report.Warnings {
+		fmt.Fprintf(&b, "\n**Warning:** %s\n", line)
 	}
 	if report.Analytics != "" {
 		b.WriteString("\n" + report.Analytics)

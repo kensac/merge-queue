@@ -36,8 +36,10 @@ type Executor struct {
 	Store   Store
 	Clock   Clock
 	// Lanes runs [lanes] command; nil when none is configured.
-	Lanes  Lanes
-	DryRun bool
+	Lanes Lanes
+	// Notifier sends [notify]'s messages; nil when none is configured.
+	Notifier Notifier
+	DryRun   bool
 	// MayLand: this executor may fast-forward the base. Only on Actions,
 	// with the workflow token, which cannot bypass protection; a person's
 	// token may be an admin's.
@@ -57,6 +59,8 @@ type Report struct {
 	// Writes are the actions applied (or, in a dry run, that would be).
 	Writes []string
 	Errors []string
+	// Warnings went wrong without failing the reconcile.
+	Warnings []string
 	// AwaitingPullRequest are batch branches whose batch pull request a
 	// person must open, for want of a token that can.
 	AwaitingPullRequest []domain.BranchName
@@ -213,6 +217,12 @@ func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
 	}
 	if _, err := e.Store.Save(ctx, plan.State, version, truncate("merge queue: "+message, 200)); err != nil {
 		return report, fmt.Errorf("writing the state: %w", err)
+	}
+	if e.Notifier != nil {
+		if err := e.Notifier.Notify(ctx, plan.Events); err != nil {
+			slog.Warn("notifying failed", "error", err)
+			report.Warnings = append(report.Warnings, strings.Split(err.Error(), "\n")...)
+		}
 	}
 	return report, nil
 }

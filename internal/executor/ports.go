@@ -80,6 +80,12 @@ type Store interface {
 	Save(ctx context.Context, state *domain.State, version, message string) (string, error)
 }
 
+// Notifier tells people what a reconcile did ([notify]), once its state is
+// saved. A failure is reported, never fatal.
+type Notifier interface {
+	Notify(ctx context.Context, events []domain.Event) error
+}
+
 // Clock is time for the watch; tests replace it.
 type Clock interface {
 	Now() time.Time

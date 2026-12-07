@@ -35,6 +35,8 @@ type world struct {
 	output string
 	// assumeLabelled is the dry run's --assume-labelled.
 	assumeLabelled map[domain.PullRequestNumber]bool
+	// notifier is the executor's [notify], when a test sets one.
+	notifier executor.Notifier
 }
 
 const ci = "check"
@@ -126,6 +128,7 @@ func (w *world) executor(dryRun bool) *executor.Executor {
 		Store:               &statestore.Branch{API: client, Branch: c.StateBranch, Path: c.StatePath},
 		Clock:               fixedClock{w.clock},
 		Lanes:               lanecommand.Command{Command: c.LaneCommand, Dir: w.remote.Work},
+		Notifier:            w.notifier,
 		DryRun:              dryRun,
 		MayLand:             true,
 		CanOpenPullRequests: true,

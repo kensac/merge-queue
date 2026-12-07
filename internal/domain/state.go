@@ -82,6 +82,8 @@ type State struct {
 	// History is how the most recent entries left (at most MaxHistory),
 	// for analytics.
 	History []Exit `json:"history,omitempty"`
+	// Frozen are the issues freezing the queue when it was last reconciled.
+	Frozen []IssueNumber `json:"frozen,omitempty"`
 	// DashboardDigest is a digest of the dashboard issue last written.
 	DashboardDigest string `json:"dashboard_digest,omitempty"`
 	// Flakes are the most recent flaky checks (at most MaxFlakes): checks
