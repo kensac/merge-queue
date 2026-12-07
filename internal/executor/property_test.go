@@ -81,17 +81,26 @@ func history(t *testing.T, seed uint64) {
 	}
 	// Seeds 4 to 7 of every 8 put a.txt and b.txt in one lane, c.txt in
 	// another.
+	checks := ""
 	// Seeds 2, 3, 6 and 7 of every 8 retry a failed batch once; some pull
 	// requests are flaky, failing a batch's first run only.
 	retries := seed%8 == 2 || seed%8 == 3 || seed%8 == 6 || seed%8 == 7
 	if retries {
-		batching += "[checks]\nretries = 1\nretries_reason = \"flaky\"\n"
+		checks += "retries = 1\nretries_reason = \"flaky\"\n"
+	}
+	// Odd seeds of every 4 from 1 land optimistically; seeds 4 to 7 of every
+	// 8 wait one batch behind a failure.
+	if seed%4 == 1 {
+		checks += "optimistic = true\n"
+	}
+	if seed%8 >= 4 {
+		checks += "pending_failure_depth = 1\npending_failure_depth_reason = \"flaky\"\n"
 	}
 	lanes := ""
 	if seed%8 >= 4 {
 		lanes = "[lanes]\npaths = { ab = [\"a.txt\", \"b.txt\"], c = [\"c.txt\"] }\n"
 	}
-	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n"+batching+lanes)
+	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n"+batching+lanes+"[checks]\n"+checks)
 	next := 1
 	files := []string{"a.txt", "b.txt", "c.txt", "shared.txt", "d.txt"}
 	var queued []*fakegithub.PullRequest
@@ -137,8 +146,11 @@ func history(t *testing.T, seed uint64) {
 		case roll < 12:
 			w.reconcileOK()
 			w.invariants()
-		case roll < 15:
+		case roll < 14:
 			w.ci()
+		case roll == 14:
+			// CI finishes on some batches before others.
+			w.ciOn(func(int) bool { return random.IntN(2) == 0 })
 		case roll == 15:
 			if pullRequest := pick(); pullRequest != nil && pullRequest.State == "OPEN" {
 				pullRequest.Labels = nil

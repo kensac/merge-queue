@@ -632,3 +632,40 @@ func TestAFlakyCheckIsRetriedAndRecorded(t *testing.T) {
 		t.Fatalf("reruns = %v", w.gh.Reruns)
 	}
 }
+
+// A batch behind the first that passes holds the first's changes, so with
+// optimistic landing the queue lands both at once, without waiting for the
+// first; with a pending-failure depth, a first batch that failed lands the
+// same way, its failure recorded as a flake.
+func TestALaterBatchThatPassedLandsTheBatchesBeforeIt(t *testing.T) {
+	t.Parallel()
+	chain := "[capacity]\nmax_batch_size = 1\nmax_batch_size_reason = \"a chain\"\n"
+	for name, tc := range map[string]struct{ config, first string }{
+		"optimistic":            {"[checks]\noptimistic = true\n" + chain, ""},
+		"pending failure depth": {"[checks]\npending_failure_depth = 1\npending_failure_depth_reason = \"flaky\"\n" + chain, "failure"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, tc.config)
+			w.openPullRequest(1, file("a.txt"), label)
+			w.openPullRequest(2, file("b.txt"), label)
+			w.reconcileOK()
+			w.gh.FollowPushes()
+			first, second := w.gh.BatchPullRequest("merge-queue/batch-1"), w.gh.BatchPullRequest("merge-queue/batch-2")
+			if first == nil || second == nil {
+				t.Fatalf("no chain of two batches:\n%s", w.output)
+			}
+			if tc.first != "" {
+				w.gh.SetCheck(first.Head, ci, tc.first)
+			}
+			w.gh.SetCheck(second.Head, ci, "success")
+			w.reconcileOK()
+			if landed := w.landed(); !slices.Equal(landed, []int{1, 2}) || len(w.gh.Landings) != 1 {
+				t.Fatalf("landed %v in %d landings:\n%s", landed, len(w.gh.Landings), w.output)
+			}
+			if flakes := w.state().Flakes; (tc.first != "") != (len(flakes) == 1) {
+				t.Fatalf("flakes = %+v", flakes)
+			}
+		})
+	}
+}

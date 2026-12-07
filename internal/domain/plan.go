@@ -16,10 +16,10 @@ type Snapshot struct {
 	BaseHead     CommitSHA
 	// BatchVerdicts is each batch's candidate commit judged.
 	BatchVerdicts map[BatchID]Verdict
-	// FirstBatchLanded: the base head already contains the first batch's
-	// candidate commit. A reconcile that landed it stopped before writing the
-	// state.
-	FirstBatchLanded bool
+	// LandedBatches are the batches, from the first, whose candidate commit
+	// the base head already contains: a reconcile that landed them stopped
+	// before writing the state.
+	LandedBatches map[BatchID]bool
 	// OpenBatchPullRequests names the batch branches that have an open
 	// batch pull request.
 	OpenBatchPullRequests map[BranchName]bool
@@ -248,6 +248,14 @@ type (
 		Retry   bool
 	}
 
+	// BatchLandedThrough is batches landing because a batch built on them
+	// passed: its candidate holds theirs.
+	BatchLandedThrough struct {
+		Batches []*Batch
+		Through *Batch
+		Why     string
+	}
+
 	// FlakeRecorded is checks that failed on a batch and passed when rerun.
 	FlakeRecorded struct {
 		Batch  *Batch
@@ -307,7 +315,16 @@ func (e AttemptStarted) Describe() string {
 
 // Describe implements Event.
 func (e FlakeRecorded) Describe() string {
-	return fmt.Sprintf("recorded %s as flaky: it failed on batch %d and passed when rerun", joinNames(e.Checks), e.Batch.ID)
+	return fmt.Sprintf("recorded %s as flaky: it failed on batch %d, which landed", joinNames(e.Checks), e.Batch.ID)
+}
+
+// Describe implements Event.
+func (e BatchLandedThrough) Describe() string {
+	ids := make([]string, len(e.Batches))
+	for i, batch := range e.Batches {
+		ids[i] = fmt.Sprint(batch.ID)
+	}
+	return fmt.Sprintf("landing batch %s through batch %d: %s", strings.Join(ids, ", "), e.Through.ID, e.Why)
 }
 
 // Plan is what a reconcile decided: the actions to perform, in order, what

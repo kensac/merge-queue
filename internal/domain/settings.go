@@ -40,6 +40,13 @@ type Settings struct {
 	// FailedCheckRetries is how many times a batch's failed checks are
 	// rerun before it is bisected or its entry evicted ([checks] retries).
 	FailedCheckRetries int
+	// OptimisticLanding lands a batch still testing when one built on it
+	// passed ([checks] optimistic).
+	OptimisticLanding bool
+	// PendingFailureDepth is how many batches behind a failed batch are
+	// waited for before bisecting it: one that passes shows the failure was
+	// a flake ([checks] pending_failure_depth).
+	PendingFailureDepth int
 	// LanePaths are [lanes] paths: lane names to globs of the files that put
 	// a pull request in them. LaneCommand, when set, decides instead.
 	LanePaths   map[string][]string

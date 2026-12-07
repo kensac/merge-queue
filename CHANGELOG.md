@@ -15,6 +15,11 @@ top and become the release's notes.
 - `[checks] retries`: a batch's failed Actions checks are rerun up to that
   many times before it is bisected or its entry evicted; a check that then
   passes is recorded as a flake in the state (the last 200).
+- `[checks] optimistic`: a batch still testing lands, in one fast-forward,
+  as soon as a batch built on it passes. `[checks] pending_failure_depth`:
+  a failed batch waits for that many batches behind it and lands through
+  one that passes, its failure recorded as a flake. A reconcile that stopped
+  after such a landing is completed for every batch it landed.
 - A failed batch of several entries behind the first is bisected at once,
   with the batches built on it, instead of when it reaches the front.
 - `[lanes]`: `paths` (lane names to globs) or `command` (prints the lanes

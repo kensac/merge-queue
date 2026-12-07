@@ -22,7 +22,8 @@ in seconds with nothing to install.
   queued behind that one, batched after it and retargeted at main once it
   lands.
   `[checks] retries` reruns a failed batch's checks before bisecting it, and
-  records the ones that pass as flakes.
+  records the ones that pass as flakes; `optimistic` and
+  `pending_failure_depth` land batches through a later batch that passed.
   `[lanes]` (path globs, or a command for monorepo tools) keep unrelated
   pull requests out of each other's batches.
   `[priority] levels` name more priorities, each a label such as

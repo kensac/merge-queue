@@ -46,6 +46,13 @@ workflows = ["ci.yml"]
 # as a flake.
 # retries = 1
 # retries_reason = "..."
+# Land batches still testing as soon as a batch built on them passes: its
+# commit holds theirs, and passed.
+# optimistic = true
+# Before bisecting a failed batch, wait for this many batches behind it; if
+# one passes, land through it and record the failure as a flake.
+# pending_failure_depth = 1
+# pending_failure_depth_reason = "..."
 
 # [priority]
 # Named priorities, from -100 to 100; higher is served first. A pull request

@@ -85,6 +85,7 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"lane glob":    {checksSection + "[lanes]\npaths = { web = [\"web/[\"] }\n", "bad pattern"},
 		"retries":      {checksSection + "retries = 2\n", "retries needs retries_reason"},
 		"many retries": {checksSection + "retries = 9\nretries_reason = \"x\"\n", "at most 5"},
+		"depth reason": {checksSection + "pending_failure_depth = 2\n", "needs pending_failure_depth_reason"},
 		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
 	}
 	for name, tc := range cases {
@@ -135,6 +136,14 @@ func TestPriorityLevelsAreConfigured(t *testing.T) {
 	}
 	if c.PriorityLevels["high"] != 2 || c.PriorityLevels["low"] != -1 || c.PriorityLabel("high") != "p/high" {
 		t.Fatalf("levels = %v, prefix %q", c.PriorityLevels, c.PriorityLabelPrefix)
+	}
+}
+
+func TestOptimisticLandingIsConfigured(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "optimistic = true\npending_failure_depth = 2\npending_failure_depth_reason = \"flaky e2e\"\n")
+	if err != nil || !c.OptimisticLanding || c.PendingFailureDepth != 2 {
+		t.Fatalf("settings = %+v, %v", c.Settings, err)
 	}
 }
 

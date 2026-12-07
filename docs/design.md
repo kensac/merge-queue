@@ -89,7 +89,15 @@ it; it is otherwise unlimited (or `[capacity] max_batch_size`).
 built on a **batch base** (the base head, or the candidate commit of the
 batch before it), as one **entry commit** per entry, in order. Its last
 commit is the batch's **candidate commit**: the commit the base branch
-fast-forwards to if the batch passes.
+fast-forwards to if the batch passes. Batches **overlap**: each candidate
+holds every batch before it, so a later batch that passed has tested the
+earlier ones' changes too. **Landing through** a batch lands it and every
+batch before it in one fast-forward to its candidate, which passed. With
+`[checks] optimistic` the queue lands through a passed batch while batches
+before it are still testing; with `[checks] pending_failure_depth = N` a
+failed batch (past its retries) waits for up to N batches behind it, and is
+landed through the first of them that passes, its failure recorded as a
+flake, before it is bisected.
 
 **Batch branch.** The branch holding a batch's commits
 (`[queue] batch_branch_prefix` and the BatchID, e.g. `merge-queue/batch-7`).
@@ -298,8 +306,10 @@ abandoned. `building` happens inside one reconcile; a batch whose push
 failed is never recorded, and its branch is deleted as an orphan by the next
 reconcile.
 
-A speculative batch that fails waits for the batches before it: if one of
-them fails first, it is abandoned with them and rebuilt.
+A speculative batch of one entry that fails waits for the batches before it:
+if one of them fails first, it is abandoned with them and rebuilt. One of
+several is bisected at once (failing fast), unless a batch within the
+pending-failure depth behind it may still pass.
 
 ## Invariants
 
