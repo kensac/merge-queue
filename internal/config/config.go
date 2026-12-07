@@ -62,6 +62,7 @@ func Default() Config {
 			QueueLabel:        "ready-to-merge",
 			HotfixLabel:       "ready-to-merge:hotfix",
 			BatchBranchPrefix: "merge-queue/batch-",
+			LandingStyle:      domain.SquashLanding,
 			Ordering:          "priority-fifo",
 			Formation:         "greedy",
 			DeleteHeadBranch:  true,
@@ -81,7 +82,7 @@ var reasoned = []string{"runner_concurrency", "concurrent_batches", "max_batch_s
 var known = map[string][]string{
 	"queue": {
 		"base", "label", "hotfix_label", "batch_branch_prefix", "state_branch", "state_path",
-		"ordering", "formation", "hotfix_preempts", "delete_head_branch", "command_associations",
+		"landing", "ordering", "formation", "hotfix_preempts", "delete_head_branch", "command_associations",
 	},
 	"capacity": {
 		"runner_concurrency", "runner_concurrency_reason",
@@ -156,6 +157,13 @@ func Parse(data map[string]any) (Config, error) {
 	collect(queue.str("batch_branch_prefix", &c.BatchBranchPrefix))
 	collect(queue.str("state_branch", &stateBranch))
 	collect(queue.str("state_path", &c.StatePath))
+	landing := string(c.LandingStyle)
+	collect(queue.str("landing", &landing))
+	if parsed, err := domain.LandingStyleNamed(landing); err != nil {
+		collect(errorf("[queue] landing: %v", err))
+	} else {
+		c.LandingStyle = parsed
+	}
 	collect(queue.str("ordering", &c.Ordering))
 	collect(queue.str("formation", &c.Formation))
 	collect(queue.boolean("hotfix_preempts", &c.HotfixPreempts))

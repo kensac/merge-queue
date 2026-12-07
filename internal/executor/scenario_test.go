@@ -6,6 +6,7 @@ package executor_test
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -469,4 +470,31 @@ func (w *world) batchBranches() []string {
 		}
 	}
 	return out
+}
+
+// Under the merge landing each pull request lands with its own commits
+// behind a merge commit, and GitHub, not the queue, marks it merged.
+func TestUnderTheMergeLandingPullRequestsLandAsMerged(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[queue]\nlanding = \"merge\"\n")
+	first := w.openPullRequest(1, file("a.txt"), label)
+	second := w.openPullRequest(2, file("b.txt"), label)
+	w.settle(4)
+	if landed := w.landed(); !slices.Equal(landed, []int{1, 2}) {
+		t.Fatalf("landed %v", landed)
+	}
+	for _, pullRequest := range []*fakegithub.PullRequest{first, second} {
+		if pullRequest.State != "MERGED" {
+			t.Fatalf("#%d is %s, not merged", pullRequest.Number, pullRequest.State)
+		}
+		if testutilOK(w.remote.Bare, "merge-base", "--is-ancestor", pullRequest.Head, "main") != nil {
+			t.Fatalf("#%d's own commit is not on main", pullRequest.Number)
+		}
+	}
+	for _, call := range w.gh.Calls {
+		if call.Method == http.MethodPatch && strings.Contains(call.Body, `"closed"`) {
+			t.Fatalf("the queue closed a pull request it merged: %+v", call)
+		}
+	}
+	w.expectComment(1, "merged into main by")
 }

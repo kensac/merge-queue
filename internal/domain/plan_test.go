@@ -325,6 +325,11 @@ var scenarios = map[string]func(f *fixture){
 		f.queued(1, 2)
 		f.batch(&passed, 1, 2)
 	},
+	"under the merge landing a passed batch lands and GitHub marks its pull requests merged": func(f *fixture) {
+		f.settings.LandingStyle = domain.MergeLanding
+		f.queued(1, 2)
+		f.batch(&passed, 1, 2)
+	},
 	"a batch formed after a landing builds on what landed": func(f *fixture) {
 		f.queued(1, 2)
 		f.batch(&passed, 1)

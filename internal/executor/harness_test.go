@@ -147,7 +147,7 @@ func (w *world) batch(index int) *domain.Batch {
 // commitsOnMain is the subjects of the commits the queue put on the base.
 func (w *world) commitsOnMain() []string {
 	w.t.Helper()
-	log := testutil.Git(w.t, w.remote.Bare, "log", "--format=%s", w.remote.Base+"..main")
+	log := testutil.Git(w.t, w.remote.Bare, "log", "--first-parent", "--format=%s", w.remote.Base+"..main")
 	if log == "" {
 		return nil
 	}
@@ -225,7 +225,18 @@ func (w *world) labelledOpen() bool {
 	return false
 }
 
-var landedSubject = regexp.MustCompile(`\(#(\d+)\)$`)
+// landedSubject is the subject of a landed entry's commit on the base: a
+// squash's ends "(#N)", a merge's starts "Merge pull request #N".
+var landedSubject = regexp.MustCompile(`\(#(\d+)\)$|^Merge pull request #(\d+) `)
+
+// landedNumber is the pull request a subject on the base landed, or "".
+func landedNumber(subject string) string {
+	match := landedSubject.FindStringSubmatch(subject)
+	if match == nil {
+		return ""
+	}
+	return match[1] + match[2]
+}
 
 // invariants checks what must hold after every reconcile, whatever happened:
 //
@@ -248,11 +259,11 @@ func (w *world) invariants() {
 	}
 	seen := map[string]bool{}
 	for _, subject := range w.commitsOnMain() {
-		if match := landedSubject.FindStringSubmatch(subject); match != nil {
-			if seen[match[1]] {
-				w.t.Fatalf("#%s landed twice: %v", match[1], w.commitsOnMain())
+		if number := landedNumber(subject); number != "" {
+			if seen[number] {
+				w.t.Fatalf("#%s landed twice: %v", number, w.commitsOnMain())
 			}
-			seen[match[1]] = true
+			seen[number] = true
 		}
 	}
 	for _, number := range sortedPRs(w.gh) {
@@ -296,8 +307,8 @@ func (w *world) landed() []int {
 	var out []int
 	subjects := w.commitsOnMain()
 	for i := len(subjects) - 1; i >= 0; i-- {
-		if match := landedSubject.FindStringSubmatch(subjects[i]); match != nil {
-			n, _ := strconv.Atoi(match[1])
+		if number := landedNumber(subjects[i]); number != "" {
+			n, _ := strconv.Atoi(number)
 			out = append(out, n)
 		}
 	}

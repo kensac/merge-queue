@@ -67,7 +67,12 @@ func environmentNumber(t *testing.T, name string, otherwise int) int {
 
 func history(t *testing.T, seed uint64) {
 	random := rand.New(rand.NewPCG(seed, 0x6d71))
-	w := newWorld(t, "")
+	// Odd seeds land with merge commits, even ones squash.
+	landing := "squash"
+	if seed%2 == 1 {
+		landing = "merge"
+	}
+	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n")
 	next := 1
 	files := []string{"a.txt", "b.txt", "c.txt", "shared.txt", "d.txt"}
 	var queued []*fakegithub.PullRequest

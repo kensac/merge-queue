@@ -13,8 +13,10 @@ type Settings struct {
 	HotfixLabel LabelName
 	// BatchBranchPrefix names batch branches: the prefix and the BatchID.
 	BatchBranchPrefix string
-	Ordering          string
-	Formation         string
+	// LandingStyle is how each entry's change goes onto the base.
+	LandingStyle LandingStyle
+	Ordering     string
+	Formation    string
 	// HotfixPreempts: a waiting hotfix abandons the batches that do not
 	// carry one.
 	HotfixPreempts bool
@@ -30,6 +32,14 @@ type Settings struct {
 	// LandingStartsWorkflows: a fast-forward by the queue's token starts
 	// workflows itself, so nothing is dispatched after a landing.
 	LandingStartsWorkflows bool
+}
+
+// landingStyle is the configured landing style, squash when unset.
+func (s Settings) landingStyle() LandingStyle {
+	if s.LandingStyle == "" {
+		return SquashLanding
+	}
+	return s.LandingStyle
 }
 
 // QueueLabels are the labels that queue a pull request.
