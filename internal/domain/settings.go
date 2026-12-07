@@ -37,6 +37,8 @@ type Settings struct {
 	// their own ([batching] isolate_label, isolate_paths).
 	IsolateLabel LabelName
 	IsolatePaths []string
+	// FreezeLabel on an open issue or pull request freezes the queue.
+	FreezeLabel LabelName
 	// FailedCheckRetries is how many times a batch's failed checks are
 	// rerun before it is bisected or its entry evicted ([checks] retries).
 	FailedCheckRetries int

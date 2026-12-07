@@ -86,6 +86,7 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"retries":      {checksSection + "retries = 2\n", "retries needs retries_reason"},
 		"many retries": {checksSection + "retries = 9\nretries_reason = \"x\"\n", "at most 5"},
 		"depth reason": {checksSection + "pending_failure_depth = 2\n", "needs pending_failure_depth_reason"},
+		"freeze label": {checksSection + "[queue]\nfreeze_label = \"ready-to-merge\"\n", "freeze_label must be a label of its own"},
 		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
 	}
 	for name, tc := range cases {

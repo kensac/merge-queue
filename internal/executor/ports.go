@@ -33,6 +33,8 @@ type GitHub interface {
 	HasOpenPullRequestFrom(ctx context.Context, branch domain.BranchName) (bool, error)
 	HasOpenPullRequestInto(ctx context.Context, branch domain.BranchName) (bool, error)
 	BatchBranches(ctx context.Context) ([]domain.BranchName, error)
+	// Freezes are the open issues and pull requests carrying the label.
+	Freezes(ctx context.Context, label domain.LabelName) ([]domain.Freeze, error)
 	MissingLabels(ctx context.Context, labels []domain.LabelName) ([]domain.LabelName, error)
 	// Capacity is how many batches may test at once, and why.
 	Capacity(ctx context.Context) (int, string, error)

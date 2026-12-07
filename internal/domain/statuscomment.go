@@ -21,6 +21,8 @@ type EntryView struct {
 	CILink string
 	// OwnChecksPending: the entry waits for its own checks to pass.
 	OwnChecksPending bool
+	// Freezes freeze the queue.
+	Freezes []Freeze
 }
 
 // QueuedComment is the status comment on a queued entry.
@@ -46,6 +48,9 @@ func QueuedComment(view EntryView, repository string, queueLabel LabelName) stri
 		lines = append(lines, "It joins a batch once its own required checks pass on its head.")
 	default:
 		lines = append(lines, "It joins the next batch when the queue has a free batch slot.")
+	}
+	if len(view.Freezes) > 0 {
+		lines = append(lines, "", FreezeNote(view.Freezes))
 	}
 	lines = append(lines, "", fmt.Sprintf(
 		"Pushing to this branch removes it from the queue. `/queue dequeue` or removing `%s` takes it out.", queueLabel))

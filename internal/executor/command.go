@@ -45,11 +45,11 @@ type CommentEvent struct {
 func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, associations []string,
 	workflow string,
 ) error {
-	if event.Issue.PullRequest == nil {
-		return nil
-	}
 	number := domain.PullRequestNumber(event.Issue.Number)
 	invocation, isCommand, err := commands.Parse(event.Comment.Body)
+	if event.Issue.PullRequest == nil && (err != nil || !invocation.Command.OnIssues()) {
+		return nil // only freezing applies to an issue
+	}
 	var unknown *commands.UnknownError
 	if errors.As(err, &unknown) {
 		return e.writeCommand(fmt.Sprintf("reply to an unknown command on %s", number), func() error {

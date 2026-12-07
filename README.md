@@ -21,6 +21,8 @@ in seconds with nothing to install.
   A pull request targeting another's head branch is stacked on it: it is
   queued behind that one, batched after it and retargeted at main once it
   lands.
+  `/queue freeze` on any issue stops landing (testing goes on) until
+  `/queue unfreeze` there or the issue is closed.
   `[checks] retries` reruns a failed batch's checks before bisecting it, and
   records the ones that pass as flakes; `optimistic` and
   `pending_failure_depth` land batches through a later batch that passed.

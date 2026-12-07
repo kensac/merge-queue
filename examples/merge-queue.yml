@@ -45,8 +45,9 @@ jobs:
     # the others, and the comment's intent is only in its event until it is
     # a label. Labels need no serialising. The change then dispatches a
     # reconcile, since a label the workflow token sets starts no workflow.
+    # Comments on issues count too: `/queue freeze` works on any issue.
     if: >-
-      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      github.event_name == 'issue_comment' &&
       startsWith(github.event.comment.body, '/queue')
     runs-on: ubuntu-latest
     timeout-minutes: 10

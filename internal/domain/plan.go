@@ -16,6 +16,8 @@ type Snapshot struct {
 	BaseHead     CommitSHA
 	// BatchVerdicts is each batch's candidate commit judged.
 	BatchVerdicts map[BatchID]Verdict
+	// Freezes are the open issues freezing the queue.
+	Freezes []Freeze
 	// LandedBatches are the batches, from the first, whose candidate commit
 	// the base head already contains: a reconcile that landed them stopped
 	// before writing the state.
@@ -248,6 +250,12 @@ type (
 		Retry   bool
 	}
 
+	// LandingFrozen is a passed batch not landing while the queue is frozen.
+	LandingFrozen struct {
+		Batch   *Batch
+		Freezes []Freeze
+	}
+
 	// BatchLandedThrough is batches landing because a batch built on them
 	// passed: its candidate holds theirs.
 	BatchLandedThrough struct {
@@ -316,6 +324,15 @@ func (e AttemptStarted) Describe() string {
 // Describe implements Event.
 func (e FlakeRecorded) Describe() string {
 	return fmt.Sprintf("recorded %s as flaky: it failed on batch %d, which landed", joinNames(e.Checks), e.Batch.ID)
+}
+
+// Describe implements Event.
+func (e LandingFrozen) Describe() string {
+	issues := make([]string, len(e.Freezes))
+	for i, freeze := range e.Freezes {
+		issues[i] = freeze.Issue.String()
+	}
+	return fmt.Sprintf("batch %d passed but does not land: the queue is frozen by %s", e.Batch.ID, strings.Join(issues, ", "))
 }
 
 // Describe implements Event.
