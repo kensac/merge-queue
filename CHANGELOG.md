@@ -7,6 +7,23 @@ top and become the release's notes.
 
 ## Unreleased
 
+## v2.0.0 (2026-12-07)
+
+The queue in Go, released. Everything v2.0.0-rc.1 had (parity with v1.2.0:
+the same labels, commands, status comment, state file and configuration
+keys), and the features below, each off until configured
+([docs/configuration.md](docs/configuration.md)). The state stays
+compatible both ways: v2 reads what v1 wrote, and v1 ignores what v2 adds.
+
+Upgrading from v1: change the pin to this release's commit. The breaking
+change is that `[admission] reject_patterns` are now RE2 (Go's regexp), not
+Python regular expressions: lookarounds and backreferences are refused at
+load, with the pattern named.
+
+### Removed
+
+- v1's Python implementation (`merge_queue/`) and its CI.
+
 ### Added
 
 - `[queue] landing = "merge"`: each pull request lands with its own commits
