@@ -11,6 +11,9 @@
       "id": 8,
       "prs": [
         32
+      ],
+      "reruns": [
+        146515076121
       ]
     }
   ],
@@ -22,7 +25,7 @@
       "head": "2729b65ead4195b4a2c0040d34a5b963149dee86",
       "pr": 32,
       "priority": 0,
-      "status_digest": "99d60182082ab699"
+      "status_digest": "40eb1885927d1a49"
     }
   },
   "next_batch": 9,
