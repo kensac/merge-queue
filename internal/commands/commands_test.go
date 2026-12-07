@@ -26,6 +26,8 @@ func TestCommandsParseFromTheFirstLine(t *testing.T) {
 		{"/queue remove", commands.Dequeue, true},
 		{"/queue cancel", commands.Dequeue, true},
 		{"/queue status", commands.Status, true},
+		{"/queue freeze release week", commands.Freeze, true},
+		{"/queue thaw", commands.Unfreeze, true},
 		{"looks good", "", false},
 		{"", "", false},
 		{"see /queue later", "", false},
@@ -59,6 +61,15 @@ func TestCommandsOnlyChangeLabels(t *testing.T) {
 	}
 	if got := labelChange(t, commands.Invocation{Command: commands.Dequeue}, c.Settings); !slices.Equal(got.Remove, c.QueueLabels()) {
 		t.Fatalf("dequeue = %+v", got)
+	}
+	if got := labelChange(t, commands.Invocation{Command: commands.Freeze}, c.Settings); !slices.Equal(got.Add, []domain.LabelName{c.FreezeLabel}) {
+		t.Fatalf("freeze = %+v", got)
+	}
+	if got := labelChange(t, commands.Invocation{Command: commands.Unfreeze}, c.Settings); !slices.Equal(got.Remove, []domain.LabelName{c.FreezeLabel}) {
+		t.Fatalf("unfreeze = %+v", got)
+	}
+	if !commands.Freeze.OnIssues() || commands.Enqueue.OnIssues() {
+		t.Fatal("only freezing applies to issues")
 	}
 	if got := labelChange(t, commands.Invocation{Command: commands.Status}, c.Settings); len(got.Add)+len(got.Remove) != 0 {
 		t.Fatalf("status = %+v", got)

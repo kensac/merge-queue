@@ -607,6 +607,24 @@ func (r *Repository) stackedOn(ctx context.Context, nodes []pullRequestNode) ([]
 	return numbers, nil
 }
 
+// Freezes implements the port.
+func (r *Repository) Freezes(ctx context.Context, label domain.LabelName) ([]domain.Freeze, error) {
+	var freezes []domain.Freeze
+	err := Paginate(ctx, r.Client, r.path("/issues?state=open&labels="+url.QueryEscape(string(label))), "",
+		func(issue struct {
+			Number int    `json:"number"`
+			Title  string `json:"title"`
+		},
+		) error {
+			freezes = append(freezes, domain.Freeze{Issue: domain.IssueNumber(issue.Number), Title: issue.Title})
+			return nil
+		})
+	if err != nil {
+		return nil, fmt.Errorf("reading what freezes the queue: %w", err)
+	}
+	return freezes, nil
+}
+
 // BatchBranches implements the port.
 func (r *Repository) BatchBranches(ctx context.Context) ([]domain.BranchName, error) {
 	var branches []domain.BranchName

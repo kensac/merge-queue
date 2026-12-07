@@ -51,6 +51,9 @@ type PullRequest struct {
 	AutoMerge bool
 	// Batch marks a pull request the queue opened for a batch.
 	Batch bool
+	// Issue marks an issue, which GitHub numbers with the pull requests:
+	// it has labels, comments and a title, and no branches.
+	Issue bool
 }
 
 // CheckRun is one check run on a commit.
@@ -487,6 +490,7 @@ var routes = []route{
 	r("POST", `/issues/(\d+)/labels`, (*Fake).addLabels),
 	r("DELETE", `/issues/(\d+)/labels/(.+)`, (*Fake).removeLabel),
 	r("GET", `/issues/(\d+)/comments`, (*Fake).listComments),
+	r("GET", `/issues`, (*Fake).listIssues),
 	r("POST", `/issues/(\d+)/comments`, (*Fake).createComment),
 	r("PATCH", `/issues/comments/(\d+)`, (*Fake).editComment),
 	r("POST", `/issues/comments/(\d+)/reactions`, (*Fake).react),
@@ -926,6 +930,31 @@ func (f *Fake) removeLabel(match []string, _ url.Values, _ []byte) answer {
 	}
 	pullRequest.Labels = slices.DeleteFunc(pullRequest.Labels, func(label string) bool { return label == match[2] })
 	return ok(pullRequest.Labels)
+}
+
+// listIssues lists open issues and pull requests with every label asked for.
+func (f *Fake) listIssues(_ []string, query url.Values, _ []byte) answer {
+	var items []any
+	for _, number := range slices.Sorted(maps.Keys(f.PullRequests)) {
+		issue := f.PullRequests[number]
+		if query.Get("state") == "open" && issue.State != "OPEN" {
+			continue
+		}
+		if labels := query.Get("labels"); labels != "" && !slices.Contains(issue.Labels, labels) {
+			continue
+		}
+		items = append(items, map[string]any{"number": issue.Number, "title": issue.Title})
+	}
+	return f.paginate("/repos/"+Repository+"/issues", query, items)
+}
+
+// AddIssue registers an issue.
+func (f *Fake) AddIssue(number int, title string, labels ...string) *PullRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	issue := &PullRequest{Number: number, State: "OPEN", Title: title, Labels: labels, Issue: true}
+	f.PullRequests[number] = issue
+	return issue
 }
 
 // pullFiles lists the files a pull request changes since it left its base.

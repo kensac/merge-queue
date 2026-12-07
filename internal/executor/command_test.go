@@ -213,3 +213,47 @@ func TestAPriorityCommandMovesAPullRequestUpTheQueue(t *testing.T) {
 		t.Fatalf("reply = %q", reply)
 	}
 }
+
+// /queue freeze on an issue freezes the queue: batches still test, nothing
+// lands, and the status comments say why; /queue unfreeze there lands what
+// passed meanwhile.
+func TestFreezingAnIssueStopsLandingUntilItIsUnfrozen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.gh.AddIssue(50, "Release 2.0 in progress")
+	freeze := commentEvent(50, "/queue freeze for the release", "OWNER")
+	freeze.Issue.PullRequest = nil
+	if err := w.command(w.executor(false), freeze, "merge-queue.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if labels := w.gh.PullRequests[50].Labels; !slices.Equal(labels, []string{"merge-queue:freeze"}) {
+		t.Fatalf("labels = %v", labels)
+	}
+	w.openPullRequest(1, file("a.txt"), label)
+	for range 3 {
+		w.reconcileOK()
+		w.ci()
+	}
+	w.reconcileOK()
+	if landed := w.landed(); len(landed) != 0 {
+		t.Fatalf("landed %v while frozen", landed)
+	}
+	if !strings.Contains(w.output, "does not land: the queue is frozen by #50") {
+		t.Fatalf("reconcile:\n%s", w.output)
+	}
+	w.expectComment(1, "The queue is frozen by #50 (Release 2.0 in progress)")
+	unfreeze := commentEvent(50, "/queue unfreeze", "OWNER", "merge-queue:freeze")
+	unfreeze.Issue.PullRequest = nil
+	if err := w.command(w.executor(false), unfreeze, "merge-queue.yml"); err != nil {
+		t.Fatal(err)
+	}
+	w.settle(2)
+	if landed := w.landed(); !slices.Equal(landed, []int{1}) {
+		t.Fatalf("landed %v once unfrozen", landed)
+	}
+	enqueue := commentEvent(50, "/queue", "OWNER")
+	enqueue.Issue.PullRequest = nil
+	if err := w.command(w.executor(false), enqueue, "merge-queue.yml"); err != nil || len(w.gh.PullRequests[50].Labels) != 0 {
+		t.Fatalf("/queue on an issue: %v, labels %v", err, w.gh.PullRequests[50].Labels)
+	}
+}

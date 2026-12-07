@@ -77,7 +77,7 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 	}
 	var err error
 	if snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx,
-		append(settings.QueueLabels(), settings.PriorityLabels()...)); err != nil {
+		append(append(settings.QueueLabels(), settings.FreezeLabel), settings.PriorityLabels()...)); err != nil {
 		return nil, err
 	}
 	if snapshot.Requirements, err = e.GitHub.CheckRequirements(ctx); err != nil {
@@ -102,6 +102,9 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		}
 	}
 	if snapshot.BaseHead, err = e.GitHub.BranchHead(ctx, settings.Base); err != nil {
+		return nil, err
+	}
+	if snapshot.Freezes, err = e.GitHub.Freezes(ctx, settings.FreezeLabel); err != nil {
 		return nil, err
 	}
 	for _, batch := range state.Batches {
@@ -440,6 +443,9 @@ func (e *Executor) RefreshStatusComment(ctx context.Context, number domain.PullR
 		return false, err
 	}
 	snapshot := &domain.Snapshot{PullRequests: pullRequests, BatchVerdicts: map[domain.BatchID]domain.Verdict{}}
+	if snapshot.Freezes, err = e.GitHub.Freezes(ctx, e.settings().FreezeLabel); err != nil {
+		return false, err
+	}
 	if batch := state.BatchHolding(number); batch != nil {
 		checks, err := e.GitHub.ChecksOn(ctx, batch.Candidate)
 		if err != nil {

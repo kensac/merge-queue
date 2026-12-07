@@ -15,6 +15,11 @@ top and become the release's notes.
 - `[checks] retries`: a batch's failed Actions checks are rerun up to that
   many times before it is bisected or its entry evicted; a check that then
   passes is recorded as a flake in the state (the last 200).
+- Freezes: `/queue freeze` on any issue or pull request adds the freeze
+  label (`[queue] freeze_label`, `merge-queue:freeze`); while an open one
+  carries it the queue tests but lands nothing, and status comments name it.
+  `/queue unfreeze` or closing it ends the freeze. The example workflow now
+  runs the command job for comments on issues too.
 - `[checks] optimistic`: a batch still testing lands, in one fast-forward,
   as soon as a batch built on it passes. `[checks] pending_failure_depth`:
   a failed batch waits for that many batches behind it and lands through

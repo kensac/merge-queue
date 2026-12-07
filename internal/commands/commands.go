@@ -7,6 +7,9 @@
 //	                  `none` to drop the priority (adds or removes its label)
 //	/queue dequeue    leave the queue (removes both labels); `remove` also works
 //	/queue status     refresh the status comment
+//	/queue freeze     freeze the queue: it lands nothing while this issue or
+//	                  pull request carries the freeze label
+//	/queue unfreeze   remove the freeze label from this issue or pull request
 //
 // Labels stay the single source of truth: a command only changes labels,
 // outside the queue's concurrency group, and the reconcile it dispatches then
@@ -32,6 +35,8 @@ const (
 	Status  Command = "status"
 	// Priority sets the priority level named by the invocation's Level.
 	Priority Command = "priority"
+	Freeze   Command = "freeze"
+	Unfreeze Command = "unfreeze"
 )
 
 // Invocation is a parsed command: Level is the priority level that
@@ -53,14 +58,21 @@ var words = map[string]Command{
 	"remove":   Dequeue,
 	"cancel":   Dequeue,
 	"status":   Status,
+	"freeze":   Freeze,
+	"unfreeze": Unfreeze,
+	"thaw":     Unfreeze,
 }
+
+// OnIssues reports whether a command also applies to an issue, not only to
+// a pull request.
+func (c Command) OnIssues() bool { return c == Freeze || c == Unfreeze }
 
 // UnknownError is a /queue command the queue does not know. Its text is the
 // reply to post.
 type UnknownError struct{ Argument string }
 
 func (e *UnknownError) Error() string {
-	return fmt.Sprintf("Unknown queue command `%s`. Use /queue, /queue hotfix, /queue priority <level>, /queue dequeue or /queue status.",
+	return fmt.Sprintf("Unknown queue command `%s`. Use /queue, /queue hotfix, /queue priority <level>, /queue dequeue, /queue status, /queue freeze or /queue unfreeze.",
 		e.Argument)
 }
 
@@ -144,6 +156,10 @@ func labelChange(command Command, settings domain.Settings) LabelChange {
 		return LabelChange{Add: []domain.LabelName{settings.HotfixLabel}}
 	case Dequeue:
 		return LabelChange{Remove: settings.QueueLabels()}
+	case Freeze:
+		return LabelChange{Add: []domain.LabelName{settings.FreezeLabel}}
+	case Unfreeze:
+		return LabelChange{Remove: []domain.LabelName{settings.FreezeLabel}}
 	}
 	return LabelChange{}
 }

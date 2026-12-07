@@ -69,6 +69,7 @@ func Default() Config {
 			Formation:           "greedy",
 			DeleteHeadBranch:    true,
 			PriorityLabelPrefix: "priority:",
+			FreezeLabel:         "merge-queue:freeze",
 		},
 		StateBranch:         "merge-queue/state",
 		StatePath:           "state.json",
@@ -86,6 +87,7 @@ var known = map[string][]string{
 	"queue": {
 		"base", "label", "hotfix_label", "batch_branch_prefix", "state_branch", "state_path",
 		"landing", "ordering", "formation", "hotfix_preempts", "delete_head_branch", "command_associations",
+		"freeze_label",
 	},
 	"capacity": {
 		"runner_concurrency", "runner_concurrency_reason",
@@ -178,6 +180,9 @@ func Parse(data map[string]any) (Config, error) {
 	collect(queue.boolean("hotfix_preempts", &c.HotfixPreempts))
 	collect(queue.boolean("delete_head_branch", &c.DeleteHeadBranch))
 	collect(queue.strs("command_associations", &c.CommandAssociations))
+	freeze := string(c.FreezeLabel)
+	collect(queue.str("freeze_label", &freeze))
+	c.FreezeLabel = domain.LabelName(freeze)
 	c.Base, c.QueueLabel, c.HotfixLabel = domain.BranchName(base), domain.LabelName(label), domain.LabelName(hotfix)
 	c.StateBranch = domain.BranchName(stateBranch)
 	for _, name := range reasoned {
@@ -248,6 +253,8 @@ func (c *Config) check() error {
 		return errorf("[queue] label and hotfix_label must not be empty")
 	case c.QueueLabel == c.HotfixLabel:
 		return errorf("the queue and hotfix labels must differ")
+	case c.FreezeLabel == "" || c.FreezeLabel == c.QueueLabel || c.FreezeLabel == c.HotfixLabel:
+		return errorf("[queue] freeze_label must be a label of its own")
 	case c.BatchBranchPrefix == "" || strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix):
 		return errorf("the state branch must not look like a batch branch")
 	case c.StateBranch == "" || c.StatePath == "":

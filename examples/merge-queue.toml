@@ -21,6 +21,9 @@ formation = "greedy"
 # first in line for the next batch either way.
 hotfix_preempts = false
 delete_head_branch = true
+# While an open issue or pull request carries this label (`/queue freeze` on
+# it), the queue tests but lands nothing.
+# freeze_label = "merge-queue:freeze"
 
 [capacity]
 runner_concurrency = 20

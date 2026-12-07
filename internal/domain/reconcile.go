@@ -105,6 +105,8 @@ func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
 			colour = "b60205"
 		case slices.Contains(p.settings.PriorityLabels(), label):
 			colour = "fbca04"
+		case label == p.settings.FreezeLabel:
+			colour = "1d76db"
 		}
 		r.act(CreateLabel{Label: label, Colour: colour})
 	}
@@ -345,6 +347,11 @@ func (r *Reconciliation) RecordLanding(landed bool) {
 // land without having passed themselves.
 func (r *Reconciliation) landThrough(index int, why string) *FastForwardBase {
 	through := r.state.Batches[index]
+	if len(r.snapshot.Freezes) > 0 {
+		r.record(LandingFrozen{Batch: through, Freezes: r.snapshot.Freezes})
+		r.advanced = true
+		return nil
+	}
 	r.landing = through
 	r.landingThrough = slices.Clone(r.state.Batches[:index+1])
 	if index > 0 {
@@ -777,7 +784,7 @@ func servingOrder(state *State, ordering Ordering) []PullRequestNumber {
 
 // viewOf is where one entry stands.
 func viewOf(state *State, snapshot *Snapshot, order []PullRequestNumber, number PullRequestNumber) EntryView {
-	view := EntryView{Position: slices.Index(order, number) + 1, Total: len(order)}
+	view := EntryView{Position: slices.Index(order, number) + 1, Total: len(order), Freezes: snapshot.Freezes}
 	if batch := state.BatchHolding(number); batch != nil {
 		progress := "starting checks"
 		if verdict, judged := snapshot.BatchVerdicts[batch.ID]; judged {

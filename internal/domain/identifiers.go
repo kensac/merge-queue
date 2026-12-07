@@ -55,3 +55,8 @@ func Numbers(entries []PullRequestNumber) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// IssueNumber is an issue's (or a pull request's) number, as an issue.
+type IssueNumber int
+
+func (n IssueNumber) String() string { return fmt.Sprintf("#%d", int(n)) }

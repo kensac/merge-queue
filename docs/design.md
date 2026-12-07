@@ -210,8 +210,13 @@ the base branch moved outside the queue, the batch before it was abandoned or
 failed, or a hotfix preempted it. Its entries stay queued and its branch is
 deleted.
 
-**Freeze** *(planned)*. A pause on landing (or on testing too), with who
-froze it and why.
+**Freeze.** An open issue or pull request carrying the freeze label
+(`[queue] freeze_label`, `merge-queue:freeze`), put there by hand or with
+`/queue freeze` on it: while there is one, the queue lands nothing, and each
+queued pull request's status comment names the issue. Batches keep forming
+and testing, so what passed lands as soon as the last freeze ends:
+`/queue unfreeze` on the issue (or removing its label), or closing it. The
+issue is the record of who froze the queue and why.
 
 ### What a reconcile works with
 
