@@ -1,0 +1,114 @@
+package domain_test
+
+import (
+	"bytes"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/kensac/merge-queue/internal/domain"
+)
+
+// The Python implementation (v1.x) wrote these files. A repository switches
+// to this one with work in flight, so they must read, and write back
+// unchanged.
+func TestAStateThePythonImplementationWroteRoundTripsByteForByte(t *testing.T) {
+	for _, name := range []string{"testdata/python-state.json", "testdata/python-empty.json"} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, err := domain.DecodeState(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := state.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(encoded, data) {
+				t.Fatalf("re-encoded state differs:\n%s\nwant:\n%s", encoded, data)
+			}
+		})
+	}
+}
+
+func TestTheDecodedPythonStateHasEveryField(t *testing.T) {
+	data, err := os.ReadFile("testdata/python-state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := domain.DecodeState(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := state.Entries[12]
+	if entry == nil || entry.Priority != 1 || *entry.SizeLimit != 2 || *entry.StatusComment != 3123456789 ||
+		entry.StatusDigest != "0123456789abcdef" {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if state.Entries[15].SizeLimit != nil || state.Entries[15].StatusComment != nil {
+		t.Fatalf("null fields were not read as unset: %+v", state.Entries[15])
+	}
+	batch := state.Batches[0]
+	if state.NextBatchID != 8 || batch.ID != 7 || batch.Entries[0] != 12 ||
+		batch.EntryCommits[3] != domain.CommitSHA(strings.Repeat("1", 40)) {
+		t.Fatalf("batch = %+v", batch)
+	}
+	if state.BatchHolding(3) != batch || state.BatchHolding(15) != nil {
+		t.Fatal("BatchHolding does not find the batch")
+	}
+}
+
+// The state outlives the code that wrote it: the reconcile that replaced
+// dispatched CI with batch pull requests found batches carrying `dispatched`
+// and could not start (2026-11-29).
+func TestFieldsAnotherVersionWroteAreIgnored(t *testing.T) {
+	data := `{"version": 1, "next_batch": 2, "entries": {"1": {"pr": 1, "head": "h", "enqueued_at": "t",
+		"retired_field": true}}, "batches": [{"id": 1, "branch": "b", "base": "m", "head": "x", "prs": [1],
+		"commits": {"1": "c"}, "created_at": "t", "dispatched": {"ci.yml": 1}}], "future": [1, 2]}`
+	state, err := domain.DecodeState([]byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Entries[1].QueuedHead != "h" || state.Batches[0].EntryCommits[1] != "c" {
+		t.Fatalf("state = %+v", state)
+	}
+}
+
+func TestAnUnknownStateVersionIsRefused(t *testing.T) {
+	for _, data := range []string{`{"version": 2}`, `{}`, `not json`} {
+		if _, err := domain.DecodeState([]byte(data)); err == nil {
+			t.Fatalf("decoded %s", data)
+		}
+	}
+}
+
+func TestAnEmptyStateEncodesItsListsAsEmpty(t *testing.T) {
+	encoded, err := domain.NewState().Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"batches\": [],\n  \"entries\": {},\n  \"next_batch\": 1,\n  \"version\": 1\n}\n"
+	if string(encoded) != want {
+		t.Fatalf("encoded = %q", encoded)
+	}
+}
+
+// A batch's reruns are written only once there are any, so a state without
+// them is byte for byte what v1 wrote, and v1 ignores them when there are.
+func TestRerunsAreWrittenOnlyWhenThereAreAny(t *testing.T) {
+	state := domain.NewState()
+	state.Batches = []*domain.Batch{{ID: 1, Entries: []domain.PullRequestNumber{1}}}
+	encoded, _ := state.Encode()
+	if strings.Contains(string(encoded), "reruns") {
+		t.Fatalf("encoded = %s", encoded)
+	}
+	state.Batches[0].RerunChecks = []domain.CheckRunID{5}
+	encoded, _ = state.Encode()
+	decoded, err := domain.DecodeState(encoded)
+	if err != nil || decoded.Batches[0].Attempt() != 2 {
+		t.Fatalf("decoded = %+v, err = %v", decoded, err)
+	}
+}

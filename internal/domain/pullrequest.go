@@ -1,0 +1,56 @@
+package domain
+
+// PullRequestState is a pull request's state on GitHub.
+type PullRequestState string
+
+// The states a pull request can be in.
+const (
+	PullRequestOpen   PullRequestState = "OPEN"
+	PullRequestClosed PullRequestState = "CLOSED"
+	PullRequestMerged PullRequestState = "MERGED"
+)
+
+// PullRequest is a pull request as read this reconcile.
+type PullRequest struct {
+	Number         PullRequestNumber
+	State          PullRequestState
+	Draft          bool
+	Head           CommitSHA
+	HeadBranch     BranchName
+	HeadRepository string // owner/name; another for a fork
+	BaseBranch     BranchName
+	Labels         []LabelName
+	Title          string
+	Body           string
+	Author         string
+	// Checks are what GitHub reports on the head commit; OwnVerdict is them
+	// judged against the CheckRequirements.
+	Checks     []Check
+	OwnVerdict Verdict
+	// NodeID is the GraphQL id, for turning off auto-merge.
+	NodeID    string
+	AutoMerge bool
+}
+
+// HasLabel reports whether the pull request carries any of the labels.
+func (p *PullRequest) HasLabel(labels ...LabelName) bool {
+	for _, carried := range p.Labels {
+		for _, label := range labels {
+			if carried == label {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// LabelsAmong is the labels the pull request carries out of those given.
+func (p *PullRequest) LabelsAmong(labels ...LabelName) []LabelName {
+	var out []LabelName
+	for _, label := range labels {
+		if p.HasLabel(label) {
+			out = append(out, label)
+		}
+	}
+	return out
+}

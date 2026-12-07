@@ -1,0 +1,8 @@
+events:
+  - withdrew #1: it is a draft
+actions:
+  - write the status comment on #1: **Merge queue:** removed from the queue: it is a draft.
+  - remove labels ready-to-merge from #1
+  - set merge-queue status failure on h1: Removed: it is a draft
+state:
+  next batch: 1

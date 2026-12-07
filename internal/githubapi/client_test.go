@@ -1,0 +1,143 @@
+package githubapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/internal/githubapi"
+)
+
+func client(t *testing.T, handler http.HandlerFunc) (*githubapi.Client, *[]time.Duration) {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	c := githubapi.New("token", "o/r", server.URL)
+	var waits []time.Duration
+	c.Sleep = func(d time.Duration) { waits = append(waits, d) }
+	return c, &waits
+}
+
+func TestATransientFailureIsRetriedWithBackoff(t *testing.T) {
+	calls := 0
+	c, waits := client(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls < 3 {
+			w.WriteHeader(502)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"ok": true}`)
+	})
+	var out struct{ OK bool }
+	if err := c.Get(context.Background(), "/x", &out); err != nil || !out.OK {
+		t.Fatalf("out = %+v, err = %v", out, err)
+	}
+	if !slices.Equal(*waits, []time.Duration{2 * time.Second, 4 * time.Second}) {
+		t.Fatalf("waits = %v", *waits)
+	}
+}
+
+func TestTheSecondaryRateLimitWaitsAsLongAsGitHubSays(t *testing.T) {
+	calls := 0
+	c, waits := client(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(403)
+			_, _ = fmt.Fprint(w, `{"message": "You have exceeded a secondary rate limit"}`)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	if err := c.Delete(context.Background(), "/x"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(*waits, []time.Duration{7 * time.Second}) {
+		t.Fatalf("waits = %v", *waits)
+	}
+}
+
+func TestAClientErrorIsNotRetriedAndKeepsItsStatus(t *testing.T) {
+	calls := 0
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(422)
+		_, _ = fmt.Fprint(w, `{"message": "Update is not a fast forward"}`)
+	})
+	err := c.Patch(context.Background(), "/x", map[string]string{"sha": "a"}, nil)
+	if githubapi.StatusOf(err) != 422 || calls != 1 {
+		t.Fatalf("err = %v, calls = %d", err, calls)
+	}
+}
+
+func TestPersistentFailureGivesUpAfterThreeAttempts(t *testing.T) {
+	calls := 0
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(503) })
+	if err := c.Get(context.Background(), "/x", nil); githubapi.StatusOf(err) != 503 || calls != 3 {
+		t.Fatalf("err = %v, calls = %d", err, calls)
+	}
+}
+
+func TestPaginationFollowsTheLinkHeader(t *testing.T) {
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "" {
+			w.Header().Set("Link", fmt.Sprintf(`<%s/items?page=2&per_page=100>; rel="next", <x>; rel="last"`, "http://"+r.Host))
+			_, _ = fmt.Fprint(w, `{"items": [1, 2]}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"items": [3]}`)
+	})
+	var got []int
+	err := githubapi.Paginate(context.Background(), c, "/items", "items", func(n int) error { got = append(got, n); return nil })
+	if err != nil || !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("got = %v, err = %v", got, err)
+	}
+}
+
+func TestGraphQLErrorsAreErrors(t *testing.T) {
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `{"data": null, "errors": [{"message": "bad"}]}`)
+	})
+	if err := c.GraphQL(context.Background(), "query", nil, nil); err == nil {
+		t.Fatal("a GraphQL error was ignored")
+	}
+}
+
+func TestRequestsCarryTheTokenAndAPIVersion(t *testing.T) {
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer token" || r.Header.Get("X-GitHub-Api-Version") == "" {
+			w.WriteHeader(401)
+		}
+	})
+	if err := c.Get(context.Background(), c.Repo("/x"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if c.Owner() != "o" || c.Repo("/pulls") != "/repos/o/r/pulls" || githubapi.Quote("a/b c") != "a%2Fb%20c" {
+		t.Fatal("paths are built wrong")
+	}
+}
+
+func TestProtectionPayloadsParseWithAndWithoutApps(t *testing.T) {
+	var withApps, withoutApps githubapi.ProtectionChecks
+	_ = json.Unmarshal([]byte(`{"contexts": ["a"], "checks": [{"context": "a", "app_id": 5}]}`), &withApps)
+	_ = json.Unmarshal([]byte(`{"contexts": ["a"]}`), &withoutApps)
+	if got := githubapi.RequirementsOfProtection(withApps); !slices.Equal(got, []domain.CheckRequirement{{Name: "a", App: 5}}) {
+		t.Fatalf("with apps = %v", got)
+	}
+	if got := githubapi.RequirementsOfProtection(withoutApps); !slices.Equal(got, []domain.CheckRequirement{{Name: "a"}}) {
+		t.Fatalf("without apps = %v", got)
+	}
+	var rules []githubapi.Rule
+	_ = json.Unmarshal([]byte(`[{"type": "pull_request"}, {"type": "required_status_checks",
+		"parameters": {"required_status_checks": [{"context": "b"}, {"context": "c", "integration_id": 9}]}}]`), &rules)
+	want := []domain.CheckRequirement{{Name: "b"}, {Name: "c", App: 9}}
+	if got := githubapi.RequirementsOfRules(rules); !slices.Equal(got, want) {
+		t.Fatalf("rules = %v", got)
+	}
+}

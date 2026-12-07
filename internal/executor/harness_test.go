@@ -1,0 +1,312 @@
+package executor_test
+
+import (
+	"bytes"
+	"context"
+	"maps"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kensac/merge-queue/internal/config"
+	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/internal/executor"
+	"github.com/kensac/merge-queue/internal/fakegithub"
+	"github.com/kensac/merge-queue/internal/githubapi"
+	"github.com/kensac/merge-queue/internal/gitrepo"
+	"github.com/kensac/merge-queue/internal/statestore"
+	"github.com/kensac/merge-queue/internal/testutil"
+)
+
+// world is a repository on a fake GitHub, and the clone the queue runs in.
+type world struct {
+	t      *testing.T
+	remote *testutil.Remote
+	gh     *fakegithub.Fake
+	config config.Config
+	clock  time.Time
+	// output is what the last reconcile printed.
+	output string
+	// assumeLabelled is the dry run's --assume-labelled.
+	assumeLabelled map[domain.PullRequestNumber]bool
+}
+
+const ci = "check"
+
+// newWorld is a protected base requiring `check`, with the queue configured
+// as in the example.
+func newWorld(t *testing.T, toml string) *world {
+	t.Helper()
+	remote := testutil.NewRemote(t)
+	gh := fakegithub.New(t, remote.Bare)
+	gh.Protection = []string{ci}
+	gh.WorkflowJobs["ci.yml"] = 4
+	c, err := config.ParseTOML("[checks]\nworkflows = [\"ci.yml\"]\n" + toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &world{t: t, remote: remote, gh: gh, config: c,
+		clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+}
+
+// pullRequest opens pull request number on the base with files, its own checks
+// passed, carrying labels.
+func (w *world) openPullRequest(number int, files map[string]string, labels ...string) *fakegithub.PullRequest {
+	w.t.Helper()
+	head := w.remote.PullRequest(number, w.gh.Ref("main"), files)
+	w.gh.Pass(head, ci)
+	return w.gh.AddPullRequest(&fakegithub.PullRequest{Number: number, Head: head, Labels: labels})
+}
+
+func (w *world) api(token string) *githubapi.Client {
+	client := githubapi.New(token, fakegithub.Repository, w.gh.URL())
+	client.Sleep = func(time.Duration) {}
+	return client
+}
+
+// fixedClock is a reconcile's clock: time stands still within it.
+type fixedClock struct{ now time.Time }
+
+func (c fixedClock) Now() time.Time                             { return c.now }
+func (c fixedClock) Sleep(context.Context, time.Duration) error { return nil }
+
+// executor is one reconcile's executor, as the action builds it on Actions
+// with a pull request token, a minute after the last.
+func (w *world) executor(dryRun bool) *executor.Executor {
+	client := w.api("workflow-token")
+	planner, err := domain.NewPlanner(w.config.Settings)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.clock = w.clock.Add(time.Minute)
+	c := w.config
+	return &executor.Executor{
+		Planner: planner,
+		GitHub: &githubapi.Repository{
+			Client: client, PullRequestClient: w.api("pull-request-token"),
+			Settings: githubapi.RepositorySettings{
+				Base: c.Base, QueueLabels: c.QueueLabels(), BatchBranchPrefix: c.BatchBranchPrefix,
+				RequirementSources: c.RequirementSources, FallbackRequirements: c.FallbackRequirements,
+				CheckWorkflows: c.CheckWorkflows, RunnerConcurrency: c.RunnerConcurrency,
+				ConcurrentBatches: c.ConcurrentBatches, AssumeLabelled: w.assumeLabelled,
+			},
+		},
+		Git:                 gitrepo.New(w.remote.Clone, false),
+		Store:               &statestore.Branch{API: client, Branch: c.StateBranch, Path: c.StatePath},
+		Clock:               fixedClock{w.clock},
+		DryRun:              dryRun,
+		MayLand:             true,
+		CanOpenPullRequests: true,
+	}
+}
+
+// run reconciles once and fails the test if the reconcile failed.
+func (w *world) reconcileOK() {
+	w.t.Helper()
+	if failed := w.reconcile(); failed {
+		w.t.Fatalf("the reconcile failed:\n%s", w.output)
+	}
+}
+
+// reconcile reconciles once and reports whether it failed.
+func (w *world) reconcile() bool {
+	var out bytes.Buffer
+	failed := w.executor(false).ReconcileAndReport(context.Background(), &out, nil)
+	w.output = out.String()
+	return failed
+}
+
+// state is the saved state.
+func (w *world) state() *domain.State {
+	w.t.Helper()
+	text := w.gh.StateFile()
+	if text == "" {
+		return domain.NewState()
+	}
+	state, err := domain.DecodeState([]byte(text + "\n"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return state
+}
+
+// batch is the batch in flight at index, failing the test if there is none.
+func (w *world) batch(index int) *domain.Batch {
+	w.t.Helper()
+	state := w.state()
+	if index >= len(state.Batches) {
+		w.t.Fatalf("no batch %d in flight: %+v", index, state.Batches)
+	}
+	return state.Batches[index]
+}
+
+// commitsOnMain is the subjects of the commits the queue put on the base.
+func (w *world) commitsOnMain() []string {
+	w.t.Helper()
+	log := testutil.Git(w.t, w.remote.Bare, "log", "--format=%s", w.remote.Base+"..main")
+	if log == "" {
+		return nil
+	}
+	return strings.Split(log, "\n")
+}
+
+func (w *world) expectComment(number int, says string) {
+	w.t.Helper()
+	if comment := w.gh.Comment(number); !strings.Contains(comment, says) {
+		w.t.Fatalf("#%d's status comment does not say %q:\n%s", number, says, comment)
+	}
+}
+
+// Broken marks a file content that fails CI wherever it is in the tree.
+const Broken = "BROKEN"
+
+// ci runs CI on every open batch pull request that has not been tested yet,
+// and finishes any rerun: the check fails where any file says Broken, and
+// passes otherwise.
+func (w *world) ci() {
+	w.t.Helper()
+	w.gh.FollowPushes()
+	for _, number := range sortedPRs(w.gh) {
+		pullRequest := w.gh.PullRequests[number]
+		if !pullRequest.Batch || pullRequest.State != "OPEN" {
+			continue
+		}
+		if len(w.gh.Checks[pullRequest.Head]) == 0 {
+			w.gh.SetCheck(pullRequest.Head, ci, w.verdict(pullRequest.Head))
+		} else {
+			// A rerun the queue asked for.
+			w.gh.Complete(pullRequest.Head, ci, w.verdict(pullRequest.Head))
+		}
+	}
+}
+
+func (w *world) verdict(sha string) string {
+	w.t.Helper()
+	cmd := exec.Command("git", "grep", "--quiet", Broken, sha)
+	cmd.Dir = w.remote.Bare
+	if cmd.Run() == nil {
+		return "failure"
+	}
+	return "success"
+}
+
+func sortedPRs(gh *fakegithub.Fake) []int {
+	return slices.Sorted(maps.Keys(gh.PullRequests))
+}
+
+// settle alternates reconciles and CI until the queue is empty, for at most
+// rounds rounds, and returns how many it took.
+func (w *world) settle(rounds int) int {
+	w.t.Helper()
+	for round := 1; round <= rounds; round++ {
+		w.reconcileOK()
+		w.ci()
+		w.invariants()
+		if state := w.state(); len(state.Entries) == 0 && len(state.Batches) == 0 && !w.labelledOpen() {
+			return round
+		}
+	}
+	w.t.Fatalf("the queue did not settle in %d rounds: %+v", rounds, w.state())
+	return rounds
+}
+
+func (w *world) labelledOpen() bool {
+	for _, pullRequest := range w.gh.PullRequests {
+		if pullRequest.State == "OPEN" && slices.ContainsFunc(pullRequest.Labels, func(label string) bool {
+			return slices.Contains(w.config.QueueLabels(), domain.LabelName(label))
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+var landedSubject = regexp.MustCompile(`\(#(\d+)\)$`)
+
+// invariants checks what must hold after every reconcile, whatever happened:
+//
+//   - the base only ever moved by fast-forward to a commit whose required
+//     checks passed;
+//   - no pull request landed twice;
+//   - a pull request has at most one status comment, and one the queue
+//     removed says why.
+func (w *world) invariants() {
+	w.t.Helper()
+	previous := w.remote.Base
+	for _, sha := range w.gh.Landings {
+		if !w.gh.Passed(sha, ci) {
+			w.t.Fatalf("the base moved to %s, whose required checks had not passed", sha[:7])
+		}
+		if testutilOK(w.remote.Bare, "merge-base", "--is-ancestor", previous, sha) != nil {
+			w.t.Fatalf("the base moved from %s to %s, not by fast-forward", previous[:7], sha[:7])
+		}
+		previous = sha
+	}
+	seen := map[string]bool{}
+	for _, subject := range w.commitsOnMain() {
+		if match := landedSubject.FindStringSubmatch(subject); match != nil {
+			if seen[match[1]] {
+				w.t.Fatalf("#%s landed twice: %v", match[1], w.commitsOnMain())
+			}
+			seen[match[1]] = true
+		}
+	}
+	for _, number := range sortedPRs(w.gh) {
+		var status []string
+		for _, body := range w.gh.CommentsOn(number) {
+			if strings.Contains(body, "<!-- merge-queue-status -->") {
+				status = append(status, body)
+			}
+		}
+		if len(status) > 1 {
+			w.t.Fatalf("#%d has %d status comments", number, len(status))
+		}
+		if len(status) == 1 && strings.Contains(status[0], "removed from the queue") &&
+			!removedForAReason.MatchString(status[0]) {
+			w.t.Fatalf("#%d was removed without a reason:\n%s", number, status[0])
+		}
+	}
+}
+
+var removedForAReason = regexp.MustCompile(`removed from the queue: (` + strings.Join(reasons(), "|") + `)`)
+
+func reasons() []string {
+	var out []string
+	for _, reason := range domain.WithdrawalReasons {
+		out = append(out, regexp.QuoteMeta(reason.Text()))
+	}
+	for _, reason := range domain.EvictionReasons {
+		out = append(out, regexp.QuoteMeta(reason.Text()))
+	}
+	return out
+}
+
+func testutilOK(dir string, args ...string) error {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	return cmd.Run()
+}
+
+// landed is the pull requests whose commits are on the base, in order.
+func (w *world) landed() []int {
+	var out []int
+	subjects := w.commitsOnMain()
+	for i := len(subjects) - 1; i >= 0; i-- {
+		if match := landedSubject.FindStringSubmatch(subjects[i]); match != nil {
+			n, _ := strconv.Atoi(match[1])
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func commandOutput(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return string(out), err
+}

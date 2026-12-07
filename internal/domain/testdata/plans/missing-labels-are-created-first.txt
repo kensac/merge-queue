@@ -1,0 +1,7 @@
+events:
+  (none)
+actions:
+  - create label ready-to-merge
+  - create label ready-to-merge:hotfix
+state:
+  next batch: 1

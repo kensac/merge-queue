@@ -1,0 +1,13 @@
+events:
+  - abandoned batch 1: batch 1: check was cancelled
+  - formed batch 2 on base as b2: #1
+actions:
+  - delete branch merge-queue/batch-1 (batch 1 was abandoned)
+  - build batch 2 on base from #1 and push it to merge-queue/batch-2 -> applied #1
+  - open the pull request for merge-queue/batch-2
+  - write the status comment on #1: **Merge queue:** Testing in batch 2 (starting checks).
+  - set merge-queue status pending on h1: Testing in batch 2 (starting checks)
+state:
+  next batch: 3
+  entry #1: queued head h1, priority 0, in batch 2
+  batch 2: #1 on base, candidate b2

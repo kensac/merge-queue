@@ -8,6 +8,7 @@ import (
 
 	"github.com/kensac/merge-queue/internal/commands"
 	"github.com/kensac/merge-queue/internal/config"
+	"github.com/kensac/merge-queue/internal/domain"
 )
 
 func TestCommandsParseFromTheFirstLine(t *testing.T) {
@@ -47,19 +48,19 @@ func TestAnUnknownCommandSaysWhatIsKnown(t *testing.T) {
 
 func TestCommandsOnlyChangeLabels(t *testing.T) {
 	c := config.Default()
-	if got := commands.Labels(commands.Enqueue, &c); !slices.Equal(got.Add, []string{c.Label}) {
+	if got := commands.LabelChangeOf(commands.Enqueue, c.Settings); !slices.Equal(got.Add, []domain.LabelName{c.QueueLabel}) {
 		t.Fatalf("enqueue = %+v", got)
 	}
-	if got := commands.Labels(commands.Hotfix, &c); !slices.Equal(got.Add, []string{c.HotfixLabel}) {
+	if got := commands.LabelChangeOf(commands.Hotfix, c.Settings); !slices.Equal(got.Add, []domain.LabelName{c.HotfixLabel}) {
 		t.Fatalf("hotfix = %+v", got)
 	}
-	if got := commands.Labels(commands.Dequeue, &c); !slices.Equal(got.Remove, c.Labels()) {
+	if got := commands.LabelChangeOf(commands.Dequeue, c.Settings); !slices.Equal(got.Remove, c.QueueLabels()) {
 		t.Fatalf("dequeue = %+v", got)
 	}
-	if got := commands.Labels(commands.Status, &c); len(got.Add)+len(got.Remove) != 0 {
+	if got := commands.LabelChangeOf(commands.Status, c.Settings); len(got.Add)+len(got.Remove) != 0 {
 		t.Fatalf("status = %+v", got)
 	}
-	if !commands.Authorised("owner", &c) || commands.Authorised("NONE", &c) {
+	if !commands.Authorised("owner", c.CommandAssociations) || commands.Authorised("NONE", c.CommandAssociations) {
 		t.Fatal("authorisation is wrong")
 	}
 }

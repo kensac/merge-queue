@@ -1,0 +1,8 @@
+events:
+  - withdrew #1: it does not target the queue's base branch (it targets release)
+actions:
+  - write the status comment on #1: **Merge queue:** removed from the queue: it does not target the queue's base branch (it targets release).
+  - remove labels ready-to-merge from #1
+  - set merge-queue status failure on h1: Removed: it does not target the queue's base branch
+state:
+  next batch: 1

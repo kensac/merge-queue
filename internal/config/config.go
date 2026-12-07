@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/kensac/merge-queue/internal/domain"
 )
 
 // DefaultPath is where the configuration lives in the calling repository.
@@ -30,58 +32,47 @@ func errorf(format string, args ...any) error {
 	return &Error{fmt.Sprintf(format, args...)}
 }
 
-// Config is the queue's configuration.
+// Config is the queue's configuration: the planner's Settings, and what the
+// adapters and the command line read with.
 type Config struct {
-	Base              string
-	Label             string
-	HotfixLabel       string
-	BatchBranchPrefix string
-	StateBranch       string
-	StatePath         string
-	Ordering          string
-	Formation         string
-	HotfixPreempts    bool
-	DeleteHeadBranch  bool
+	domain.Settings
+	StateBranch domain.BranchName
+	StatePath   string
 	// Comment commands are honoured from these author associations only.
 	CommandAssociations []string
 
 	// RunnerConcurrency is the plan's concurrent-job limit. The number of
-	// batches tested at once is derived from it and the measured jobs per CI
-	// run, unless ConcurrentBatches overrides it with a reason.
+	// batches tested at once is derived from it and the measured jobs per
+	// attempt, unless ConcurrentBatches overrides it with a reason.
 	RunnerConcurrency int
 	ConcurrentBatches int // 0: measured
-	MaxBatchSize      int // 0: unbounded
 
-	CheckSources   []string
-	FallbackChecks []string
+	RequirementSources   []domain.RequirementSource
+	FallbackRequirements []domain.CheckName
 	// The workflows that produce the required checks. No default: they are
 	// the repository's own, and a batch is judged by nothing else.
-	CheckWorkflows     []string
-	AfterLandWorkflows []string
-
-	RejectPatterns []*regexp.Regexp
+	CheckWorkflows []string
 }
 
 // Default is the configuration every key falls back to.
 func Default() Config {
 	return Config{
-		Base:                "main",
-		Label:               "ready-to-merge",
-		HotfixLabel:         "ready-to-merge:hotfix",
-		BatchBranchPrefix:   "merge-queue/batch-",
+		Settings: domain.Settings{
+			Base:              "main",
+			QueueLabel:        "ready-to-merge",
+			HotfixLabel:       "ready-to-merge:hotfix",
+			BatchBranchPrefix: "merge-queue/batch-",
+			Ordering:          "priority-fifo",
+			Formation:         "greedy",
+			DeleteHeadBranch:  true,
+		},
 		StateBranch:         "merge-queue/state",
 		StatePath:           "state.json",
-		Ordering:            "priority-fifo",
-		Formation:           "greedy",
-		DeleteHeadBranch:    true,
 		CommandAssociations: []string{"OWNER", "MEMBER", "COLLABORATOR"},
 		RunnerConcurrency:   20,
-		CheckSources:        []string{"protection", "branch", "rulesets"},
+		RequirementSources:  domain.RequirementSources,
 	}
 }
-
-// Labels are the labels that enqueue a pull request.
-func (c *Config) Labels() []string { return []string{c.Label, c.HotfixLabel} }
 
 // reasoned are the settings that bound behaviour with a number: each needs
 // `<name>_reason`.
@@ -158,27 +149,44 @@ func Parse(data map[string]any) (Config, error) {
 			errs = append(errs, err)
 		}
 	}
-	collect(queue.str("base", &c.Base))
-	collect(queue.str("label", &c.Label))
-	collect(queue.str("hotfix_label", &c.HotfixLabel))
+	base, label, hotfix, stateBranch := string(c.Base), string(c.QueueLabel), string(c.HotfixLabel), string(c.StateBranch)
+	collect(queue.str("base", &base))
+	collect(queue.str("label", &label))
+	collect(queue.str("hotfix_label", &hotfix))
 	collect(queue.str("batch_branch_prefix", &c.BatchBranchPrefix))
-	collect(queue.str("state_branch", &c.StateBranch))
+	collect(queue.str("state_branch", &stateBranch))
 	collect(queue.str("state_path", &c.StatePath))
 	collect(queue.str("ordering", &c.Ordering))
 	collect(queue.str("formation", &c.Formation))
 	collect(queue.boolean("hotfix_preempts", &c.HotfixPreempts))
 	collect(queue.boolean("delete_head_branch", &c.DeleteHeadBranch))
 	collect(queue.strs("command_associations", &c.CommandAssociations))
+	c.Base, c.QueueLabel, c.HotfixLabel = domain.BranchName(base), domain.LabelName(label), domain.LabelName(hotfix)
+	c.StateBranch = domain.BranchName(stateBranch)
 	for _, name := range reasoned {
 		collect(capacity.reasonedInt(name))
 	}
 	collect(capacity.integer("runner_concurrency", &c.RunnerConcurrency))
 	collect(capacity.integer("concurrent_batches", &c.ConcurrentBatches))
 	collect(capacity.integer("max_batch_size", &c.MaxBatchSize))
-	collect(checks.strs("sources", &c.CheckSources))
-	collect(checks.strs("fallback", &c.FallbackChecks))
+	var sources, fallback []string
+	collect(checks.strs("sources", &sources))
+	collect(checks.strs("fallback", &fallback))
 	collect(checks.strs("workflows", &c.CheckWorkflows))
-	collect(checks.strs("after_land_dispatch", &c.AfterLandWorkflows))
+	collect(checks.strs("after_land_dispatch", &c.AfterLandingWorkflows))
+	if sources != nil {
+		c.RequirementSources = nil
+		for _, source := range sources {
+			if !slices.Contains(domain.RequirementSources, domain.RequirementSource(source)) {
+				collect(errorf("[checks] sources: unknown source %q; known: protection, branch, rulesets", source))
+				continue
+			}
+			c.RequirementSources = append(c.RequirementSources, domain.RequirementSource(source))
+		}
+	}
+	for _, name := range fallback {
+		c.FallbackRequirements = append(c.FallbackRequirements, domain.CheckName(name))
+	}
 	var patterns []string
 	collect(admission.strs("reject_patterns", &patterns))
 	for _, pattern := range patterns {
@@ -187,7 +195,13 @@ func Parse(data map[string]any) (Config, error) {
 			collect(errorf("[admission] reject_patterns: bad pattern %q: %v", pattern, err))
 			continue
 		}
-		c.RejectPatterns = append(c.RejectPatterns, compiled)
+		c.AdmissionRules = append(c.AdmissionRules, compiled)
+	}
+	if _, err := domain.OrderingNamed(c.Ordering); err != nil {
+		collect(errorf("[queue] ordering: %v", err))
+	}
+	if _, err := domain.FormationNamed(c.Formation); err != nil {
+		collect(errorf("[queue] formation: %v", err))
 	}
 	for i, association := range c.CommandAssociations {
 		c.CommandAssociations[i] = strings.ToUpper(association)
@@ -202,11 +216,11 @@ func (c *Config) check() error {
 	switch {
 	case c.Base == "":
 		return errorf("[queue] base must name a branch")
-	case c.Label == "" || c.HotfixLabel == "":
+	case c.QueueLabel == "" || c.HotfixLabel == "":
 		return errorf("[queue] label and hotfix_label must not be empty")
-	case c.Label == c.HotfixLabel:
+	case c.QueueLabel == c.HotfixLabel:
 		return errorf("the queue and hotfix labels must differ")
-	case c.BatchBranchPrefix == "" || strings.HasPrefix(c.StateBranch, c.BatchBranchPrefix):
+	case c.BatchBranchPrefix == "" || strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix):
 		return errorf("the state branch must not look like a batch branch")
 	case c.StateBranch == "" || c.StatePath == "":
 		return errorf("[queue] state_branch and state_path must not be empty")

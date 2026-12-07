@@ -1,0 +1,684 @@
+package domain
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Planner decides reconciles. It is pure: everything it knows comes from the
+// State and the Snapshot it is given, and everything it decides is in the
+// Plan it returns.
+type Planner struct {
+	settings  Settings
+	ordering  Ordering
+	formation Formation
+}
+
+// NewPlanner is a planner for the settings.
+func NewPlanner(settings Settings) (*Planner, error) {
+	ordering, err := OrderingNamed(settings.Ordering)
+	if err != nil {
+		return nil, err
+	}
+	formation, err := FormationNamed(settings.Formation)
+	if err != nil {
+		return nil, err
+	}
+	return &Planner{settings: settings, ordering: ordering, formation: formation}, nil
+}
+
+// Settings are the planner's settings.
+func (p *Planner) Settings() Settings { return p.settings }
+
+// MaxRerunsPerBatch bounds how many attempts beyond the first the queue
+// starts for one batch whose checks were cancelled, before it abandons the
+// batch and builds another.
+const MaxRerunsPerBatch = 3
+
+// Reconciliation is one reconcile being planned. Two decisions depend on
+// what a write did, so it is planned in steps:
+//
+//	r := planner.Begin(state, snapshot)
+//	r.AdmitAndWithdraw()
+//	for landing := r.NextLanding(); landing != nil; landing = r.NextLanding() {
+//		r.RecordLanding(<did the base fast-forward?>)
+//	}
+//	r.PreemptForHotfix()
+//	for build := r.NextBatch(); build != nil; build = r.NextBatch() {
+//		r.RecordBatchBuilt(<what git built>)
+//	}
+//	plan := r.Finish()
+//
+// Actions accumulate in the order they must be performed, the step actions
+// (FastForwardBase, BuildBatch) last in the list when their step returns.
+type Reconciliation struct {
+	settings  Settings
+	ordering  Ordering
+	formation Formation
+	state     *State
+	snapshot  *Snapshot
+	actions   []Action
+	events    []Event
+	// baseHead is the base head as this reconcile leaves it.
+	baseHead CommitSHA
+	// departed are entries that left this reconcile: their labels are only
+	// removed when the actions run, so they must not be queued again from
+	// those same labels.
+	departed map[PullRequestNumber]bool
+	// deleted are the branches this reconcile deletes.
+	deleted map[BranchName]bool
+	// landing is the batch NextLanding asked to land.
+	landing *Batch
+	// advanced: the chain of batches has been walked to where it waits.
+	advanced bool
+	// building is the batch NextBatch asked to build.
+	building *BuildBatch
+	// formationStopped: a build failed, so no more are attempted.
+	formationStopped bool
+	landedAny        bool
+	// initialFirstBatch is the first batch of the state the reconcile began
+	// with: the one the snapshot's FirstBatchLanded is about.
+	initialFirstBatch *Batch
+}
+
+// Begin plans a reconcile of a copy of the state.
+func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
+	r := &Reconciliation{
+		settings: p.settings, ordering: p.ordering, formation: p.formation,
+		state: state.Clone(), snapshot: snapshot, baseHead: snapshot.BaseHead,
+		departed: map[PullRequestNumber]bool{}, deleted: map[BranchName]bool{},
+	}
+	if len(r.state.Batches) > 0 {
+		r.initialFirstBatch = r.state.Batches[0]
+	}
+	for _, label := range snapshot.MissingLabels {
+		colour := "0e8a16"
+		if label == p.settings.HotfixLabel {
+			colour = "b60205"
+		}
+		r.act(CreateLabel{Label: label, Colour: colour})
+	}
+	return r
+}
+
+func (r *Reconciliation) act(actions ...Action) { r.actions = append(r.actions, actions...) }
+
+func (r *Reconciliation) record(events ...Event) { r.events = append(r.events, events...) }
+
+// Actions is every action planned so far, in order.
+func (r *Reconciliation) Actions() []Action { return r.actions }
+
+// --- 1. admit and withdraw ---------------------------------------------------
+
+// ineligibility is why a pull request may not be an entry, or nil.
+func (r *Reconciliation) ineligibility(pullRequest *PullRequest) (DepartureReason, string) {
+	switch {
+	case pullRequest.Draft:
+		return WithdrawnDraft, ""
+	case pullRequest.BaseBranch != r.settings.Base:
+		return WithdrawnRetargeted, "it targets " + string(pullRequest.BaseBranch)
+	case pullRequest.OwnVerdict.Outcome == Failed:
+		return EvictedOwnChecksFailed, pullRequest.OwnVerdict.DescribeFailure()
+	}
+	if broken := r.settings.BrokenAdmissionRule(pullRequest); broken != "" {
+		return EvictedAdmissionRule, broken
+	}
+	return nil, ""
+}
+
+// AdmitAndWithdraw reconciles the entries with what their pull requests now
+// say: withdraws or evicts the ones that changed, and queues newly labelled
+// pull requests.
+func (r *Reconciliation) AdmitAndWithdraw() {
+	labels := r.settings.QueueLabels()
+	for _, number := range r.state.QueuedEntries() {
+		entry := r.state.Entries[number]
+		pullRequest := r.snapshot.PullRequests[number]
+		var reason DepartureReason
+		detail := ""
+		switch {
+		case pullRequest == nil || pullRequest.State != PullRequestOpen:
+			reason = WithdrawnClosed
+		case !pullRequest.HasLabel(labels...):
+			reason = WithdrawnUnlabelled
+		case pullRequest.Head != entry.QueuedHead:
+			reason = WithdrawnNewPush
+			detail = fmt.Sprintf("queued at %s, now at %s", entry.QueuedHead.Short(), pullRequest.Head.Short())
+		default:
+			reason, detail = r.ineligibility(pullRequest)
+		}
+		if reason == nil {
+			entry.Priority = r.settings.PriorityOf(pullRequest)
+			continue
+		}
+		r.removeEntry(number, reason, detail)
+	}
+	for _, number := range sortedNumbers(r.snapshot.PullRequests) {
+		pullRequest := r.snapshot.PullRequests[number]
+		if r.state.Entries[number] != nil || r.departed[number] {
+			continue
+		}
+		if pullRequest.State != PullRequestOpen || !pullRequest.HasLabel(labels...) {
+			continue
+		}
+		if reason, detail := r.ineligibility(pullRequest); reason != nil {
+			r.departed[number] = true
+			r.record(EntryDeparted{Entry: number, Reason: reason, Detail: detail})
+			r.announceDeparture(number, pullRequest.Head, nil, reason, detail)
+			continue
+		}
+		r.state.Entries[number] = &Entry{
+			PullRequest: number, QueuedHead: pullRequest.Head, QueuedAt: r.snapshot.Now,
+			Priority: r.settings.PriorityOf(pullRequest),
+		}
+		r.record(EntryQueued{Entry: number})
+	}
+}
+
+func sortedNumbers[T any](items map[PullRequestNumber]T) []PullRequestNumber {
+	numbers := make([]PullRequestNumber, 0, len(items))
+	for number := range items {
+		numbers = append(numbers, number)
+	}
+	slices.Sort(numbers)
+	return numbers
+}
+
+// removeEntry takes an entry out of the queue for a reason, abandoning the
+// batch holding it (and every batch built on that one).
+func (r *Reconciliation) removeEntry(number PullRequestNumber, reason DepartureReason, detail string) {
+	if batch := r.state.BatchHolding(number); batch != nil {
+		r.abandonFrom(slices.Index(r.state.Batches, batch), number.String()+" left the queue")
+	}
+	entry := r.state.Entries[number]
+	delete(r.state.Entries, number)
+	r.departed[number] = true
+	r.record(EntryDeparted{Entry: number, Reason: reason, Detail: detail})
+	r.announceDeparture(number, entry.QueuedHead, entry.StatusComment, reason, detail)
+}
+
+// announceDeparture tells the pull request why it is not in the queue.
+//
+// Its queue labels come off unless it was withdrawn by removing them or by
+// closing it: an evicted pull request must be labelled again on purpose.
+func (r *Reconciliation) announceDeparture(number PullRequestNumber, head CommitSHA, comment *CommentID,
+	reason DepartureReason, detail string,
+) {
+	r.act(WriteStatusComment{Entry: number, Comment: comment, Body: DepartedComment(reason, detail)})
+	if pullRequest := r.snapshot.PullRequests[number]; pullRequest != nil && pullRequest.State == PullRequestOpen {
+		if labels := pullRequest.LabelsAmong(r.settings.QueueLabels()...); len(labels) > 0 {
+			r.act(RemoveLabels{Entry: number, Labels: labels})
+		}
+	}
+	if head != "" {
+		r.act(SetCommitStatus{
+			Entry: number, Commit: head, State: StatusFailure,
+			Description: CommitStatusDescription("Removed: " + reason.Text()),
+		})
+	}
+}
+
+// abandonFrom abandons the batch at index and every batch built on it. Their
+// entries stay queued, to be batched again.
+func (r *Reconciliation) abandonFrom(index int, why string) {
+	abandoned := r.state.Batches[index:]
+	r.state.Batches = slices.Clip(r.state.Batches[:index])
+	for _, batch := range abandoned {
+		r.record(BatchAbandoned{Batch: batch, Why: why})
+		r.deleteBranch(batch.Branch, fmt.Sprintf("batch %d was abandoned", batch.ID))
+	}
+}
+
+func (r *Reconciliation) deleteBranch(branch BranchName, why string) {
+	if r.deleted[branch] {
+		return
+	}
+	r.deleted[branch] = true
+	r.act(DeleteBranch{Branch: branch, Why: why})
+}
+
+// --- 2. advance the chain of batches -----------------------------------------
+
+// NextLanding walks the chain of batches from the front, bisecting a failed
+// first batch, rerunning a cancelled attempt and abandoning batches whose
+// batch base is gone, until the first batch either waits or has passed. A
+// passed first batch is returned to land: the caller fast-forwards the base
+// and says how that went with RecordLanding. Nil when nothing is to land.
+func (r *Reconciliation) NextLanding() *FastForwardBase {
+	if r.landing != nil {
+		panic("NextLanding called before RecordLanding")
+	}
+	for !r.advanced && len(r.state.Batches) > 0 {
+		first := r.state.Batches[0]
+		if r.snapshot.FirstBatchLanded && first == r.initialFirstBatch {
+			// A reconcile that landed it stopped before writing the state.
+			r.completeLanding(first)
+			continue
+		}
+		if first.BatchBase != r.baseHead {
+			r.abandonFrom(0, fmt.Sprintf("main moved to %s outside the queue", r.baseHead.Short()))
+			break
+		}
+		for index := 1; index < len(r.state.Batches); index++ {
+			if r.state.Batches[index].BatchBase != r.state.Batches[index-1].Candidate {
+				r.abandonFrom(index, "its batch base is no longer the batch before it")
+				break
+			}
+		}
+		verdict, judged := r.snapshot.BatchVerdicts[first.ID]
+		switch {
+		case !judged:
+		case verdict.Outcome == Pending && len(verdict.Cancelled) > 0:
+			r.rerunCancelled(first, verdict)
+		case verdict.Outcome == Failed:
+			r.bisect(first, verdict)
+		case verdict.Outcome == Passed:
+			r.landing = first
+			action := FastForwardBase{Batch: first.ID, Candidate: first.Candidate}
+			r.act(action)
+			return &action
+		}
+		break
+	}
+	r.advanced = true
+	return nil
+}
+
+// RecordLanding records whether the base fast-forwarded to the batch
+// NextLanding returned. Protection may refuse; the batch then waits for the
+// next reconcile, and nothing behind it lands first.
+func (r *Reconciliation) RecordLanding(landed bool) {
+	batch := r.landing
+	r.landing = nil
+	if batch == nil {
+		panic("RecordLanding called without NextLanding")
+	}
+	if !landed {
+		r.advanced = true
+		return
+	}
+	r.completeLanding(batch)
+}
+
+func (r *Reconciliation) completeLanding(batch *Batch) {
+	r.state.Batches = slices.DeleteFunc(r.state.Batches, func(b *Batch) bool { return b == batch })
+	r.baseHead = batch.Candidate
+	r.landedAny = true
+	r.record(BatchLanded{Batch: batch})
+	repository := r.snapshot.Repository
+	for _, number := range batch.Entries {
+		var comment *CommentID
+		var head CommitSHA
+		if entry := r.state.Entries[number]; entry != nil {
+			comment, head = entry.StatusComment, entry.QueuedHead
+			delete(r.state.Entries, number)
+		}
+		r.act(WriteStatusComment{Entry: number, Comment: comment, Body: LandedComment(batch, number, repository)})
+		if head != "" {
+			r.act(SetCommitStatus{
+				Entry: number, Commit: head, State: StatusSuccess,
+				Description: fmt.Sprintf("Landed in batch %d", batch.ID),
+			})
+		}
+		pullRequest := r.snapshot.PullRequests[number]
+		if pullRequest != nil {
+			if labels := pullRequest.LabelsAmong(r.settings.QueueLabels()...); len(labels) > 0 {
+				r.act(RemoveLabels{Entry: number, Labels: labels})
+			}
+		}
+		r.act(ClosePullRequest{Entry: number})
+		if pullRequest != nil && r.settings.DeleteHeadBranch && pullRequest.HeadRepository == repository &&
+			pullRequest.HeadBranch != r.settings.Base {
+			r.act(DeleteHeadBranch{Entry: number, Branch: pullRequest.HeadBranch})
+		}
+	}
+	r.deleteBranch(batch.Branch, fmt.Sprintf("batch %d landed", batch.ID))
+}
+
+// bisect abandons a failed batch. Each of its entries is retested in a batch
+// of at most half its size; an entry that failed alone is evicted.
+func (r *Reconciliation) bisect(batch *Batch, verdict Verdict) {
+	detail := verdict.DescribeFailure()
+	why := detail
+	if why == "" {
+		why = "failed"
+	}
+	r.abandonFrom(0, fmt.Sprintf("batch %d %s", batch.ID, why))
+	if len(batch.Entries) == 1 {
+		if r.state.Entries[batch.Entries[0]] != nil {
+			r.removeEntry(batch.Entries[0], EvictedFailedAlone, detail)
+		}
+		return
+	}
+	half := (len(batch.Entries) + 1) / 2
+	for _, number := range batch.Entries {
+		if entry := r.state.Entries[number]; entry != nil && (entry.SizeLimit == nil || *entry.SizeLimit > half) {
+			limit := half
+			entry.SizeLimit = &limit
+		}
+	}
+}
+
+// rerunCancelled starts a new attempt of a batch whose required check was
+// cancelled: a cancelled check judged nothing, and nothing else would rerun
+// it, so the batch would wait for ever. A check the queue cannot rerun (not
+// from Actions), or a batch past MaxRerunsPerBatch, is abandoned instead,
+// and its entries batched again.
+func (r *Reconciliation) rerunCancelled(batch *Batch, verdict Verdict) {
+	var workflowRuns []WorkflowRunID
+	for _, name := range verdict.Cancelled {
+		check := verdict.Newest[name]
+		workflowRun := WorkflowRunOf(check)
+		if workflowRun == 0 || len(batch.RerunChecks) >= MaxRerunsPerBatch {
+			r.abandonFrom(slices.Index(r.state.Batches, batch),
+				fmt.Sprintf("batch %d: %s was cancelled", batch.ID, joinNames(verdict.Cancelled)))
+			return
+		}
+		if slices.Contains(batch.RerunChecks, check.CheckRun) || slices.Contains(workflowRuns, workflowRun) {
+			continue
+		}
+		batch.RerunChecks = append(batch.RerunChecks, check.CheckRun)
+		workflowRuns = append(workflowRuns, workflowRun)
+	}
+	if len(workflowRuns) == 0 {
+		return
+	}
+	r.record(AttemptStarted{Batch: batch, Attempt: batch.Attempt(), Checks: verdict.Cancelled})
+	for _, workflowRun := range workflowRuns {
+		r.act(RerunFailedJobs{Batch: batch.ID, Attempt: batch.Attempt(), WorkflowRun: workflowRun})
+	}
+}
+
+// --- 3. form batches ---------------------------------------------------------
+
+// readyEntries are the queued entries not in a batch whose own checks
+// passed, in serving order.
+func (r *Reconciliation) readyEntries() []*Entry {
+	var ready []*Entry
+	for _, entry := range r.ordering.Order(r.unbatchedEntries()) {
+		if pullRequest := r.snapshot.PullRequests[entry.PullRequest]; pullRequest != nil &&
+			pullRequest.OwnVerdict.Outcome == Passed {
+			ready = append(ready, entry)
+		}
+	}
+	return ready
+}
+
+func (r *Reconciliation) unbatchedEntries() []*Entry {
+	var entries []*Entry
+	for _, number := range r.state.QueuedEntries() {
+		if r.state.BatchHolding(number) == nil {
+			entries = append(entries, r.state.Entries[number])
+		}
+	}
+	return entries
+}
+
+// PreemptForHotfix makes room for a waiting hotfix by abandoning the first
+// batch that carries none, and every batch after it.
+//
+// Off by default ([queue] hotfix_preempts): an abandoned batch throws away
+// the CI it already ran, and the hotfix is first in line for the next batch
+// either way.
+func (r *Reconciliation) PreemptForHotfix() {
+	if !r.settings.HotfixPreempts || len(r.state.Batches) == 0 {
+		return
+	}
+	waiting := slices.ContainsFunc(r.readyEntries(), func(entry *Entry) bool { return entry.Priority > 0 })
+	if !waiting {
+		return
+	}
+	for index, batch := range r.state.Batches {
+		carries := slices.ContainsFunc(batch.Entries, func(number PullRequestNumber) bool {
+			entry := r.state.Entries[number]
+			return entry != nil && entry.Priority > 0
+		})
+		if !carries {
+			r.abandonFrom(index, "a hotfix is waiting")
+			return
+		}
+	}
+}
+
+// BatchCandidate is one entry offered to a batch build.
+type BatchCandidate struct {
+	Entry PullRequestNumber
+	Head  CommitSHA
+	Title string
+	Body  string
+}
+
+// BuildBatch builds a batch: each candidate's change is squashed, in order,
+// onto the batch base, and the result is pushed to the batch branch. A
+// candidate that conflicts, changes workflows or has no changes is left out.
+type BuildBatch struct {
+	Batch      BatchID
+	Branch     BranchName
+	BatchBase  CommitSHA
+	Candidates []BatchCandidate
+}
+
+// Describe implements Action.
+func (a BuildBatch) Describe() string {
+	entries := make([]PullRequestNumber, len(a.Candidates))
+	for i, candidate := range a.Candidates {
+		entries[i] = candidate.Entry
+	}
+	return fmt.Sprintf("build batch %d on %s from %s and push it to %s",
+		a.Batch, a.BatchBase.Short(), Numbers(entries), a.Branch)
+}
+
+// LeftOut is why a candidate was left out of a batch build: an eviction, or
+// a withdrawal when its head moved since it was queued.
+type LeftOut struct {
+	Reason DepartureReason
+	Detail string
+}
+
+// BuildOutcome is what a batch build produced.
+type BuildOutcome struct {
+	// Candidate is the batch's candidate commit, the last entry commit.
+	Candidate CommitSHA
+	// Applied is the entries that applied, in order, and EntryCommits their
+	// commits.
+	Applied      []PullRequestNumber
+	EntryCommits map[PullRequestNumber]CommitSHA
+	LeftOut      map[PullRequestNumber]LeftOut
+}
+
+// NextBatch is the next batch to build, or nil when every batch slot is
+// taken or no entry is ready. The caller builds and pushes it and reports
+// with RecordBatchBuilt or RecordBuildFailed.
+func (r *Reconciliation) NextBatch() *BuildBatch {
+	if r.building != nil {
+		panic("NextBatch called before the last build was recorded")
+	}
+	if r.formationStopped || len(r.state.Batches) >= r.snapshot.Capacity {
+		return nil
+	}
+	chosen := r.formation.Form(r.readyEntries(), r.settings.MaxBatchSize)
+	if len(chosen) == 0 {
+		return nil
+	}
+	batchBase := r.baseHead
+	if len(r.state.Batches) > 0 {
+		batchBase = r.state.Batches[len(r.state.Batches)-1].Candidate
+	}
+	id := r.state.NextBatchID
+	r.state.NextBatchID++
+	build := BuildBatch{Batch: id, Branch: r.settings.BatchBranch(id), BatchBase: batchBase}
+	for _, entry := range chosen {
+		pullRequest := r.snapshot.PullRequests[entry.PullRequest]
+		build.Candidates = append(build.Candidates, BatchCandidate{
+			Entry: entry.PullRequest, Head: entry.QueuedHead, Title: pullRequest.Title, Body: pullRequest.Body,
+		})
+	}
+	r.building = &build
+	r.act(build)
+	return &build
+}
+
+// RecordBatchBuilt records what the build NextBatch asked for produced:
+// candidates left out are evicted, and the rest form the batch.
+func (r *Reconciliation) RecordBatchBuilt(outcome BuildOutcome) {
+	build := r.building
+	r.building = nil
+	if build == nil {
+		panic("RecordBatchBuilt called without NextBatch")
+	}
+	for _, number := range sortedNumbers(outcome.LeftOut) {
+		if r.state.Entries[number] != nil {
+			leftOut := outcome.LeftOut[number]
+			r.removeEntry(number, leftOut.Reason, leftOut.Detail)
+		}
+	}
+	batch := &Batch{
+		ID: build.Batch, Branch: build.Branch, BatchBase: build.BatchBase, Candidate: outcome.Candidate,
+		EntryCommits: map[PullRequestNumber]CommitSHA{}, CreatedAt: r.snapshot.Now,
+	}
+	for _, number := range outcome.Applied {
+		if r.state.Entries[number] != nil {
+			batch.Entries = append(batch.Entries, number)
+			batch.EntryCommits[number] = outcome.EntryCommits[number]
+		}
+	}
+	if len(batch.Entries) == 0 {
+		return
+	}
+	r.state.Batches = append(r.state.Batches, batch)
+	r.record(BatchFormed{Batch: batch})
+}
+
+// RecordBuildFailed records that the build NextBatch asked for could not be
+// made or pushed. Its entries stay queued for the next reconcile, and no
+// further batch is formed in this one.
+func (r *Reconciliation) RecordBuildFailed() {
+	if r.building == nil {
+		panic("RecordBuildFailed called without NextBatch")
+	}
+	r.building = nil
+	r.formationStopped = true
+}
+
+// --- 4. report ---------------------------------------------------------------
+
+// servingOrder is batched entries first, in chain order, then the rest in
+// serving order.
+func servingOrder(state *State, ordering Ordering) []PullRequestNumber {
+	var order []PullRequestNumber
+	for _, batch := range state.Batches {
+		order = append(order, batch.Entries...)
+	}
+	var unbatched []*Entry
+	for _, number := range state.QueuedEntries() {
+		if state.BatchHolding(number) == nil {
+			unbatched = append(unbatched, state.Entries[number])
+		}
+	}
+	for _, entry := range ordering.Order(unbatched) {
+		order = append(order, entry.PullRequest)
+	}
+	return order
+}
+
+// viewOf is where one entry stands.
+func viewOf(state *State, snapshot *Snapshot, order []PullRequestNumber, number PullRequestNumber) EntryView {
+	view := EntryView{Position: slices.Index(order, number) + 1, Total: len(order)}
+	if batch := state.BatchHolding(number); batch != nil {
+		progress := "starting checks"
+		if verdict, judged := snapshot.BatchVerdicts[batch.ID]; judged {
+			progress = verdict.Describe()
+			view.CILink = verdict.FirstLink()
+		}
+		view.Batch = batch
+		view.Summary = fmt.Sprintf("Testing in batch %d (%s)", batch.ID, progress)
+		return view
+	}
+	own := snapshot.PullRequests[number].OwnVerdict
+	if own.Outcome == Passed {
+		view.Summary = fmt.Sprintf("Queued, position %d of %d", view.Position, view.Total)
+		return view
+	}
+	view.OwnChecksPending = true
+	view.Summary = fmt.Sprintf("Queued, position %d of %d; this PR's own checks are %s",
+		view.Position, view.Total, own.Describe())
+	return view
+}
+
+// ViewEntry is where one entry stands, from a state and a snapshot holding
+// at least its pull request and its batch's verdict; false if it is not
+// queued.
+func (p *Planner) ViewEntry(state *State, snapshot *Snapshot, number PullRequestNumber) (EntryView, bool) {
+	order := servingOrder(state, p.ordering)
+	if !slices.Contains(order, number) || snapshot.PullRequests[number] == nil {
+		return EntryView{}, false
+	}
+	return viewOf(state, snapshot, order, number), true
+}
+
+// Finish plans the reporting that follows: batch pull requests to open,
+// auto-merge to turn off, status comments and commit statuses whose text
+// changed, orphan batch branches to delete and workflows to dispatch. It
+// returns the whole plan.
+func (r *Reconciliation) Finish() Plan {
+	if r.landing != nil || r.building != nil {
+		panic("Finish called with a step unrecorded")
+	}
+	for _, batch := range r.state.Batches {
+		if !r.snapshot.OpenBatchPullRequests[batch.Branch] {
+			r.act(OpenBatchPullRequest{
+				Batch: batch.ID, Branch: batch.Branch, Title: fmt.Sprintf("Merge queue batch %d", batch.ID),
+				Body: batchPullRequestBody(batch, r.settings.Base),
+			})
+		}
+	}
+	// GitHub's auto-merge would merge a queued pull request by itself the
+	// moment it is mergeable, racing its batch. The queue owns it now.
+	for _, number := range r.state.QueuedEntries() {
+		if pullRequest := r.snapshot.PullRequests[number]; pullRequest.AutoMerge {
+			r.act(DisableAutoMerge{Entry: number, NodeID: pullRequest.NodeID})
+		}
+	}
+	if r.landedAny && !r.settings.LandingStartsWorkflows {
+		for _, workflow := range r.settings.AfterLandingWorkflows {
+			r.act(DispatchWorkflow{Workflow: workflow, Ref: r.settings.Base})
+		}
+	}
+	order := servingOrder(r.state, r.ordering)
+	for _, number := range r.state.QueuedEntries() {
+		entry := r.state.Entries[number]
+		view := viewOf(r.state, r.snapshot, order, number)
+		body := QueuedComment(view, r.snapshot.Repository, r.settings.QueueLabel)
+		digest := StatusDigest(body)
+		if digest == entry.StatusDigest {
+			continue
+		}
+		r.act(WriteStatusComment{Entry: number, Comment: entry.StatusComment, Body: body, Digest: digest})
+		r.act(SetCommitStatus{
+			Entry: number, Commit: entry.QueuedHead, State: StatusPending,
+			Description: CommitStatusDescription(view.Summary),
+		})
+		entry.StatusDigest = digest
+	}
+	owned := map[BranchName]bool{}
+	for _, batch := range r.state.Batches {
+		owned[batch.Branch] = true
+	}
+	for _, branch := range r.snapshot.BatchBranches {
+		if !owned[branch] {
+			r.deleteBranch(branch, "no batch in the state owns it")
+		}
+	}
+	return Plan{Actions: r.actions, Events: r.events, State: r.state}
+}
+
+func batchPullRequestBody(batch *Batch, base BranchName) string {
+	listed := make([]string, len(batch.Entries))
+	for i, number := range batch.Entries {
+		listed[i] = fmt.Sprintf("- %s: `%s`", number, batch.EntryCommits[number].Short())
+	}
+	return "Built by the merge queue (https://github.com/kensac/merge-queue). One commit per pull " +
+		"request, landed on " + string(base) + " by fast-forward once the required checks pass here:\n\n" +
+		strings.Join(listed, "\n") + "\n"
+}

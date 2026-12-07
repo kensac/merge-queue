@@ -1,0 +1,547 @@
+package domain_test
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kensac/merge-queue/internal/domain"
+)
+
+// The plan scenarios are the planner's specification: each sets up a State
+// and a Snapshot, plans one reconcile with scripted outcomes for the steps
+// (did the fast-forward go through, what did git build), and compares what
+// was planned with testdata/plans/<scenario>.txt. Run with -update to
+// rewrite them, and read the diff.
+var update = flag.Bool("update", false, "rewrite the golden plans")
+
+// fixture is a reconcile to plan. Commits are short readable names: the base
+// head is "base", pull request n's head "hn", batch n's candidate "bn" and
+// entry n's commit "cn".
+type fixture struct {
+	t        *testing.T
+	settings domain.Settings
+	state    *domain.State
+	snapshot *domain.Snapshot
+	// landings scripts what each fast-forward does; past its end, each
+	// lands.
+	landings []bool
+	// leftOut scripts candidates git leaves out of a build.
+	leftOut map[domain.PullRequestNumber]domain.LeftOut
+	// buildFails makes every build fail.
+	buildFails bool
+}
+
+func newFixture(t *testing.T) *fixture {
+	return &fixture{
+		t: t,
+		settings: domain.Settings{
+			Base: "main", QueueLabel: "ready-to-merge", HotfixLabel: "ready-to-merge:hotfix",
+			BatchBranchPrefix: "merge-queue/batch-", Ordering: "priority-fifo", Formation: "greedy",
+			DeleteHeadBranch: true, AfterLandingWorkflows: []string{"deploy.yml"},
+			AdmissionRules: []*regexp.Regexp{regexp.MustCompile(`(?im)^co-authored-by:`)},
+		},
+		state: domain.NewState(),
+		snapshot: &domain.Snapshot{
+			Repository: "o/r", Requirements: []domain.CheckRequirement{{Name: "check"}},
+			PullRequests: map[domain.PullRequestNumber]*domain.PullRequest{}, BaseHead: "base",
+			BatchVerdicts: map[domain.BatchID]domain.Verdict{}, OpenBatchPullRequests: map[domain.BranchName]bool{},
+			Capacity: 1, CapacityReason: "test", Now: "2026-01-01T00:10:00+00:00",
+		},
+		leftOut: map[domain.PullRequestNumber]domain.LeftOut{},
+	}
+}
+
+var (
+	passed  = domain.Verdict{Outcome: domain.Passed}
+	pending = domain.Verdict{Outcome: domain.Pending, Pending: []domain.CheckName{"check"}}
+	failed  = domain.Verdict{
+		Outcome: domain.Failed, Failed: []domain.CheckName{"check"},
+		Links: map[domain.CheckName]string{"check": "https://github.com/o/r/actions/runs/40/job/41"},
+	}
+)
+
+func cancelledBy(link string) domain.Verdict {
+	check := domain.Check{Name: "check", State: domain.CheckCancelled, Link: link, CheckRun: 41}
+	return domain.Verdict{
+		Outcome: domain.Pending, Pending: []domain.CheckName{"check"}, Cancelled: []domain.CheckName{"check"},
+		Links: map[domain.CheckName]string{"check": link}, Newest: map[domain.CheckName]domain.Check{"check": check},
+	}
+}
+
+// pullRequest is open pull request n into main, labelled with the queue
+// label, its own checks passed; change adjusts it.
+func (f *fixture) pullRequest(n int, change ...func(*domain.PullRequest)) *domain.PullRequest {
+	pullRequest := &domain.PullRequest{
+		Number: domain.PullRequestNumber(n), State: domain.PullRequestOpen,
+		Head: domain.CommitSHA(fmt.Sprintf("h%d", n)), HeadBranch: domain.BranchName(fmt.Sprintf("branch-%d", n)),
+		HeadRepository: "o/r", BaseBranch: "main", Labels: []domain.LabelName{"ready-to-merge"},
+		Title: fmt.Sprintf("Change %d", n), Author: "someone", OwnVerdict: passed,
+	}
+	for _, apply := range change {
+		apply(pullRequest)
+	}
+	f.snapshot.PullRequests[pullRequest.Number] = pullRequest
+	return pullRequest
+}
+
+// queued is entries already queued at their pull requests' heads, in order,
+// each with its open labelled pull request unless one was set up.
+func (f *fixture) queued(numbers ...int) {
+	for i, n := range numbers {
+		number := domain.PullRequestNumber(n)
+		f.state.Entries[number] = &domain.Entry{
+			PullRequest: number, QueuedHead: domain.CommitSHA(fmt.Sprintf("h%d", n)),
+			QueuedAt: fmt.Sprintf("2026-01-01T00:00:%02d+00:00", i),
+		}
+		if f.snapshot.PullRequests[number] == nil {
+			f.pullRequest(n)
+		}
+	}
+}
+
+// batch is a batch already testing the entries, built on the candidate of
+// the batch before it (or the base head), with an open batch pull request.
+func (f *fixture) batch(verdict *domain.Verdict, numbers ...int) *domain.Batch {
+	id := f.state.NextBatchID
+	f.state.NextBatchID++
+	batchBase := f.snapshot.BaseHead
+	if len(f.state.Batches) > 0 {
+		batchBase = f.state.Batches[len(f.state.Batches)-1].Candidate
+	}
+	batch := &domain.Batch{
+		ID: id, Branch: f.settings.BatchBranch(id), BatchBase: batchBase,
+		Candidate: domain.CommitSHA(fmt.Sprintf("b%d", id)), CreatedAt: "2026-01-01T00:05:00+00:00",
+		EntryCommits: map[domain.PullRequestNumber]domain.CommitSHA{},
+	}
+	for _, n := range numbers {
+		batch.Entries = append(batch.Entries, domain.PullRequestNumber(n))
+		batch.EntryCommits[domain.PullRequestNumber(n)] = domain.CommitSHA(fmt.Sprintf("c%d", n))
+	}
+	f.state.Batches = append(f.state.Batches, batch)
+	f.snapshot.OpenBatchPullRequests[batch.Branch] = true
+	f.snapshot.BatchBranches = append(f.snapshot.BatchBranches, batch.Branch)
+	if verdict != nil {
+		f.snapshot.BatchVerdicts[id] = *verdict
+	}
+	return batch
+}
+
+// plan plans the reconcile the way the executor steps it, with the scripted
+// outcomes, and returns the plan and its transcript.
+func (f *fixture) plan() (domain.Plan, string) {
+	f.t.Helper()
+	planner, err := domain.NewPlanner(f.settings)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	before := f.state.Clone()
+	r := planner.Begin(f.state, f.snapshot)
+	outcomes := map[int]string{}
+	r.AdmitAndWithdraw()
+	for landing := r.NextLanding(); landing != nil; landing = r.NextLanding() {
+		landed := true
+		if len(f.landings) > 0 {
+			landed, f.landings = f.landings[0], f.landings[1:]
+		}
+		outcomes[len(r.Actions())-1] = map[bool]string{true: "landed", false: "refused by protection"}[landed]
+		r.RecordLanding(landed)
+	}
+	r.PreemptForHotfix()
+	for build := r.NextBatch(); build != nil; build = r.NextBatch() {
+		index := len(r.Actions()) - 1
+		if f.buildFails {
+			outcomes[index] = "failed"
+			r.RecordBuildFailed()
+			continue
+		}
+		outcome := domain.BuildOutcome{
+			Candidate: build.BatchBase, EntryCommits: map[domain.PullRequestNumber]domain.CommitSHA{},
+			LeftOut: map[domain.PullRequestNumber]domain.LeftOut{},
+		}
+		for _, candidate := range build.Candidates {
+			if leftOut, ok := f.leftOut[candidate.Entry]; ok {
+				outcome.LeftOut[candidate.Entry] = leftOut
+				continue
+			}
+			outcome.Applied = append(outcome.Applied, candidate.Entry)
+			outcome.EntryCommits[candidate.Entry] = domain.CommitSHA(fmt.Sprintf("c%d", candidate.Entry))
+		}
+		if len(outcome.Applied) > 0 {
+			outcome.Candidate = domain.CommitSHA(fmt.Sprintf("b%d", build.Batch))
+		}
+		outcomes[index] = fmt.Sprintf("applied %s", domain.Numbers(outcome.Applied))
+		if len(outcome.Applied) == 0 {
+			outcomes[index] = "applied nothing"
+		}
+		r.RecordBatchBuilt(outcome)
+	}
+	plan := r.Finish()
+	encoded, _ := f.state.Encode()
+	original, _ := before.Encode()
+	if string(encoded) != string(original) {
+		f.t.Fatal("planning changed the state it was given")
+	}
+	return plan, transcript(plan, outcomes)
+}
+
+func transcript(plan domain.Plan, outcomes map[int]string) string {
+	var b strings.Builder
+	b.WriteString("events:\n")
+	if len(plan.Events) == 0 {
+		b.WriteString("  (none)\n")
+	}
+	for _, event := range plan.Events {
+		fmt.Fprintf(&b, "  - %s\n", event.Describe())
+	}
+	b.WriteString("actions:\n")
+	if len(plan.Actions) == 0 {
+		b.WriteString("  (none)\n")
+	}
+	for index, action := range plan.Actions {
+		fmt.Fprintf(&b, "  - %s", action.Describe())
+		switch act := action.(type) {
+		case domain.WriteStatusComment:
+			headline, _, _ := strings.Cut(strings.TrimPrefix(act.Body, domain.StatusCommentMarker+"\n"), "\n")
+			fmt.Fprintf(&b, ": %s", headline)
+		case domain.SetCommitStatus:
+			fmt.Fprintf(&b, ": %s", act.Description)
+		case domain.DeleteBranch:
+			fmt.Fprintf(&b, " (%s)", act.Why)
+		}
+		if outcome, ok := outcomes[index]; ok {
+			fmt.Fprintf(&b, " -> %s", outcome)
+		}
+		b.WriteString("\n")
+	}
+	state := plan.State
+	fmt.Fprintf(&b, "state:\n  next batch: %d\n", state.NextBatchID)
+	for _, number := range state.QueuedEntries() {
+		entry := state.Entries[number]
+		fmt.Fprintf(&b, "  entry %s: queued head %s, priority %d", number, entry.QueuedHead, entry.Priority)
+		if entry.SizeLimit != nil {
+			fmt.Fprintf(&b, ", size limit %d", *entry.SizeLimit)
+		}
+		if batch := state.BatchHolding(number); batch != nil {
+			fmt.Fprintf(&b, ", in batch %d", batch.ID)
+		}
+		b.WriteString("\n")
+	}
+	for _, batch := range state.Batches {
+		fmt.Fprintf(&b, "  batch %d: %s on %s, candidate %s", batch.ID, domain.Numbers(batch.Entries),
+			batch.BatchBase, batch.Candidate)
+		if len(batch.RerunChecks) > 0 {
+			fmt.Fprintf(&b, ", attempt %d", batch.Attempt())
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// golden compares a transcript with testdata/plans/<name>.txt.
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", "plans", name+".txt")
+	if *update {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run with -update to write it)", err)
+	}
+	if got != string(want) {
+		t.Fatalf("the plan differs from %s (run with -update and read the diff):\n%s", path, got)
+	}
+}
+
+// scenarios, each a golden plan. --------------------------------------------
+
+var scenarios = map[string]func(f *fixture){
+	// Admission and withdrawal.
+	"a labelled pull request is queued at its head and batched": func(f *fixture) {
+		f.pullRequest(1)
+	},
+	"an unlabelled pull request is not queued": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.Labels = nil })
+	},
+	"the hotfix label alone queues with priority": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.Labels = []domain.LabelName{"ready-to-merge:hotfix"} })
+	},
+	"a draft is refused and unlabelled": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.Draft = true })
+	},
+	"a pull request into another branch is refused": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.BaseBranch = "release" })
+	},
+	"a pull request whose own checks failed is evicted on arrival": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.OwnVerdict = failed })
+	},
+	"a pull request breaking an admission rule is evicted on arrival": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.Body = "x\nCo-Authored-By: a <b@c>" })
+	},
+	"pending own checks queue but are not batched": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.OwnVerdict = pending })
+	},
+	"an entry whose pull request is gone is withdrawn as closed": func(f *fixture) {
+		f.queued(1)
+		delete(f.snapshot.PullRequests, 1)
+	},
+	"an entry whose pull request merged elsewhere is withdrawn as closed": func(f *fixture) {
+		f.queued(1)
+		f.snapshot.PullRequests[1].State = domain.PullRequestMerged
+	},
+	"an unlabelled entry is withdrawn and keeps no label to remove": func(f *fixture) {
+		f.queued(1)
+		f.snapshot.PullRequests[1].Labels = nil
+	},
+	"a push withdraws an entry": func(f *fixture) {
+		f.queued(1)
+		f.snapshot.PullRequests[1].Head = "h1new"
+	},
+	"an entry whose own checks failed is evicted": func(f *fixture) {
+		f.queued(1)
+		f.snapshot.PullRequests[1].OwnVerdict = failed
+	},
+	"a departing entry abandons its batch and every batch built on it": func(f *fixture) {
+		f.snapshot.Capacity = 3
+		f.queued(1, 2, 3)
+		f.batch(&pending, 1)
+		f.batch(&pending, 2)
+		f.snapshot.PullRequests[1].Head = "h1new"
+	},
+	// Landing.
+	"a passed first batch lands": func(f *fixture) {
+		f.queued(1, 2)
+		f.batch(&passed, 1, 2)
+	},
+	"a batch formed after a landing builds on what landed": func(f *fixture) {
+		f.queued(1, 2)
+		f.batch(&passed, 1)
+	},
+	"a refused landing keeps the batch": func(f *fixture) {
+		f.queued(1)
+		f.batch(&passed, 1)
+		f.landings = []bool{false}
+	},
+	"a pending batch waits": func(f *fixture) {
+		f.queued(1)
+		f.batch(&pending, 1)
+	},
+	"a speculative batch lands right after the batch before it": func(f *fixture) {
+		f.snapshot.Capacity = 2
+		f.queued(1, 2)
+		f.batch(&passed, 1)
+		f.batch(&passed, 2)
+	},
+	"a failed speculative batch waits for the batch before it": func(f *fixture) {
+		f.snapshot.Capacity = 2
+		f.queued(1, 2)
+		f.batch(&pending, 1)
+		f.batch(&failed, 2)
+	},
+	"the base moving outside the queue abandons the chain": func(f *fixture) {
+		f.queued(1)
+		f.batch(&passed, 1)
+		f.snapshot.BaseHead = "elsewhere"
+	},
+	"a landing the last reconcile made but did not record is completed": func(f *fixture) {
+		f.queued(1)
+		f.batch(&passed, 1)
+		f.snapshot.BaseHead = "b1"
+		f.snapshot.FirstBatchLanded = true
+	},
+	"a landing with no workflows to dispatch dispatches none": func(f *fixture) {
+		f.settings.LandingStartsWorkflows = true
+		f.queued(1)
+		f.batch(&passed, 1)
+	},
+	"a landed pull request from a fork keeps its head branch": func(f *fixture) {
+		f.queued(1)
+		f.snapshot.PullRequests[1].HeadRepository = "someone/fork"
+		f.batch(&passed, 1)
+	},
+	// Bisection.
+	"a failed batch is retested in halves": func(f *fixture) {
+		f.queued(1, 2, 3, 4, 5)
+		f.batch(&failed, 1, 2, 3, 4, 5)
+	},
+	"a failed batch of one evicts its entry": func(f *fixture) {
+		f.queued(1)
+		f.batch(&failed, 1)
+	},
+	// Attempts.
+	"a cancelled check from Actions starts a new attempt": func(f *fixture) {
+		f.queued(1)
+		verdict := cancelledBy("https://github.com/o/r/actions/runs/40/job/41")
+		f.batch(&verdict, 1)
+	},
+	"a cancelled check from outside Actions abandons the batch": func(f *fixture) {
+		f.queued(1)
+		verdict := cancelledBy("https://ci.example.com/builds/9")
+		f.batch(&verdict, 1)
+	},
+	"a batch cancelled past its reruns is abandoned": func(f *fixture) {
+		f.queued(1)
+		verdict := cancelledBy("https://github.com/o/r/actions/runs/40/job/41")
+		f.batch(&verdict, 1).RerunChecks = []domain.CheckRunID{1, 2, 3}
+	},
+	// Formation.
+	"capacity bounds the batches testing": func(f *fixture) {
+		f.queued(1, 2)
+		f.batch(&pending, 1)
+	},
+	"max batch size bounds a batch": func(f *fixture) {
+		f.settings.MaxBatchSize = 2
+		f.snapshot.Capacity = 2
+		f.queued(1, 2, 3)
+	},
+	"the single formation tests one entry at a time": func(f *fixture) {
+		f.settings.Formation = "single"
+		f.snapshot.Capacity = 2
+		f.queued(1, 2)
+	},
+	"candidates git leaves out are evicted and the rest form the batch": func(f *fixture) {
+		f.queued(1, 2, 3)
+		f.leftOut[2] = domain.LeftOut{Reason: domain.EvictedConflict, Detail: "conflicts with the base branch in a.py"}
+	},
+	"a build that applies nothing forms no batch": func(f *fixture) {
+		f.queued(1)
+		f.leftOut[1] = domain.LeftOut{Reason: domain.EvictedNoChanges}
+	},
+	"a build that fails stops formation and keeps its entries queued": func(f *fixture) {
+		f.snapshot.Capacity = 2
+		f.queued(1)
+		f.buildFails = true
+	},
+	"the hotfix goes first in the next batch": func(f *fixture) {
+		f.queued(1, 2)
+		f.snapshot.PullRequests[2].Labels = []domain.LabelName{"ready-to-merge:hotfix"}
+		f.state.Entries[2].Priority = 1
+		f.state.Entries[1].SizeLimit = limit(1)
+		f.state.Entries[2].SizeLimit = limit(1)
+	},
+	"a waiting hotfix does not preempt by default": func(f *fixture) {
+		f.queued(1, 2)
+		f.snapshot.PullRequests[2].Labels = []domain.LabelName{"ready-to-merge:hotfix"}
+		f.batch(&pending, 1)
+	},
+	"a waiting hotfix preempts when configured": func(f *fixture) {
+		f.settings.HotfixPreempts = true
+		f.queued(1, 2)
+		f.snapshot.PullRequests[2].Labels = []domain.LabelName{"ready-to-merge:hotfix"}
+		f.batch(&pending, 1)
+	},
+	// Reporting.
+	"missing labels are created first": func(f *fixture) {
+		f.snapshot.MissingLabels = []domain.LabelName{"ready-to-merge", "ready-to-merge:hotfix"}
+	},
+	"auto-merge is turned off on a queued pull request": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.AutoMerge, p.NodeID = true, "PR_1" })
+	},
+	"an orphan batch branch is deleted": func(f *fixture) {
+		f.snapshot.BatchBranches = []domain.BranchName{"merge-queue/batch-9"}
+	},
+	"a batch without its pull request gets one": func(f *fixture) {
+		f.queued(1)
+		batch := f.batch(&pending, 1)
+		f.snapshot.OpenBatchPullRequests[batch.Branch] = false
+	},
+	"positions number batched entries first, then the queue": func(f *fixture) {
+		f.queued(1, 2, 3)
+		f.snapshot.PullRequests[3].OwnVerdict = pending
+		f.batch(&pending, 1)
+	},
+}
+
+func TestPlans(t *testing.T) {
+	for name, setUp := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			setUp(f)
+			_, got := f.plan()
+			golden(t, strings.ReplaceAll(name, " ", "-"), got)
+		})
+	}
+}
+
+// A status comment whose text is unchanged is not rewritten.
+func TestAnUnchangedStatusCommentIsNotRewritten(t *testing.T) {
+	f := newFixture(t)
+	f.queued(1)
+	f.batch(&pending, 1)
+	plan, _ := f.plan()
+	second := newFixture(t)
+	second.state = plan.State
+	second.snapshot.PullRequests = f.snapshot.PullRequests
+	second.snapshot.BatchVerdicts = map[domain.BatchID]domain.Verdict{1: pending}
+	second.snapshot.OpenBatchPullRequests = map[domain.BranchName]bool{"merge-queue/batch-1": true}
+	second.snapshot.BatchBranches = []domain.BranchName{"merge-queue/batch-1"}
+	again, got := second.plan()
+	if len(again.Actions) != 0 {
+		t.Fatalf("a reconcile with nothing new acted:\n%s", got)
+	}
+}
+
+// #3 breaks the build. Each reconcile halves the batch it is in until it
+// fails alone and is evicted; everything else lands.
+func TestBisectionNarrowsToTheEntryThatFailsAlone(t *testing.T) {
+	setUp := newFixture(t)
+	setUp.queued(1, 2, 3, 4, 5, 6, 7, 8)
+	state, pullRequests := setUp.state, setUp.snapshot.PullRequests
+	baseHead := domain.CommitSHA("base")
+	verdicts := map[domain.BatchID]domain.Verdict{}
+	var departed []domain.EntryDeparted
+	var landed []domain.PullRequestNumber
+	for round := 0; round < 20 && (len(state.Entries) > 0 || len(state.Batches) > 0); round++ {
+		f := newFixture(t)
+		f.state, f.snapshot.PullRequests, f.snapshot.BaseHead = state, pullRequests, baseHead
+		for _, batch := range state.Batches {
+			f.snapshot.BatchVerdicts[batch.ID] = verdicts[batch.ID]
+			f.snapshot.OpenBatchPullRequests[batch.Branch] = true
+		}
+		plan, _ := f.plan()
+		for _, event := range plan.Events {
+			switch e := event.(type) {
+			case domain.EntryDeparted:
+				departed = append(departed, e)
+			case domain.BatchLanded:
+				landed = append(landed, e.Batch.Entries...)
+				baseHead = e.Batch.Candidate
+			case domain.BatchFormed:
+				verdicts[e.Batch.ID] = passed
+				if e.Batch.Holds(3) {
+					verdicts[e.Batch.ID] = failed
+				}
+			}
+		}
+		// What the executor would do to the pull requests.
+		for _, action := range plan.Actions {
+			switch act := action.(type) {
+			case domain.RemoveLabels:
+				pullRequests[act.Entry].Labels = nil
+			case domain.ClosePullRequest:
+				pullRequests[act.Entry].State = domain.PullRequestClosed
+			}
+		}
+		state = plan.State
+	}
+	if len(departed) != 1 || departed[0].Entry != 3 || departed[0].Reason != domain.EvictedFailedAlone ||
+		!strings.Contains(departed[0].Detail, "actions/runs/40") {
+		t.Fatalf("departed = %+v", departed)
+	}
+	slices.Sort(landed)
+	if !slices.Equal(landed, []domain.PullRequestNumber{1, 2, 4, 5, 6, 7, 8}) || len(state.Entries) != 0 {
+		t.Fatalf("landed = %v, left = %v", landed, state.QueuedEntries())
+	}
+}

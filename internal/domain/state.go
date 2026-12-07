@@ -1,0 +1,179 @@
+package domain
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+)
+
+// StateVersion is the state file's format version. Version 1 is the Python
+// implementation's (v1.x); everything added since is an optional field, which
+// a version 1 reader ignores, so a repository can switch between the two
+// with batches in flight.
+const StateVersion = 1
+
+// Entry is a pull request in the queue, pinned to its queued head.
+//
+// SizeLimit is set by bisection: an entry that was in a failed batch of n is
+// retested in a batch of at most ceil(n/2), so a failure narrows to one entry
+// in log2(n) rounds.
+//
+// The JSON names are the state file's, shared with v1.
+type Entry struct {
+	SizeLimit     *int              `json:"batch_limit"`
+	StatusComment *CommentID        `json:"comment_id"`
+	QueuedAt      string            `json:"enqueued_at"`
+	QueuedHead    CommitSHA         `json:"head"`
+	PullRequest   PullRequestNumber `json:"pr"`
+	Priority      int               `json:"priority"`
+	// StatusDigest is a digest of the status comment last written, so it is
+	// rewritten only when its text changes.
+	StatusDigest string `json:"status_digest"`
+}
+
+// Batch is entries tested together, on a batch branch built on a batch base.
+type Batch struct {
+	BatchBase    CommitSHA                       `json:"base"`
+	Branch       BranchName                      `json:"branch"`
+	EntryCommits map[PullRequestNumber]CommitSHA `json:"commits"`
+	CreatedAt    string                          `json:"created_at"`
+	// Candidate is the batch's last commit: what the base branch
+	// fast-forwards to if the batch passes.
+	Candidate CommitSHA           `json:"head"`
+	ID        BatchID             `json:"id"`
+	Entries   []PullRequestNumber `json:"prs"`
+	// RerunChecks lists the cancelled checks whose workflow runs the queue
+	// asked to rerun, one new attempt each.
+	RerunChecks []CheckRunID `json:"reruns,omitempty"`
+}
+
+// Holds reports whether the batch holds the entry.
+func (b *Batch) Holds(entry PullRequestNumber) bool { return slices.Contains(b.Entries, entry) }
+
+// Attempt is the batch's current attempt: 1, and one more for each rerun.
+func (b *Batch) Attempt() int { return 1 + len(b.RerunChecks) }
+
+// State is what the queue persists between reconciles.
+type State struct {
+	Version     int                          `json:"version"`
+	NextBatchID BatchID                      `json:"next_batch"`
+	Entries     map[PullRequestNumber]*Entry `json:"entries"`
+	Batches     []*Batch                     `json:"batches"`
+}
+
+// NewState is an empty queue.
+func NewState() *State {
+	return &State{Version: StateVersion, NextBatchID: 1, Entries: map[PullRequestNumber]*Entry{}}
+}
+
+// BatchHolding is the batch holding the entry, or nil.
+func (s *State) BatchHolding(entry PullRequestNumber) *Batch {
+	for _, batch := range s.Batches {
+		if batch.Holds(entry) {
+			return batch
+		}
+	}
+	return nil
+}
+
+// QueuedEntries is every entry's pull request number, ascending.
+func (s *State) QueuedEntries() []PullRequestNumber {
+	out := make([]PullRequestNumber, 0, len(s.Entries))
+	for number := range s.Entries {
+		out = append(out, number)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// RecordStatusComment remembers the status comment written for an entry
+// still in the queue.
+func (s *State) RecordStatusComment(entry PullRequestNumber, comment CommentID, digest string) {
+	if queued := s.Entries[entry]; queued != nil {
+		queued.StatusComment = &comment
+		queued.StatusDigest = digest
+	}
+}
+
+// Clone is a deep copy, so a plan can be compared with the state it started
+// from.
+func (s *State) Clone() *State {
+	data, err := s.Encode()
+	if err != nil {
+		panic(err) // a State always encodes
+	}
+	clone, err := DecodeState(data)
+	if err != nil {
+		panic(err)
+	}
+	return clone
+}
+
+// MarshalJSON writes empty collections as [] and {}, as v1 did.
+func (s *State) MarshalJSON() ([]byte, error) {
+	type plain State
+	copied := plain(*s)
+	if copied.Batches == nil {
+		copied.Batches = []*Batch{}
+	}
+	if copied.Entries == nil {
+		copied.Entries = map[PullRequestNumber]*Entry{}
+	}
+	return json.Marshal(copied)
+}
+
+// Encode is the state file's text: indented, keys sorted and
+// newline-terminated, laid out exactly as v1 wrote it, so switching between
+// the two does not rewrite the whole file.
+func (s *State) Encode() ([]byte, error) {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	// Through generic maps, so every key is written in sorted order whatever
+	// the struct field order, with numbers kept exact.
+	var sorted map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&sorted); err != nil {
+		return nil, err
+	}
+	data, err = json.MarshalIndent(sorted, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
+// ErrStateVersion is a state file in a format this version cannot read.
+var ErrStateVersion = errors.New("unsupported merge queue state version")
+
+// DecodeState reads a state file. Fields it does not know are ignored: the
+// state outlives the code that wrote it.
+func DecodeState(data []byte) (*State, error) {
+	var probe struct {
+		Version json.RawMessage `json:"version"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return nil, fmt.Errorf("reading the merge queue state: %w", err)
+	}
+	if version, err := strconv.Atoi(string(probe.Version)); err != nil || version != StateVersion {
+		return nil, fmt.Errorf("%w: %s", ErrStateVersion, probe.Version)
+	}
+	state := NewState()
+	if err := json.Unmarshal(data, state); err != nil {
+		return nil, fmt.Errorf("reading the merge queue state: %w", err)
+	}
+	if state.Entries == nil {
+		state.Entries = map[PullRequestNumber]*Entry{}
+	}
+	for number, entry := range state.Entries {
+		if entry == nil {
+			delete(state.Entries, number)
+		}
+	}
+	return state, nil
+}

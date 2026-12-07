@@ -1,0 +1,9 @@
+events:
+  - evicted #1: it has no changes left against main
+actions:
+  - build batch 1 on base from #1 and push it to merge-queue/batch-1 -> applied nothing
+  - write the status comment on #1: **Merge queue:** removed from the queue: it has no changes left against main.
+  - remove labels ready-to-merge from #1
+  - set merge-queue status failure on h1: Removed: it has no changes left against main
+state:
+  next batch: 2

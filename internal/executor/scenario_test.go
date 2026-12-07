@@ -1,0 +1,448 @@
+package executor_test
+
+// Scenarios: the real executor and adapters against the fake GitHub and
+// real git, one story each. Every reconcile is followed by the invariants in harness_test.go.
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/internal/fakegithub"
+	"github.com/kensac/merge-queue/internal/gitrepo"
+	"github.com/kensac/merge-queue/internal/statestore"
+)
+
+const label = "ready-to-merge"
+
+func file(name string) map[string]string { return map[string]string{name: name + "\n"} }
+
+func TestPullRequestsQueuedTogetherLandTogetherAsOneCommitEach(t *testing.T) {
+	w := newWorld(t, "")
+	for n := 1; n <= 3; n++ {
+		w.openPullRequest(n, file(fmt.Sprintf("f%d.txt", n)), label)
+	}
+	if rounds := w.settle(5); rounds != 2 {
+		t.Fatalf("took %d rounds, want 2 (build, then land)", rounds)
+	}
+	if got := w.landed(); !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("landed = %v", got)
+	}
+	if len(w.gh.Landings) != 1 {
+		t.Fatalf("the base moved %d times, want once for the one batch", len(w.gh.Landings))
+	}
+	for n := 1; n <= 3; n++ {
+		if w.gh.PullRequests[n].State != "CLOSED" {
+			t.Fatalf("#%d is %s", n, w.gh.PullRequests[n].State)
+		}
+		w.expectComment(n, "landed on main")
+	}
+}
+
+// #3 of 4 breaks CI. The batch of four fails, is retested in halves, and
+// the half with #3 in halves again, until #3 fails alone and is removed with
+// the failing check linked. The rest land.
+func TestAFailingPullRequestIsFoundByBisectionAndTheRestLand(t *testing.T) {
+	w := newWorld(t, "")
+	for n := 1; n <= 4; n++ {
+		content := file(fmt.Sprintf("f%d.txt", n))
+		if n == 3 {
+			content = map[string]string{"f3.txt": Broken}
+		}
+		w.openPullRequest(n, content, label)
+	}
+	w.settle(10)
+	if got := w.landed(); !slices.Equal(got, []int{1, 2, 4}) {
+		t.Fatalf("landed = %v", got)
+	}
+	w.expectComment(3, "removed from the queue: "+string(domain.EvictedFailedAlone)+" (failed: [check](https://github.com/o/r/actions/runs/")
+	if labels := w.gh.PullRequests[3].Labels; len(labels) != 0 {
+		t.Fatalf("#3 kept its labels: %v", labels)
+	}
+	if status := w.gh.StatusOf(w.gh.PullRequests[3].Head); status == nil || status.State != "failure" {
+		t.Fatalf("#3's merge-queue status = %+v", status)
+	}
+}
+
+func TestAPullRequestLeavesTheQueueWithItsReason(t *testing.T) {
+	cases := map[string]struct {
+		act    func(w *world, pullRequest *fakegithub.PullRequest)
+		reason domain.DepartureReason
+		// keepsLabel: the queue leaves the labels alone (a person removed
+		// them, or the pull request is closed).
+		keepsLabel bool
+	}{
+		"closed":     {func(w *world, pullRequest *fakegithub.PullRequest) { pullRequest.State = "CLOSED" }, domain.WithdrawnClosed, true},
+		"unlabelled": {func(w *world, pullRequest *fakegithub.PullRequest) { pullRequest.Labels = nil }, domain.WithdrawnUnlabelled, true},
+		"pushed": {func(w *world, pullRequest *fakegithub.PullRequest) {
+			pullRequest.Head = w.remote.PullRequest(pullRequest.Number, pullRequest.Head, file("more.txt"))
+			w.gh.Pass(pullRequest.Head, ci)
+		}, domain.WithdrawnNewPush, false},
+		"draft":      {func(w *world, pullRequest *fakegithub.PullRequest) { pullRequest.Draft = true }, domain.WithdrawnDraft, false},
+		"retargeted": {func(w *world, pullRequest *fakegithub.PullRequest) { pullRequest.Base = "release" }, domain.WithdrawnRetargeted, false},
+		"red":        {func(w *world, pullRequest *fakegithub.PullRequest) { w.gh.SetCheck(pullRequest.Head, ci, "failure") }, domain.EvictedOwnChecksFailed, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "")
+			pullRequest := w.openPullRequest(1, file("a.txt"), label)
+			w.reconcileOK()
+			if w.state().Entries[1] == nil {
+				t.Fatal("#1 was not queued")
+			}
+			tc.act(w, pullRequest)
+			w.reconcileOK()
+			w.invariants()
+			if w.state().Entries[1] != nil || len(w.state().Batches) != 0 {
+				t.Fatalf("#1 is still queued: %+v", w.state())
+			}
+			w.expectComment(1, "removed from the queue: "+tc.reason.Text())
+			if hasLabel := slices.Contains(pullRequest.Labels, label); hasLabel && !tc.keepsLabel {
+				t.Fatal("the queue label was left on a pull request the queue removed")
+			}
+			if w.gh.Ref("merge-queue/batch-1") != "" {
+				t.Fatal("the batch the pull request left was not deleted")
+			}
+		})
+	}
+}
+
+func TestPullRequestsTheBatchCannotHoldAreRemovedAndTheRestLand(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, map[string]string{"shared.txt": "one\n"}, label)
+	w.openPullRequest(2, map[string]string{"shared.txt": "two\n"}, label)
+	w.openPullRequest(3, map[string]string{".github/workflows/x.yml": "on: push\n"}, label)
+	w.openPullRequest(4, file("d.txt"), label)
+	w.settle(5)
+	if got := w.landed(); !slices.Equal(got, []int{1, 4}) {
+		t.Fatalf("landed = %v", got)
+	}
+	w.expectComment(2, "removed from the queue: "+string(domain.EvictedConflict)+
+		" (conflicts with pull requests ahead of it in this batch in shared.txt)")
+	w.expectComment(3, "removed from the queue: "+string(domain.EvictedWorkflowChange)+" (.github/workflows/x.yml)")
+}
+
+func TestAPullRequestWithFailingOwnChecksIsRefusedEntry(t *testing.T) {
+	w := newWorld(t, "")
+	pullRequest := w.openPullRequest(1, file("a.txt"))
+	w.gh.SetCheck(pullRequest.Head, ci, "failure")
+	pullRequest.Labels = []string{label}
+	w.reconcileOK()
+	w.expectComment(1, "removed from the queue: "+string(domain.EvictedOwnChecksFailed))
+	if len(pullRequest.Labels) != 0 || len(w.state().Entries) != 0 {
+		t.Fatalf("labels = %v, state = %+v", pullRequest.Labels, w.state())
+	}
+}
+
+func TestAPullRequestWaitsForItsOwnChecksBeforeJoiningABatch(t *testing.T) {
+	w := newWorld(t, "")
+	pullRequest := w.openPullRequest(1, file("a.txt"))
+	w.gh.Checks[pullRequest.Head] = nil
+	w.gh.SetCheck(pullRequest.Head, ci, "pending")
+	pullRequest.Labels = []string{label}
+	w.reconcileOK()
+	if state := w.state(); state.Entries[1] == nil || len(state.Batches) != 0 {
+		t.Fatalf("state = %+v", state)
+	}
+	w.expectComment(1, "this PR's own checks are waiting on: check")
+	w.gh.Pass(pullRequest.Head, ci)
+	w.settle(4)
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("landed = %v", got)
+	}
+}
+
+func TestTheBaseMovingOutsideTheQueueRebuildsTheBatchOnTheNewBase(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	first := w.batch(0)
+	moved := w.remote.Advance(file("outside.txt"))
+	w.gh.Push("main", moved)
+	w.gh.Pass(string(first.Candidate), ci)
+	w.reconcileOK()
+	rebuilt := w.batch(0)
+	if rebuilt.ID == first.ID || string(rebuilt.BatchBase) != moved {
+		t.Fatalf("rebuilt = %+v, want a new batch on %s", rebuilt, moved[:7])
+	}
+	if w.gh.Ref(string(first.Branch)) != "" {
+		t.Fatal("the stale batch's branch was not deleted")
+	}
+	w.settle(3)
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("landed = %v", got)
+	}
+}
+
+func TestACancelledAttemptIsRerunRatherThanWaitedOn(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	batch := w.batch(0)
+	w.gh.SetCheck(string(batch.Candidate), ci, "cancelled")
+	w.reconcileOK()
+	w.reconcileOK()
+	if len(w.gh.Reruns) != 1 {
+		t.Fatalf("reruns = %v, want one rerun of the cancelled run", w.gh.Reruns)
+	}
+	if !strings.Contains(w.output, "") || w.batch(0).ID != batch.ID {
+		t.Fatalf("the batch was not kept while its rerun runs: %+v", w.state())
+	}
+	w.settle(3)
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("landed = %v", got)
+	}
+}
+
+func TestABatchCancelledAgainAndAgainIsRebuilt(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	first := w.batch(0)
+	w.gh.SetCheck(string(first.Candidate), ci, "cancelled")
+	for range 3 {
+		w.reconcileOK()
+		w.gh.Complete(string(first.Candidate), ci, "cancelled")
+	}
+	w.reconcileOK()
+	if !strings.Contains(w.output, "check was cancelled") {
+		t.Fatalf("the reconcile did not say why the batch was abandoned:\n%s", w.output)
+	}
+	if len(w.gh.Reruns) != 3 {
+		t.Fatalf("reruns = %v, want %d before rebuilding", w.gh.Reruns, 3)
+	}
+}
+
+func TestACancelledCheckFromOutsideActionsAbandonsTheBatch(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	first := w.batch(0)
+	w.gh.SetCheck(string(first.Candidate), ci, "cancelled")
+	checks := w.gh.Checks[string(first.Candidate)]
+	checks[len(checks)-1].DetailsURL = "https://ci.example/build/1"
+	w.reconcileOK()
+	if len(w.state().Batches) > 0 && w.batch(0).ID == first.ID {
+		t.Fatal("the batch is still waited on")
+	}
+	if !strings.Contains(w.output, "check was cancelled") {
+		t.Fatalf("output:\n%s", w.output)
+	}
+}
+
+// A second batch builds on the first while it is in flight, and lands right
+// after it. When the first fails, the second is abandoned with it and rebuilt.
+func TestABatchBuiltOnABatchInFlightLandsInOrderOrIsRebuilt(t *testing.T) {
+	t.Run("both pass", func(t *testing.T) {
+		w := newWorld(t, "")
+		w.openPullRequest(1, file("a.txt"), label)
+		w.reconcileOK()
+		w.openPullRequest(2, file("b.txt"), label)
+		w.reconcileOK()
+		first, second := w.batch(0), w.batch(1)
+		if string(second.BatchBase) != string(first.Candidate) {
+			t.Fatalf("the second batch is on %s, not the first batch's head", string(second.BatchBase)[:7])
+		}
+		w.ci()
+		w.reconcileOK()
+		if got := w.landed(); !slices.Equal(got, []int{1, 2}) {
+			t.Fatalf("landed = %v", got)
+		}
+		if !slices.Equal(w.gh.Landings, []string{string(first.Candidate), string(second.Candidate)}) {
+			t.Fatal("the batches did not land in order")
+		}
+	})
+	t.Run("the first fails", func(t *testing.T) {
+		w := newWorld(t, "")
+		w.openPullRequest(1, map[string]string{"a.txt": Broken}, label)
+		w.reconcileOK()
+		w.openPullRequest(2, file("b.txt"), label)
+		w.reconcileOK()
+		second := w.batch(1)
+		w.ci()
+		w.reconcileOK()
+		if state := w.state(); state.Entries[1] != nil || state.BatchHolding(2) == nil || state.BatchHolding(2).ID == second.ID {
+			t.Fatalf("state = %+v", state)
+		}
+		w.settle(4)
+		if got := w.landed(); !slices.Equal(got, []int{2}) {
+			t.Fatalf("landed = %v", got)
+		}
+	})
+}
+
+func TestTheHotfixLabelGoesFirst(t *testing.T) {
+	w := newWorld(t, "[capacity]\nmax_batch_size = 1\nmax_batch_size_reason = \"one at a time, to see the order\"\n"+
+		"concurrent_batches = 1\nconcurrent_batches_reason = \"the same\"\n")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.openPullRequest(2, file("b.txt"), label)
+	w.openPullRequest(3, file("c.txt"), "ready-to-merge:hotfix")
+	w.settle(10)
+	if got := w.landed(); !slices.Equal(got, []int{3, 1, 2}) {
+		t.Fatalf("landed = %v", got)
+	}
+}
+
+func TestQueuedPullRequestsHaveAutoMergeTurnedOff(t *testing.T) {
+	w := newWorld(t, "")
+	pullRequest := w.openPullRequest(1, file("a.txt"), label)
+	pullRequest.AutoMerge = true
+	w.reconcileOK()
+	if pullRequest.AutoMerge {
+		t.Fatal("auto-merge is still on for a queued pull request")
+	}
+}
+
+func TestAHeadBranchIsDeletedUnlessAnotherPullRequestTargetsItOrItIsAFork(t *testing.T) {
+	w := newWorld(t, "")
+	own := w.openPullRequest(1, file("a.txt"), label)
+	fork := w.openPullRequest(2, file("b.txt"), label)
+	fork.HeadRepo = "someone/r"
+	stacked := w.openPullRequest(3, file("c.txt"), label)
+	w.gh.AddPullRequest(&fakegithub.PullRequest{Number: 4, Head: stacked.Head, Base: stacked.HeadRef, HeadRef: "on-top"})
+	w.settle(4)
+	if w.gh.Ref(own.HeadRef) != "" {
+		t.Fatal("the landed pull request's branch was kept")
+	}
+	if w.gh.Ref(stacked.HeadRef) == "" || w.gh.PullRequests[4].State != "OPEN" {
+		t.Fatal("deleting a branch another pull request targets closed that pull request")
+	}
+}
+
+func TestWorkflowsThatMustRunAfterALandingAreDispatched(t *testing.T) {
+	w := newWorld(t, "")
+	w.config.AfterLandingWorkflows = []string{"build.yml"}
+	w.openPullRequest(1, file("a.txt"), label)
+	w.settle(3)
+	if !slices.Equal(w.gh.Dispatches, []string{"build.yml@main"}) {
+		t.Fatalf("dispatches = %v", w.gh.Dispatches)
+	}
+}
+
+func TestWithoutAPullRequestTokenTheReconcileSaysWhoMustOpenTheBatchPullRequest(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	ctx := w.executor(false)
+	ctx.CanOpenPullRequests = false
+	var out strings.Builder
+	if failed := ctx.ReconcileAndReport(context.Background(), &out, &out); failed {
+		t.Fatal(out.String())
+	}
+	if !strings.Contains(out.String(), "Waiting: merge-queue/batch-1 needs a batch pull request into the base") ||
+		w.gh.BatchPullRequest("merge-queue/batch-1") != nil {
+		t.Fatalf("output:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "## Merge queue") {
+		t.Fatalf("no job summary:\n%s", out.String())
+	}
+}
+
+func TestABatchBuildThatFailsKeepsItsPullRequestsQueuedAndSaysSo(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	ctx := w.executor(false)
+	ctx.Git.(*gitrepo.Repository).Remote = "nowhere"
+	var out strings.Builder
+	if failed := ctx.ReconcileAndReport(context.Background(), &out, nil); !failed {
+		t.Fatal("a reconcile whose batch could not be built did not fail")
+	}
+	if !strings.Contains(out.String(), "Error: batch 1:") || w.state().Entries[1] == nil {
+		t.Fatalf("output:\n%s\nstate = %+v", out.String(), w.state())
+	}
+	w.settle(3)
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("landed = %v", got)
+	}
+}
+
+func TestAReconcileThatLostTheStateRaceLeavesItToTheNext(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	w.openPullRequest(2, file("b.txt"), label)
+	// Another reconcile writes the state while this one is part way through.
+	raced := false
+	w.gh.OnWrite = func(call fakegithub.Call) {
+		if raced || !strings.Contains(call.Path, "/statuses/") {
+			return
+		}
+		raced = true
+		other := &statestore.Branch{API: w.api("someone"), Branch: w.config.StateBranch, Path: w.config.StatePath}
+		state, version, err := other.Load(context.Background())
+		if err == nil {
+			_, err = other.Save(context.Background(), state, version, "another reconcile")
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if failed := w.reconcile(); failed || !raced {
+		t.Fatalf("failed = %v, raced = %v:\n%s", failed, raced, w.output)
+	}
+	w.gh.OnWrite = nil
+	w.ci()
+	w.settle(4)
+	if got := w.landed(); !slices.Equal(got, []int{1, 2}) {
+		t.Fatalf("landed = %v", got)
+	}
+}
+
+// A reconcile can stop after any write. Whichever write it was, the next
+// reconciles finish the work: everything lands once, and nothing is duplicated.
+func TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite(t *testing.T) {
+	scenario := func(w *world) {
+		w.openPullRequest(1, file("a.txt"), label)
+		w.openPullRequest(2, file("b.txt"), label)
+		w.reconcileOK()
+		w.openPullRequest(3, file("c.txt"), label)
+		w.ci()
+	}
+	// The reference: how many writes the next reconcile makes when nothing fails.
+	reference := newWorld(t, "")
+	scenario(reference)
+	before := len(reference.gh.Writes())
+	reference.reconcileOK()
+	writes := len(reference.gh.Writes()) - before
+	if writes < 8 {
+		t.Fatalf("the reference reconcile made only %d writes", writes)
+	}
+	for k := range writes {
+		t.Run(fmt.Sprintf("stops after write %d", k), func(t *testing.T) {
+			w := newWorld(t, "")
+			scenario(w)
+			made := 0
+			w.gh.Fault = func(call fakegithub.Call, _ int) int {
+				if made >= k {
+					return 500
+				}
+				if call.Write() {
+					made++
+				}
+				return 0
+			}
+			w.reconcile()
+			w.gh.Fault = nil
+			w.invariants()
+			w.settle(6)
+			if got := w.landed(); !slices.Equal(got, []int{1, 2, 3}) {
+				t.Fatalf("landed = %v", got)
+			}
+			if branches := w.batchBranches(); len(branches) != 0 {
+				t.Fatalf("batch branches left behind: %v", branches)
+			}
+		})
+	}
+}
+
+func (w *world) batchBranches() []string {
+	var out []string
+	for _, pullRequest := range w.gh.PullRequests {
+		if pullRequest.Batch && w.gh.Ref(pullRequest.HeadRef) != "" {
+			out = append(out, pullRequest.HeadRef)
+		}
+	}
+	return out
+}

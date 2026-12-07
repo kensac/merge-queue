@@ -17,11 +17,12 @@ import (
 	"time"
 
 	"github.com/kensac/merge-queue/internal/config"
-	"github.com/kensac/merge-queue/internal/github"
-	"github.com/kensac/merge-queue/internal/gitops"
-	"github.com/kensac/merge-queue/internal/runner"
-	"github.com/kensac/merge-queue/internal/setup"
-	"github.com/kensac/merge-queue/internal/store"
+	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/internal/executor"
+	"github.com/kensac/merge-queue/internal/githubapi"
+	"github.com/kensac/merge-queue/internal/gitrepo"
+	"github.com/kensac/merge-queue/internal/setupcheck"
+	"github.com/kensac/merge-queue/internal/statestore"
 )
 
 // Env is what the command line reads from its process; tests replace it.
@@ -32,13 +33,13 @@ type Env struct {
 	Version string
 	// Dir is the working directory; "" is the process's.
 	Dir   string
-	Clock runner.Clock
+	Clock executor.Clock
 }
 
 const usage = `usage: merge-queue <action> [flags]
 
 actions:
-  run          one reconcile run
+  run          reconcile once
   event        reconcile for an Actions event
   command      apply the /queue command in an issue_comment event
   check-setup  check the calling repository's wiring
@@ -112,7 +113,7 @@ func Main(ctx context.Context, args []string, env Env) int {
 		}
 	}
 	if env.Clock == nil {
-		env.Clock = runner.RealClock{}
+		env.Clock = executor.WallClock{}
 	}
 	switch o.action {
 	case "version":
@@ -121,32 +122,32 @@ func Main(ctx context.Context, args []string, env Env) int {
 	case "check-setup":
 		return checkSetup(o, env)
 	}
-	run, err := buildContext(ctx, o, env)
+	built, err := build(o, env)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "Error: %v\n", err)
 		return 1
 	}
 	eventName := env.Getenv("GITHUB_EVENT_NAME")
 	if o.action == "command" {
-		return command(ctx, run, env, eventName)
+		return command(ctx, built, env, eventName)
 	}
 	if o.action == "event" && eventName == "issue_comment" {
 		slog.Warn("comment commands are applied by `command` in a job outside the queue's " +
-			"concurrency group; this run only reconciles")
+			"concurrency group; this invocation only reconciles")
 	}
-	return reconcile(ctx, o, env, run)
+	return reconcile(ctx, o, env, built)
 }
 
-func reconcile(ctx context.Context, o options, env Env, run *runner.Context) int {
+func reconcile(ctx context.Context, o options, env Env, built *built) int {
 	summary, closeSummary := summaryWriter(env)
 	defer closeSummary()
-	failed := runner.RunOnce(ctx, run, env.Stdout, summary)
+	failed := built.executor.ReconcileAndReport(ctx, env.Stdout, summary)
 	if o.watchMinutes == 0 || o.dryRun {
 		return code(failed)
 	}
 	deadline := env.Clock.Now().Add(time.Duration(o.watchMinutes * float64(time.Minute)))
 	for {
-		inFlight, err := runner.InFlight(ctx, run)
+		inFlight, err := built.executor.BatchInFlight(ctx)
 		if err != nil {
 			slog.Error("reading the state", "error", err)
 			return 1
@@ -154,26 +155,26 @@ func reconcile(ctx context.Context, o options, env Env, run *runner.Context) int
 		if !inFlight || !env.Clock.Now().Before(deadline) {
 			break
 		}
-		if err := runner.WaitForFirstBatch(ctx, run, env.Clock, deadline); err != nil {
-			slog.Error("watching the batch", "error", err)
+		if err := built.executor.WaitForFirstBatchVerdict(ctx, deadline); err != nil {
+			slog.Error("watching the first batch", "error", err)
 			return 1
 		}
-		if run, err = buildContext(ctx, o, env); err != nil {
+		if built, err = build(o, env); err != nil {
 			slog.Error("starting the next reconcile", "error", err)
 			return 1
 		}
-		failed = runner.RunOnce(ctx, run, env.Stdout, summary) || failed
+		failed = built.executor.ReconcileAndReport(ctx, env.Stdout, summary) || failed
 	}
-	inFlight, err := runner.InFlight(ctx, run)
+	inFlight, err := built.executor.BatchInFlight(ctx)
 	if err != nil {
 		slog.Error("reading the state", "error", err)
 		return 1
 	}
-	if inFlight && run.Repo.MayLand {
-		// Hand the watch to a fresh run before this job's timeout, so the
-		// queue never depends on the schedule firing.
-		if err := runner.Dispatch(ctx, run, workflowName(env)); err != nil {
-			slog.Error("handing over to the next run", "error", err)
+	if inFlight && built.executor.MayLand {
+		// Hand the watch to a fresh reconcile before this job's timeout, so
+		// the queue never depends on the schedule firing.
+		if err := built.executor.DispatchReconcile(ctx, workflowName(env)); err != nil {
+			slog.Error("handing over to the next reconcile", "error", err)
 			return 1
 		}
 	}
@@ -200,7 +201,7 @@ func summaryWriter(env Env) (io.Writer, func()) {
 	return file, func() { _ = file.Close() }
 }
 
-func command(ctx context.Context, run *runner.Context, env Env, eventName string) int {
+func command(ctx context.Context, built *built, env Env, eventName string) int {
 	if eventName != "issue_comment" {
 		slog.Error("command handles issue_comment events", "event", eventName)
 		return 1
@@ -210,12 +211,13 @@ func command(ctx context.Context, run *runner.Context, env Env, eventName string
 		slog.Error("reading the event", "error", err)
 		return 1
 	}
-	var event runner.CommentEvent
+	var event executor.CommentEvent
 	if err := json.Unmarshal(data, &event); err != nil {
 		slog.Error("reading the event", "error", err)
 		return 1
 	}
-	if err := runner.HandleCommand(ctx, run, event, workflowName(env)); err != nil {
+	err = built.executor.ApplyCommentCommand(ctx, event, built.config.CommandAssociations, workflowName(env))
+	if err != nil {
 		slog.Error("applying the command", "error", err)
 		return 1
 	}
@@ -231,7 +233,7 @@ func workflowName(env Env) string {
 }
 
 func calling(env Env) string {
-	return setup.CallingWorkflowFrom(env.Dir, env.Getenv("GITHUB_WORKFLOW_REF"))
+	return setupcheck.CallingWorkflowFrom(env.Dir, env.Getenv("GITHUB_WORKFLOW_REF"))
 }
 
 func checkSetup(o options, env Env) int {
@@ -244,14 +246,21 @@ func checkSetup(o options, env Env) int {
 		fmt.Fprintf(env.Stdout, "Error: %s: %v\n", o.config, err)
 		return 1
 	}
-	found := setup.Problems(env.Dir, &c, calling(env))
+	found := setupcheck.Problems(env.Dir, &c, calling(env))
 	for _, line := range found {
 		fmt.Fprintf(env.Stdout, "Error: %s\n", line)
 	}
 	return code(len(found) > 0)
 }
 
-func buildContext(ctx context.Context, o options, env Env) (*runner.Context, error) {
+// built is an executor and the configuration it was built from.
+type built struct {
+	executor *executor.Executor
+	config   *config.Config
+}
+
+func build(o options, env Env) (*built, error) {
+	ctx := context.Background()
 	path := o.config
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(env.Dir, path)
@@ -269,7 +278,7 @@ func buildContext(ctx context.Context, o options, env Env) (*runner.Context, err
 		return nil, err
 	}
 	apiURL := env.Getenv("GITHUB_API_URL")
-	api := github.New(token, repository, apiURL)
+	client := githubapi.New(token, repository, apiURL)
 	onActions := env.Getenv("GITHUB_ACTIONS") == "true"
 	// MERGE_QUEUE_TOKEN opens batch pull requests and nothing else: its
 	// events start workflows, which the workflow token's do not. It has no
@@ -277,15 +286,12 @@ func buildContext(ctx context.Context, o options, env Env) (*runner.Context, err
 	// every push and every landing is the workflow token's. Off Actions the
 	// token is a person's, which opens pull requests and pushes, and never
 	// lands.
-	prToken := env.Getenv("MERGE_QUEUE_TOKEN")
-	prAPI := api
-	if prToken != "" {
-		prAPI = github.New(prToken, repository, apiURL)
+	pullRequestToken := env.Getenv("MERGE_QUEUE_TOKEN")
+	pullRequestClient := client
+	if pullRequestToken != "" {
+		pullRequestClient = githubapi.New(pullRequestToken, repository, apiURL)
 	}
-	repo := runner.NewRepo(api, prAPI, &c, o.dryRun)
-	repo.CanOpenPullRequests = prToken != "" || !onActions
-	repo.MayLand = onActions
-	repo.AssumeLabelled = map[int]bool{}
+	assumeLabelled := map[domain.PullRequestNumber]bool{}
 	for part := range strings.SplitSeq(o.assumeLabelled, ",") {
 		if part = strings.TrimSpace(part); part == "" {
 			continue
@@ -294,17 +300,33 @@ func buildContext(ctx context.Context, o options, env Env) (*runner.Context, err
 		if err != nil {
 			return nil, fmt.Errorf("--assume-labelled: %q is not a pull request number", part)
 		}
-		repo.AssumeLabelled[number] = true
+		assumeLabelled[domain.PullRequestNumber(number)] = true
 	}
-	return &runner.Context{
-		Config:                 &c,
-		Repo:                   repo,
-		Store:                  &store.Branch{API: api, Branch: c.StateBranch, Path: c.StatePath},
-		Git:                    gitops.New(ctx, env.Dir),
-		CanPushWorkflows:       !onActions,
-		PushesTriggerWorkflows: !onActions,
-		Now:                    env.Clock.Now,
-	}, nil
+	// A person's token starts workflows with its pushes, so nothing needs
+	// dispatching after a landing; the workflow token's start none.
+	c.LandingStartsWorkflows = !onActions
+	planner, err := domain.NewPlanner(c.Settings)
+	if err != nil {
+		return nil, err
+	}
+	return &built{config: &c, executor: &executor.Executor{
+		Planner: planner,
+		GitHub: &githubapi.Repository{
+			Client: client, PullRequestClient: pullRequestClient,
+			Settings: githubapi.RepositorySettings{
+				Base: c.Base, QueueLabels: c.QueueLabels(), BatchBranchPrefix: c.BatchBranchPrefix,
+				RequirementSources: c.RequirementSources, FallbackRequirements: c.FallbackRequirements,
+				CheckWorkflows: c.CheckWorkflows, RunnerConcurrency: c.RunnerConcurrency,
+				ConcurrentBatches: c.ConcurrentBatches, AssumeLabelled: assumeLabelled,
+			},
+		},
+		Git:                 gitrepo.New(env.Dir, !onActions),
+		Store:               &statestore.Branch{API: client, Branch: c.StateBranch, Path: c.StatePath},
+		Clock:               env.Clock,
+		DryRun:              o.dryRun,
+		MayLand:             onActions,
+		CanOpenPullRequests: pullRequestToken != "" || !onActions,
+	}}, nil
 }
 
 func tokenOf(ctx context.Context, env Env) (string, error) {
