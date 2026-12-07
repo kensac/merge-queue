@@ -9,6 +9,11 @@
 # (a branch, or a commit after the release) it prints build=true, and the
 # action builds the binary from this checkout instead.
 #
+# Its `version` output is the release's version when this checkout is that
+# release's source, and "dev" otherwise: a build of exactly a release's
+# source is that release, as when the download is not yet published or
+# fails.
+#
 # Inputs: ACTION_PATH (this checkout), RUNNER_OS, RUNNER_ARCH, RUNNER_TEMP,
 # RELEASE_REPOSITORY (owner/name the releases live in), GITHUB_OUTPUT.
 set -euo pipefail
@@ -19,6 +24,7 @@ mkdir -p "$out"
 exe=merge-queue
 if [ "$RUNNER_OS" = Windows ]; then exe=merge-queue.exe; fi
 echo "bin=$out/$exe" >> "$GITHUB_OUTPUT"
+echo "version=dev" >> "$GITHUB_OUTPUT"
 
 build() {
   echo "$1; building from source"
@@ -30,6 +36,7 @@ build() {
 version=$(cat release/VERSION)
 [ "$(scripts/source-digest.sh)" = "$(cat release/source.sha256)" ] ||
   build "This checkout's source differs from $version's"
+echo "version=$version" >> "$GITHUB_OUTPUT"
 
 case "$RUNNER_OS" in
   Linux) os=linux ;;

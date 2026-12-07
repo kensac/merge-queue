@@ -40,6 +40,8 @@ release:
   # Published by the workflow once the checksums match the committed ones.
   draft: true
   replace_existing_draft: true
+  # A tag with a suffix (v2.0.0-rc.1) is a pre-release.
+  prerelease: auto
 
 changelog:
   disable: true
