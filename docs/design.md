@@ -87,6 +87,24 @@ branch protection counts checks only from pull request workflow runs.
 tested while that batch is still testing. Landing the first moves the base
 head to exactly the second's batch base, so the second can land right after.
 
+**Composition.** Which ready entries the next batch is formed from, and
+why: every batch records a sentence saying why it holds what it holds ("the
+first 2 ready entries: max_batch_size is 2", "#7 alone: it carries
+merge-queue:isolate"), shown in its formed event and its batch pull request.
+In order:
+
+- An **isolated entry** (`[batching] isolate_label`, or a changed file
+  matching `[batching] isolate_paths`, where `**` spans directories) is tested
+  in a batch of its own, and no batch reaches past it.
+- The formation chooses within the **size limit**: `[capacity]
+  max_batch_size`, tightened by the **adaptive size** when `[batching]
+  adaptive` is on, and by an entry's own limit after a failed batch
+  (bisection). The adaptive size halves after a failed batch and grows by one
+  after each landing, until max_batch_size bounds instead.
+- A batch that could still grow is **held** until its oldest entry has
+  waited `[batching] wait`, so later entries share its CI run. A hotfix is
+  never held.
+
 **Capacity.** How many batches may be testing at once. Measured each
 reconcile from `[capacity] runner_concurrency` and the jobs one batch's CI
 takes, unless `[capacity] concurrent_batches` sets it.

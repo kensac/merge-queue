@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -91,6 +93,7 @@ var known = map[string][]string{
 	},
 	"checks":    {"sources", "fallback", "workflows", "after_land_dispatch"},
 	"admission": {"reject_patterns"},
+	"batching":  {"wait", "wait_reason", "adaptive", "isolate_label", "isolate_paths"},
 }
 
 // Load reads and checks the configuration file.
@@ -144,6 +147,7 @@ func Parse(data map[string]any) (Config, error) {
 	}
 	c := Default()
 	queue, capacity, checks, admission := tables["queue"], tables["capacity"], tables["checks"], tables["admission"]
+	batching := tables["batching"]
 	var errs []error
 	collect := func(err error) {
 		if err != nil {
@@ -195,6 +199,7 @@ func Parse(data map[string]any) (Config, error) {
 	for _, name := range fallback {
 		c.FallbackRequirements = append(c.FallbackRequirements, domain.CheckName(name))
 	}
+	collect(parseBatching(batching, &c))
 	var patterns []string
 	collect(admission.strs("reject_patterns", &patterns))
 	for _, pattern := range patterns {
@@ -321,4 +326,43 @@ func quoteAll(items []string) string {
 		quoted[i] = fmt.Sprintf("%q", item)
 	}
 	return strings.Join(quoted, ", ")
+}
+
+// parseBatching reads [batching]: how batches wait for more entries, adapt
+// their size, and isolate pull requests.
+func parseBatching(batching table, c *Config) error {
+	var errs []error
+	collect := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	var wait string
+	collect(batching.str("wait", &wait))
+	if wait != "" {
+		collect(batching.reasonedInt("wait"))
+		duration, err := time.ParseDuration(wait)
+		switch {
+		case err != nil:
+			collect(errorf("[batching] wait: %q is not a duration like \"5m\"", wait))
+		case duration < 0 || duration > 24*time.Hour:
+			collect(errorf("[batching] wait: %s is not between 0 and 24h", wait))
+		default:
+			c.BatchWait = duration
+		}
+	}
+	collect(batching.boolean("adaptive", &c.AdaptiveBatchSize))
+	isolateLabel := string(c.IsolateLabel)
+	collect(batching.str("isolate_label", &isolateLabel))
+	c.IsolateLabel = domain.LabelName(isolateLabel)
+	collect(batching.strs("isolate_paths", &c.IsolatePaths))
+	for _, pattern := range c.IsolatePaths {
+		for _, segment := range strings.Split(pattern, "/") {
+			if _, err := path.Match(segment, ""); err != nil {
+				collect(errorf("[batching] isolate_paths: bad pattern %q: %v", pattern, err))
+				break
+			}
+		}
+	}
+	return errors.Join(errs...)
 }

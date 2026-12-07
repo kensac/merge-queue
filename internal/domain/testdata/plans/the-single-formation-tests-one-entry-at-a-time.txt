@@ -1,6 +1,6 @@
 events:
-  - formed batch 1 on base as b1: #1
-  - formed batch 2 on b1 as b2: #2
+  - formed batch 1 on base as b1: #1 (one entry at a time (formation single))
+  - formed batch 2 on b1 as b2: #2 (one entry at a time (formation single))
 actions:
   - build batch 1 on base from #1 and push it to merge-queue/batch-1 -> applied #1
   - build batch 2 on b1 from #2 and push it to merge-queue/batch-2 -> applied #2

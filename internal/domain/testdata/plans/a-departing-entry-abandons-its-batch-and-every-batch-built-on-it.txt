@@ -2,7 +2,7 @@ events:
   - abandoned batch 1: #1 left the queue
   - abandoned batch 2: #1 left the queue
   - withdrew #1: new commits were pushed after it was queued; label it again to requeue (queued at h1, now at h1new)
-  - formed batch 3 on base as b3: #2, #3
+  - formed batch 3 on base as b3: #2, #3 (both ready entries)
 actions:
   - delete branch merge-queue/batch-1 (batch 1 was abandoned)
   - delete branch merge-queue/batch-2 (batch 2 was abandoned)

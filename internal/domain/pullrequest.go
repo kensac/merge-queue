@@ -28,8 +28,11 @@ type PullRequest struct {
 	Checks     []Check
 	OwnVerdict Verdict
 	// NodeID is the GraphQL id, for turning off auto-merge.
-	NodeID    string
-	AutoMerge bool
+	NodeID string
+	// ChangedFiles are the paths the pull request changes, read only when
+	// [batching] isolate_paths needs them.
+	ChangedFiles []string
+	AutoMerge    bool
 }
 
 // HasLabel reports whether the pull request carries any of the labels.

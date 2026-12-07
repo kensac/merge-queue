@@ -1,6 +1,6 @@
 events:
   - evicted #2: it does not apply cleanly; rebase it onto main and label it again (conflicts with the base branch in a.py)
-  - formed batch 1 on base as b1: #1, #3
+  - formed batch 1 on base as b1: #1, #3 (all 3 ready entries)
 actions:
   - build batch 1 on base from #1, #2, #3 and push it to merge-queue/batch-1 -> applied #1, #3
   - write the status comment on #2: **Merge queue:** removed from the queue: it does not apply cleanly; rebase it onto main and label it again (conflicts with the base branch in a.py).

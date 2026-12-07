@@ -93,6 +93,7 @@ func (w *world) executor(dryRun bool) *executor.Executor {
 				RequirementSources: c.RequirementSources, FallbackRequirements: c.FallbackRequirements,
 				CheckWorkflows: c.CheckWorkflows, RunnerConcurrency: c.RunnerConcurrency,
 				ConcurrentBatches: c.ConcurrentBatches, AssumeLabelled: w.assumeLabelled,
+				ReadChangedFiles: len(c.IsolatePaths) > 0,
 			},
 		},
 		Git:                 gitrepo.New(w.remote.Clone, false),
@@ -266,6 +267,7 @@ func (w *world) invariants() {
 			seen[number] = true
 		}
 	}
+	w.isolatedEntriesAreAlone()
 	for _, number := range sortedPRs(w.gh) {
 		var status []string
 		for _, body := range w.gh.CommentsOn(number) {
@@ -320,4 +322,36 @@ func commandOutput(dir string, args ...string) (string, error) {
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	return string(out), err
+}
+
+// isolatedEntriesAreAlone checks that no batch holds an entry to isolate
+// with any other.
+func (w *world) isolatedEntriesAreAlone() {
+	w.t.Helper()
+	isolated := func(number domain.PullRequestNumber) bool {
+		pullRequest := w.gh.PullRequests[int(number)]
+		if pullRequest == nil {
+			return false
+		}
+		if w.config.IsolateLabel != "" && slices.Contains(pullRequest.Labels, string(w.config.IsolateLabel)) {
+			return true
+		}
+		if len(w.config.IsolatePaths) == 0 {
+			return false
+		}
+		changed, _ := commandOutput(w.remote.Bare, "diff", "--name-only", "main..."+pullRequest.Head)
+		for _, file := range strings.Fields(changed) {
+			for _, pattern := range w.config.IsolatePaths {
+				if domain.MatchPathGlob(pattern, file) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, batch := range w.state().Batches {
+		if len(batch.Entries) > 1 && slices.ContainsFunc(batch.Entries, isolated) {
+			w.t.Fatalf("batch %d holds an entry to isolate with others: %v", batch.ID, batch.Entries)
+		}
+	}
 }

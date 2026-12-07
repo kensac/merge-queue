@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kensac/merge-queue/internal/config"
+	"github.com/kensac/merge-queue/internal/domain"
 )
 
 const checksSection = "[checks]\nworkflows = [\"ci.yml\"]\n"
@@ -70,6 +72,11 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"toml":         {"[checks\n", "not valid TOML"},
 		"state branch": {checksSection + "[queue]\nstate_branch = \"merge-queue/batch-state\"\n", "batch branch"},
 		"not a table":  {"queue = 1\n" + checksSection, "[queue] must be a table"},
+		"landing":      {checksSection + "[queue]\nlanding = \"rebase\"\n", "unknown landing style"},
+		"wait reason":  {checksSection + "[batching]\nwait = \"5m\"\n", "wait needs wait_reason"},
+		"wait":         {checksSection + "[batching]\nwait = \"soon\"\nwait_reason = \"x\"\n", "not a duration"},
+		"long wait":    {checksSection + "[batching]\nwait = \"48h\"\nwait_reason = \"x\"\n", "between 0 and 24h"},
+		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -88,5 +95,25 @@ func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 	_, err := config.ParseTOML(checksSection + "[queue]\nbase = 1\nlabel = 2\n")
 	if err == nil || !strings.Contains(err.Error(), "base") || !strings.Contains(err.Error(), "label") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBatchingIsConfigured(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + `[queue]
+landing = "merge"
+[batching]
+wait = "3m"
+wait_reason = "CI takes 20 minutes; three more minutes often doubles a batch"
+adaptive = true
+isolate_label = "merge-queue:isolate"
+isolate_paths = ["db/migrations/**"]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LandingStyle != domain.MergeLanding || c.BatchWait != 3*time.Minute || !c.AdaptiveBatchSize ||
+		c.IsolateLabel != "merge-queue:isolate" || !slices.Equal(c.IsolatePaths, []string{"db/migrations/**"}) {
+		t.Fatalf("settings = %+v", c.Settings)
 	}
 }

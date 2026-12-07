@@ -1,5 +1,5 @@
 events:
-  - formed batch 1 on base as b1: #2
+  - formed batch 1 on base as b1: #2 (the first ready entry: #2 is retested in batches of at most 1 after its batch failed)
 actions:
   - build batch 1 on base from #2 and push it to merge-queue/batch-1 -> applied #2
   - open the pull request for merge-queue/batch-1

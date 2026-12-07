@@ -526,3 +526,24 @@ func TestARefusedPullRequestTokenSaysWhatToDo(t *testing.T) {
 		}
 	}
 }
+
+// A pull request changing an isolated path is tested in a batch of its own,
+// read from its changed files; the batch pull request says why.
+func TestAPullRequestChangingAnIsolatedPathIsTestedAlone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[batching]\nisolate_paths = [\"db/migrations/**\"]\n")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.openPullRequest(2, map[string]string{"db/migrations/001.sql": "create table t;\n"}, label)
+	w.openPullRequest(3, file("c.txt"), label)
+	w.reconcileOK()
+	if !strings.Contains(w.output, "formed batch 1 on") || !strings.Contains(w.output, ": #1 (the only ready entry before #2, which is tested alone: it changes db/migrations/001.sql, which matches db/migrations/**)") {
+		t.Fatalf("first batch:\n%s", w.output)
+	}
+	if body := w.gh.BatchPullRequest("merge-queue/batch-1").Body; !strings.Contains(body, "Why these pull requests: the only ready entry before #2") {
+		t.Fatalf("batch pull request body:\n%s", body)
+	}
+	w.settle(8)
+	if landed := w.landed(); !slices.Equal(landed, []int{1, 2, 3}) {
+		t.Fatalf("landed %v", landed)
+	}
+}

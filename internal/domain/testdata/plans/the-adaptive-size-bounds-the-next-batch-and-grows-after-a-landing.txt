@@ -1,0 +1,32 @@
+events:
+  - landed batch 1 (#1, #2)
+  - formed batch 2 on b1 as b2: #3, #4, #5 (all 3 ready entries)
+actions:
+  - fast-forward the base to b1 (batch 1) -> landed
+  - write the status comment on #1: **Merge queue:** landed on main as https://github.com/o/r/commit/c1 in batch 1 (with #1, #2).
+  - set merge-queue status success on h1: Landed in batch 1
+  - remove labels ready-to-merge from #1
+  - close #1
+  - delete #1's head branch branch-1
+  - write the status comment on #2: **Merge queue:** landed on main as https://github.com/o/r/commit/c2 in batch 1 (with #1, #2).
+  - set merge-queue status success on h2: Landed in batch 1
+  - remove labels ready-to-merge from #2
+  - close #2
+  - delete #2's head branch branch-2
+  - delete branch merge-queue/batch-1 (batch 1 landed)
+  - build batch 2 on b1 from #3, #4, #5 and push it to merge-queue/batch-2 -> applied #3, #4, #5
+  - open the pull request for merge-queue/batch-2
+  - dispatch deploy.yml on main
+  - write the status comment on #3: **Merge queue:** Testing in batch 2 (starting checks).
+  - set merge-queue status pending on h3: Testing in batch 2 (starting checks)
+  - write the status comment on #4: **Merge queue:** Testing in batch 2 (starting checks).
+  - set merge-queue status pending on h4: Testing in batch 2 (starting checks)
+  - write the status comment on #5: **Merge queue:** Testing in batch 2 (starting checks).
+  - set merge-queue status pending on h5: Testing in batch 2 (starting checks)
+state:
+  next batch: 3
+  adaptive size: 3
+  entry #3: queued head h3, priority 0, in batch 2
+  entry #4: queued head h4, priority 0, in batch 2
+  entry #5: queued head h5, priority 0, in batch 2
+  batch 2: #3, #4, #5 on b1, candidate b2

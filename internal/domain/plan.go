@@ -218,6 +218,11 @@ type (
 		Batch *Batch
 		Why   string
 	}
+	// BatchHeld is the next batch waiting for more entries ([batching] wait).
+	BatchHeld struct {
+		Entries []PullRequestNumber
+		Until   string
+	}
 	// BatchLanded is the base fast-forwarding to a batch's candidate commit.
 	BatchLanded struct{ Batch *Batch }
 	// AttemptStarted is a batch's cancelled checks being rerun.
@@ -246,8 +251,17 @@ func (e EntryDeparted) Describe() string {
 
 // Describe implements Event.
 func (e BatchFormed) Describe() string {
-	return fmt.Sprintf("formed batch %d on %s as %s: %s", e.Batch.ID, e.Batch.BatchBase.Short(),
+	described := fmt.Sprintf("formed batch %d on %s as %s: %s", e.Batch.ID, e.Batch.BatchBase.Short(),
 		e.Batch.Candidate.Short(), Numbers(e.Batch.Entries))
+	if e.Batch.Why != "" {
+		described += " (" + e.Batch.Why + ")"
+	}
+	return described
+}
+
+// Describe implements Event.
+func (e BatchHeld) Describe() string {
+	return fmt.Sprintf("held %s until %s for more entries ([batching] wait)", Numbers(e.Entries), e.Until)
 }
 
 // Describe implements Event.

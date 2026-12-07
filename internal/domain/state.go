@@ -48,6 +48,8 @@ type Batch struct {
 	// RerunChecks lists the cancelled checks whose workflow runs the queue
 	// asked to rerun, one new attempt each.
 	RerunChecks []CheckRunID `json:"reruns,omitempty"`
+	// Why says why the batch holds the entries it holds.
+	Why string `json:"why,omitempty"`
 }
 
 // Holds reports whether the batch holds the entry.
@@ -62,6 +64,8 @@ type State struct {
 	NextBatchID BatchID                      `json:"next_batch"`
 	Entries     map[PullRequestNumber]*Entry `json:"entries"`
 	Batches     []*Batch                     `json:"batches"`
+	// AdaptiveSize is the adaptive batch size bound, when one applies.
+	AdaptiveSize *int `json:"adaptive_size,omitempty"`
 }
 
 // NewState is an empty queue.

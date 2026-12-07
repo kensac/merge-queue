@@ -1,0 +1,23 @@
+events:
+  - abandoned batch 1: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - formed batch 2 on base as b2: #1, #2 (the first 2 ready entries: the adaptive size is 2)
+actions:
+  - delete branch merge-queue/batch-1 (batch 1 was abandoned)
+  - build batch 2 on base from #1, #2 and push it to merge-queue/batch-2 -> applied #1, #2
+  - open the pull request for merge-queue/batch-2
+  - write the status comment on #1: **Merge queue:** Testing in batch 2 (starting checks).
+  - set merge-queue status pending on h1: Testing in batch 2 (starting checks)
+  - write the status comment on #2: **Merge queue:** Testing in batch 2 (starting checks).
+  - set merge-queue status pending on h2: Testing in batch 2 (starting checks)
+  - write the status comment on #3: **Merge queue:** Queued, position 3 of 4.
+  - set merge-queue status pending on h3: Queued, position 3 of 4
+  - write the status comment on #4: **Merge queue:** Queued, position 4 of 4.
+  - set merge-queue status pending on h4: Queued, position 4 of 4
+state:
+  next batch: 3
+  adaptive size: 2
+  entry #1: queued head h1, priority 0, size limit 2, in batch 2
+  entry #2: queued head h2, priority 0, size limit 2, in batch 2
+  entry #3: queued head h3, priority 0, size limit 2
+  entry #4: queued head h4, priority 0, size limit 2
+  batch 2: #1, #2 on base, candidate b2

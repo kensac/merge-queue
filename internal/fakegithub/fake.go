@@ -493,6 +493,7 @@ var routes = []route{
 	r("GET", `/pulls`, (*Fake).listPulls),
 	r("POST", `/pulls`, (*Fake).createPull),
 	r("PATCH", `/pulls/(\d+)`, (*Fake).updatePull),
+	r("GET", `/pulls/(\d+)/files`, (*Fake).pullFiles),
 	r("POST", `/actions/workflows/([^/]+)/dispatches`, (*Fake).dispatch),
 	r("GET", `/actions/workflows/([^/]+)/runs`, (*Fake).workflowRuns),
 	r("GET", `/actions/runs/(\d+)/jobs`, (*Fake).jobs),
@@ -923,6 +924,23 @@ func (f *Fake) removeLabel(match []string, _ url.Values, _ []byte) answer {
 	}
 	pullRequest.Labels = slices.DeleteFunc(pullRequest.Labels, func(label string) bool { return label == match[2] })
 	return ok(pullRequest.Labels)
+}
+
+// pullFiles lists the files a pull request changes since it left its base.
+func (f *Fake) pullFiles(match []string, query url.Values, _ []byte) answer {
+	pullRequest := f.PullRequests[atoi(match[1])]
+	if pullRequest == nil {
+		return fail(404)
+	}
+	changed, err := f.git("diff", "--name-only", "refs/heads/"+pullRequest.Base+"..."+pullRequest.Head)
+	if err != nil {
+		return failed(500, err.Error())
+	}
+	var items []any
+	for _, name := range strings.Fields(changed) {
+		items = append(items, map[string]string{"filename": name})
+	}
+	return f.paginate("/repos/"+Repository+"/pulls/"+match[1]+"/files", query, items)
 }
 
 func (f *Fake) listComments(match []string, query url.Values, _ []byte) answer {
