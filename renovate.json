@@ -1,0 +1,24 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
+  "labels": ["dependencies"],
+  "pinDigests": true,
+  "minimumReleaseAge": "3 days",
+  "postUpdateOptions": ["gomodTidy"],
+  "packageRules": [
+    {
+      "description": "The queue this repository lands its changes through is pinned to a release of itself by commit (.github/workflows/merge-queue.yml). Each release bumps the pin, straight away and including pre-releases while the pin is one. The pull request changes a workflow, so it is merged by hand, not through the queue.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["kensac/merge-queue"],
+      "minimumReleaseAge": null,
+      "ignoreUnstable": false,
+      "labels": ["dependencies", "merge-queue-pin"]
+    },
+    {
+      "description": "Go modules and Actions other than the queue itself, grouped so each lands as one change.",
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin"],
+      "matchPackageNames": ["!kensac/merge-queue"],
+      "groupName": "non-major dependencies"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+# This repository lands its own changes through its own queue, pinned in
+# .github/workflows/merge-queue.yml to a release, never to the change being
+# tested: a broken change cannot break the queue that is landing it.
+# examples/merge-queue.toml says what each key means.
+
+[queue]
+base = "main"
+label = "ready-to-merge"
+hotfix_label = "ready-to-merge:hotfix"
+batch_branch_prefix = "merge-queue/batch-"
+state_branch = "merge-queue/state"
+ordering = "priority-fifo"
+formation = "greedy"
+hotfix_preempts = false
+delete_head_branch = true
+
+[capacity]
+runner_concurrency = 20
+runner_concurrency_reason = "GitHub-hosted runners for a public repository owned by a Free user account run at most 20 jobs at once"
+
+[checks]
+# The required checks are the main branch ruleset's, listed there by name:
+# protection decides what lands, and the queue reads the same list.
+sources = ["rulesets"]
+workflows = ["go.yml", "e2e.yml"]
