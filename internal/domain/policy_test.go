@@ -19,6 +19,7 @@ func entryNumbers(entries []*domain.Entry) []domain.PullRequestNumber {
 }
 
 func TestGreedyStopsAtTheTightestSizeLimitWithoutReordering(t *testing.T) {
+	t.Parallel()
 	entries := []*domain.Entry{
 		{PullRequest: 1, QueuedAt: "1"},
 		{PullRequest: 2, QueuedAt: "2", SizeLimit: limit(2)},
@@ -40,6 +41,7 @@ func TestGreedyStopsAtTheTightestSizeLimitWithoutReordering(t *testing.T) {
 }
 
 func TestPriorityThenFIFOOrdersByPriorityThenQueuedAt(t *testing.T) {
+	t.Parallel()
 	entries := []*domain.Entry{
 		{PullRequest: 1, QueuedAt: "3"}, {PullRequest: 2, QueuedAt: "1"}, {PullRequest: 3, QueuedAt: "2", Priority: 1},
 		{PullRequest: 4, QueuedAt: "1"},
@@ -54,6 +56,7 @@ func TestPriorityThenFIFOOrdersByPriorityThenQueuedAt(t *testing.T) {
 }
 
 func TestAnUnknownPolicyNamesTheKnownOnes(t *testing.T) {
+	t.Parallel()
 	if _, err := domain.FormationNamed("nope"); err == nil || !strings.Contains(err.Error(), "greedy, single") {
 		t.Fatalf("err = %v", err)
 	}

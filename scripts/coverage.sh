@@ -4,9 +4,9 @@
 #
 #   scripts/coverage.sh <profile>   report, and fail on a package below its floor
 #
-# The profile comes from `go test -coverpkg=./... -coverprofile=<profile>
-# ./...`, so a package counts the coverage every package's tests give it:
-# the adapters are tested mostly through the executor's scenarios, against
+# The profile is one or more concatenated profiles from `go test
+# -coverpkg=./... -coverprofile=<file>`, so a package counts the coverage
+# every package's tests give it: the adapters are tested mostly through the executor's scenarios, against
 # the fake GitHub, which is where they matter.
 set -eu
 profile=$1
@@ -22,7 +22,7 @@ awk -v floors="$floors" '
 			floor[field[1]] = field[2]
 		}
 	}
-	NR == 1 { next }
+	/^mode:/ { next }
 	{
 		# block: file:start,end statements count; a block is covered if any
 		# test binary covered it.

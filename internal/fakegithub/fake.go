@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/kensac/merge-queue/internal/testutil"
 )
 
 // Repository is the fake's repository name.
@@ -141,7 +143,10 @@ type Fake struct {
 
 	Calls  []Call
 	nextID int64
-	clock  int
+
+	ancestry map[string]bool
+	commits  map[string]bool
+	clock    int
 }
 
 // New starts a fake GitHub over the bare repository at bare.
@@ -203,20 +208,35 @@ func (f *Fake) gitInput(input string, args ...string) (string, error) {
 
 // Ref is what a branch points at, or "".
 func (f *Fake) Ref(branch string) string {
-	sha, err := f.git("rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
-	if err != nil {
-		return ""
-	}
-	return sha
+	return testutil.ReadRef(f.Bare, "refs/heads/"+branch)
 }
 
+// isAncestor and hasCommit remember their answers: commits never change, so
+// neither does whether one descends from another or exists once it does.
 func (f *Fake) isAncestor(ancestor, descendant string) bool {
+	key := ancestor + ".." + descendant
+	if known, ok := f.ancestry[key]; ok {
+		return known
+	}
 	_, err := f.git("merge-base", "--is-ancestor", ancestor, descendant)
+	if f.ancestry == nil {
+		f.ancestry = map[string]bool{}
+	}
+	f.ancestry[key] = err == nil
 	return err == nil
 }
 
 func (f *Fake) hasCommit(sha string) bool {
+	if f.commits[sha] {
+		return true
+	}
 	_, err := f.git("cat-file", "-e", sha+"^{commit}")
+	if err == nil {
+		if f.commits == nil {
+			f.commits = map[string]bool{}
+		}
+		f.commits[sha] = true
+	}
 	return err == nil
 }
 
@@ -243,7 +263,7 @@ func (f *Fake) AddPullRequest(pullRequest *PullRequest) *PullRequest {
 		pullRequest.Author = "someone"
 	}
 	if pullRequest.Head == "" {
-		pullRequest.Head, _ = f.git("rev-parse", fmt.Sprintf("refs/pull/%d/head", pullRequest.Number))
+		pullRequest.Head = testutil.ReadRef(f.Bare, fmt.Sprintf("refs/pull/%d/head", pullRequest.Number))
 	}
 	if pullRequest.HeadRepo == Repository {
 		_, _ = f.git("update-ref", "refs/heads/"+pullRequest.HeadRef, pullRequest.Head)
@@ -677,7 +697,7 @@ func (f *Fake) createRef(_ []string, _ url.Values, body []byte) answer {
 		SHA string `json:"sha"`
 	}
 	decode(body, &request)
-	if _, err := f.git("rev-parse", "--verify", "--quiet", request.Ref); err == nil {
+	if testutil.ReadRef(f.Bare, request.Ref) != "" {
 		return failed(422, "Reference already exists")
 	}
 	if _, err := f.git("update-ref", request.Ref, request.SHA); err != nil {

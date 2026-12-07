@@ -332,7 +332,8 @@ flowchart TB
   workflows, pushing, unlabelling, closing, moving the base and cancelling
   CI. The invariants are checked after every reconcile, and at the end every
   queued pull request either landed (and never one that breaks CI) or says
-  why it left.
+  why it left. Every change runs six fixed seeds on Linux; a nightly job (`long.yml`)
+  runs a hundred more from a different first seed each night.
 - **Stopping after any write** (`TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite`):
   the fake fails every request after the k-th write, for every k a
   reconcile makes; the next reconciles land everything exactly once and
@@ -348,9 +349,13 @@ flowchart TB
   worktree (`internal/gitrepo`), which runs no hooks and no code.
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and
   `domain.CombineRequirements` refuses to return one (unit tests).
-- **Fuzzing**: the configuration and comment-command parsers, in CI.
+- **Fuzzing**: the configuration and comment-command parsers. Every change
+  runs the seed corpus as tests; the nightly job fuzzes each for ten minutes.
 - **Coverage**: per-package floors in `scripts/coverage-floors.txt`, checked
   in CI against the coverage every test gives each package.
+- **Speed**: every test runs in parallel, each with its own fake GitHub and
+  git repositories (copied from one made per process). `cmd/testbudget`
+  fails CI when a package or test outgrows its budget and lists the slowest.
 
 ## Vocabulary in logs
 

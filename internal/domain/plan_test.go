@@ -465,8 +465,10 @@ var scenarios = map[string]func(f *fixture){
 }
 
 func TestPlans(t *testing.T) {
+	t.Parallel()
 	for name, setUp := range scenarios {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			setUp(f)
 			_, got := f.plan()
@@ -477,6 +479,7 @@ func TestPlans(t *testing.T) {
 
 // A status comment whose text is unchanged is not rewritten.
 func TestAnUnchangedStatusCommentIsNotRewritten(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.queued(1)
 	f.batch(&pending, 1)
@@ -496,6 +499,7 @@ func TestAnUnchangedStatusCommentIsNotRewritten(t *testing.T) {
 // #3 breaks the build. Each reconcile halves the batch it is in until it
 // fails alone and is evicted; everything else lands.
 func TestBisectionNarrowsToTheEntryThatFailsAlone(t *testing.T) {
+	t.Parallel()
 	setUp := newFixture(t)
 	setUp.queued(1, 2, 3, 4, 5, 6, 7, 8)
 	state, pullRequests := setUp.state, setUp.snapshot.PullRequests

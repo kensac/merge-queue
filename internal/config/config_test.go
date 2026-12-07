@@ -19,6 +19,7 @@ func root() string {
 }
 
 func TestTheExampleConfigurationLoads(t *testing.T) {
+	t.Parallel()
 	c, err := config.Load(filepath.Join(root(), "examples", "merge-queue.toml"))
 	if err != nil {
 		t.Fatal(err)
@@ -29,6 +30,7 @@ func TestTheExampleConfigurationLoads(t *testing.T) {
 }
 
 func TestTheSmallestConfigurationNamesItsCheckWorkflows(t *testing.T) {
+	t.Parallel()
 	c, err := config.ParseTOML(checksSection)
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +43,7 @@ func TestTheSmallestConfigurationNamesItsCheckWorkflows(t *testing.T) {
 }
 
 func TestABoundingNumberWithoutAReasonIsRefused(t *testing.T) {
+	t.Parallel()
 	_, err := config.ParseTOML(checksSection + "[capacity]\nmax_batch_size = 4\n")
 	if err == nil || !strings.Contains(err.Error(), "max_batch_size_reason") {
 		t.Fatalf("err = %v", err)
@@ -52,6 +55,7 @@ func TestABoundingNumberWithoutAReasonIsRefused(t *testing.T) {
 }
 
 func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct{ text, says string }{
 		"typo":        {checksSection + "[queue]\ntypo = 1\n", `unknown keys in [queue]: "typo"`},
 		"section":     {checksSection + "[nonsense]\n", `unknown sections: "nonsense"`},
@@ -69,6 +73,7 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			_, err := config.ParseTOML(tc.text)
 			var configError *config.Error
 			if !errors.As(err, &configError) || !strings.Contains(err.Error(), tc.says) {
@@ -79,6 +84,7 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 }
 
 func TestEveryProblemIsReportedAtOnce(t *testing.T) {
+	t.Parallel()
 	_, err := config.ParseTOML(checksSection + "[queue]\nbase = 1\nlabel = 2\n")
 	if err == nil || !strings.Contains(err.Error(), "base") || !strings.Contains(err.Error(), "label") {
 		t.Fatalf("err = %v", err)

@@ -25,6 +25,7 @@ func client(t *testing.T, handler http.HandlerFunc) (*githubapi.Client, *[]time.
 }
 
 func TestATransientFailureIsRetriedWithBackoff(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	c, waits := client(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -44,6 +45,7 @@ func TestATransientFailureIsRetriedWithBackoff(t *testing.T) {
 }
 
 func TestTheSecondaryRateLimitWaitsAsLongAsGitHubSays(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	c, waits := client(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -64,6 +66,7 @@ func TestTheSecondaryRateLimitWaitsAsLongAsGitHubSays(t *testing.T) {
 }
 
 func TestAClientErrorIsNotRetriedAndKeepsItsStatus(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -77,6 +80,7 @@ func TestAClientErrorIsNotRetriedAndKeepsItsStatus(t *testing.T) {
 }
 
 func TestPersistentFailureGivesUpAfterThreeAttempts(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(503) })
 	if err := c.Get(context.Background(), "/x", nil); githubapi.StatusOf(err) != 503 || calls != 3 {
@@ -85,6 +89,7 @@ func TestPersistentFailureGivesUpAfterThreeAttempts(t *testing.T) {
 }
 
 func TestPaginationFollowsTheLinkHeader(t *testing.T) {
+	t.Parallel()
 	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("page") == "" {
 			w.Header().Set("Link", fmt.Sprintf(`<%s/items?page=2&per_page=100>; rel="next", <x>; rel="last"`, "http://"+r.Host))
@@ -101,6 +106,7 @@ func TestPaginationFollowsTheLinkHeader(t *testing.T) {
 }
 
 func TestGraphQLErrorsAreErrors(t *testing.T) {
+	t.Parallel()
 	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, `{"data": null, "errors": [{"message": "bad"}]}`)
 	})
@@ -110,6 +116,7 @@ func TestGraphQLErrorsAreErrors(t *testing.T) {
 }
 
 func TestRequestsCarryTheTokenAndAPIVersion(t *testing.T) {
+	t.Parallel()
 	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer token" || r.Header.Get("X-GitHub-Api-Version") == "" {
 			w.WriteHeader(401)
@@ -124,6 +131,7 @@ func TestRequestsCarryTheTokenAndAPIVersion(t *testing.T) {
 }
 
 func TestProtectionPayloadsParseWithAndWithoutApps(t *testing.T) {
+	t.Parallel()
 	var withApps, withoutApps githubapi.ProtectionChecks
 	_ = json.Unmarshal([]byte(`{"contexts": ["a"], "checks": [{"context": "a", "app_id": 5}]}`), &withApps)
 	_ = json.Unmarshal([]byte(`{"contexts": ["a"]}`), &withoutApps)

@@ -64,6 +64,7 @@ func (w *world) main(c *clock, args ...string) (int, string) {
 }
 
 func TestAWatchLandsTheBatchItBuiltWithoutWaitingForTheSchedule(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"), label)
 	c := &clock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), sleep: w.ci}
@@ -83,6 +84,7 @@ func TestAWatchLandsTheBatchItBuiltWithoutWaitingForTheSchedule(t *testing.T) {
 }
 
 func TestAWatchThatRunsOutOfTimeHandsOverByDispatch(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"), label)
 	c := &clock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
@@ -99,6 +101,7 @@ func TestAWatchThatRunsOutOfTimeHandsOverByDispatch(t *testing.T) {
 }
 
 func TestADryRunFromTheCommandLinePlansWithoutWriting(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(1, file("a.txt"))
 	code, out := w.main(&clock{}, "run", "--dry-run", "--assume-labelled", "1")

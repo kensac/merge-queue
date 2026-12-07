@@ -13,6 +13,7 @@ import (
 // changes, so matching them byte for byte means switching implementations
 // rewrites no comment.
 func TestStatusCommentsMatchTheirGoldenText(t *testing.T) {
+	t.Parallel()
 	batch := &domain.Batch{ID: 4, Branch: "merge-queue/batch-4", BatchBase: domain.CommitSHA(strings.Repeat("a", 40)),
 		Candidate: domain.CommitSHA(strings.Repeat("b", 40)), Entries: []domain.PullRequestNumber{3, 9},
 		EntryCommits: map[domain.PullRequestNumber]domain.CommitSHA{
@@ -33,6 +34,7 @@ func TestStatusCommentsMatchTheirGoldenText(t *testing.T) {
 	}
 	for name, got := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			want, err := os.ReadFile("testdata/" + name)
 			if err != nil {
 				t.Fatal(err)
@@ -45,6 +47,7 @@ func TestStatusCommentsMatchTheirGoldenText(t *testing.T) {
 }
 
 func TestACommitStatusDescriptionKeeps140Characters(t *testing.T) {
+	t.Parallel()
 	got := domain.CommitStatusDescription(strings.Repeat("é", 200))
 	if len([]rune(got)) != 140 || !strings.HasSuffix(got, "...") {
 		t.Fatalf("description = %q", got)
@@ -57,6 +60,7 @@ func TestACommitStatusDescriptionKeeps140Characters(t *testing.T) {
 // Every departure reason reads as the end of "removed from the queue: ...",
 // and says whether the queue decided it.
 func TestEveryDepartureReasonHasTextAndAKind(t *testing.T) {
+	t.Parallel()
 	for _, reason := range domain.WithdrawalReasons {
 		if reason.Evicted() || reason.Text() == "" {
 			t.Errorf("withdrawal %q", reason)
