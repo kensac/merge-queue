@@ -37,6 +37,9 @@ type Settings struct {
 	// their own ([batching] isolate_label, isolate_paths).
 	IsolateLabel LabelName
 	IsolatePaths []string
+	// FailedCheckRetries is how many times a batch's failed checks are
+	// rerun before it is bisected or its entry evicted ([checks] retries).
+	FailedCheckRetries int
 	// LanePaths are [lanes] paths: lane names to globs of the files that put
 	// a pull request in them. LaneCommand, when set, decides instead.
 	LanePaths   map[string][]string

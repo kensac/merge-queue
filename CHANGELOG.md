@@ -12,6 +12,11 @@ top and become the release's notes.
 - `[queue] landing = "merge"`: each pull request lands with its own commits
   behind a merge commit, and GitHub shows it as merged. `"squash"`, the
   default, is v1's landing.
+- `[checks] retries`: a batch's failed Actions checks are rerun up to that
+  many times before it is bisected or its entry evicted; a check that then
+  passes is recorded as a flake in the state (the last 200).
+- A failed batch of several entries behind the first is bisected at once,
+  with the batches built on it, instead of when it reaches the front.
 - `[lanes]`: `paths` (lane names to globs) or `command` (prints the lanes
   for the changed files on stdin) put pull requests in lanes; a batch only
   holds one lane's, and a lane held for more entries does not hold another.

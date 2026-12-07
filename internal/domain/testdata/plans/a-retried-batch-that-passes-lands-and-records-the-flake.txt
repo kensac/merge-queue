@@ -1,0 +1,15 @@
+events:
+  - landed batch 1 (#1)
+  - recorded check as flaky: it failed on batch 1 and passed when rerun
+actions:
+  - fast-forward the base to b1 (batch 1) -> landed
+  - write the status comment on #1: **Merge queue:** landed on main as https://github.com/o/r/commit/c1 in batch 1 (with #1).
+  - set merge-queue status success on h1: Landed in batch 1
+  - remove labels ready-to-merge from #1
+  - close #1
+  - delete #1's head branch branch-1
+  - delete branch merge-queue/batch-1 (batch 1 landed)
+  - dispatch deploy.yml on main
+state:
+  next batch: 2
+  flake: check on batch 1 (#1) at 2026-01-01T00:10:00+00:00

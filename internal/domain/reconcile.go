@@ -296,6 +296,7 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 		case !judged:
 		case verdict.Outcome == Pending && len(verdict.Cancelled) > 0:
 			r.rerunCancelled(first, verdict)
+		case verdict.Outcome == Failed && r.retryFailed(first, verdict):
 		case verdict.Outcome == Failed:
 			r.bisect(first, verdict)
 		case verdict.Outcome == Passed:
@@ -306,6 +307,7 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 		}
 		break
 	}
+	r.failFast()
 	r.advanced = true
 	return nil
 }
@@ -332,6 +334,7 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 	r.landedAny = true
 	r.adaptAfterLanding()
 	r.record(BatchLanded{Batch: batch})
+	r.recordFlakes(batch)
 	repository := r.snapshot.Repository
 	for _, number := range batch.Entries {
 		var comment *CommentID
@@ -380,7 +383,7 @@ func (r *Reconciliation) bisect(batch *Batch, verdict Verdict) {
 	if why == "" {
 		why = "failed"
 	}
-	r.abandonFrom(0, fmt.Sprintf("batch %d %s", batch.ID, why))
+	r.abandonFrom(slices.Index(r.state.Batches, batch), fmt.Sprintf("batch %d %s", batch.ID, why))
 	if len(batch.Entries) == 1 {
 		if r.state.Entries[batch.Entries[0]] != nil {
 			r.removeEntry(batch.Entries[0], EvictedFailedAlone, detail)
@@ -424,6 +427,72 @@ func (r *Reconciliation) rerunCancelled(batch *Batch, verdict Verdict) {
 	r.record(AttemptStarted{Batch: batch, Attempt: batch.Attempt(), Checks: verdict.Cancelled})
 	for _, workflowRun := range workflowRuns {
 		r.act(RerunFailedJobs{Batch: batch.ID, Attempt: batch.Attempt(), WorkflowRun: workflowRun})
+	}
+}
+
+// retryFailed reruns a failed batch's failed checks, in case they are
+// flaky, while it has [checks] retries left and they ran on Actions. It
+// reports whether it did; if not, the failure stands.
+func (r *Reconciliation) retryFailed(batch *Batch, verdict Verdict) bool {
+	if batch.Retries >= r.settings.FailedCheckRetries {
+		return false
+	}
+	var workflowRuns []WorkflowRunID
+	var checks []CheckRunID
+	for _, name := range verdict.Failed {
+		check := verdict.Newest[name]
+		workflowRun := WorkflowRunOf(check)
+		if workflowRun == 0 {
+			return false
+		}
+		checks = append(checks, check.CheckRun)
+		if !slices.Contains(workflowRuns, workflowRun) {
+			workflowRuns = append(workflowRuns, workflowRun)
+		}
+	}
+	batch.Retries++
+	batch.RetriedChecks = append(batch.RetriedChecks, checks...)
+	for _, name := range verdict.Failed {
+		if !slices.Contains(batch.FlakyCandidates, name) {
+			batch.FlakyCandidates = append(batch.FlakyCandidates, name)
+		}
+	}
+	r.record(AttemptStarted{Batch: batch, Attempt: batch.Attempt(), Checks: verdict.Failed, Retry: true})
+	for _, workflowRun := range workflowRuns {
+		r.act(RerunFailedJobs{Batch: batch.ID, Attempt: batch.Attempt(), WorkflowRun: workflowRun})
+	}
+	return true
+}
+
+// recordFlakes records the checks a landed batch retried as flaky: they
+// failed, and passed when rerun.
+func (r *Reconciliation) recordFlakes(batch *Batch) {
+	if len(batch.FlakyCandidates) == 0 {
+		return
+	}
+	r.record(FlakeRecorded{Batch: batch, Checks: batch.FlakyCandidates})
+	for _, name := range batch.FlakyCandidates {
+		r.state.Flakes = append(r.state.Flakes, Flake{Check: name, Batch: batch.ID, Entries: batch.Entries, At: r.snapshot.Now})
+	}
+	if excess := len(r.state.Flakes) - MaxFlakes; excess > 0 {
+		r.state.Flakes = slices.Delete(r.state.Flakes, 0, excess)
+	}
+}
+
+// failFast acts on a failed batch behind the first without waiting for the
+// batches ahead of it: past its retries, a batch of several entries is
+// bisected now, with every batch built on it, so no more CI is spent on
+// them. A single entry waits to be first before it is evicted: the batches
+// ahead of it may be what failed it, and may yet be abandoned.
+func (r *Reconciliation) failFast() {
+	for index := 1; index < len(r.state.Batches); index++ {
+		batch := r.state.Batches[index]
+		verdict, judged := r.snapshot.BatchVerdicts[batch.ID]
+		if !judged || verdict.Outcome != Failed || r.retryFailed(batch, verdict) || len(batch.Entries) < 2 {
+			continue
+		}
+		r.bisect(batch, verdict)
+		return
 	}
 }
 

@@ -1,0 +1,16 @@
+events:
+  - abandoned batch 1: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - formed batch 2 on base as b2: #1 (the first ready entry: #1 is retested in batches of at most 1 after its batch failed)
+actions:
+  - delete branch merge-queue/batch-1 (batch 1 was abandoned)
+  - build batch 2 on base from #1 and push it to merge-queue/batch-2 -> applied #1
+  - open the pull request for merge-queue/batch-2
+  - write the status comment on #1: **Merge queue:** Testing in batch 2 (starting checks).
+  - set merge-queue status pending on h1: Testing in batch 2 (starting checks)
+  - write the status comment on #2: **Merge queue:** Queued, position 2 of 2.
+  - set merge-queue status pending on h2: Queued, position 2 of 2
+state:
+  next batch: 3
+  entry #1: queued head h1, priority 0, size limit 1, in batch 2
+  entry #2: queued head h2, priority 0, size limit 1
+  batch 2: #1 on base, candidate b2

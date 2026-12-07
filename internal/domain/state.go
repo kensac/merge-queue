@@ -52,6 +52,13 @@ type Batch struct {
 	// RerunChecks lists the cancelled checks whose workflow runs the queue
 	// asked to rerun, one new attempt each.
 	RerunChecks []CheckRunID `json:"reruns,omitempty"`
+	// RetriedChecks are the failed checks rerun in case they are flaky
+	// ([checks] retries), one new attempt each; Retries counts the retries.
+	RetriedChecks []CheckRunID `json:"retried,omitempty"`
+	Retries       int          `json:"retries,omitempty"`
+	// FlakyCandidates are the names of the checks retried: if the batch
+	// then passes, each was flaky.
+	FlakyCandidates []CheckName `json:"retried_names,omitempty"`
 	// Why says why the batch holds the entries it holds.
 	Why string `json:"why,omitempty"`
 }
@@ -60,7 +67,7 @@ type Batch struct {
 func (b *Batch) Holds(entry PullRequestNumber) bool { return slices.Contains(b.Entries, entry) }
 
 // Attempt is the batch's current attempt: 1, and one more for each rerun.
-func (b *Batch) Attempt() int { return 1 + len(b.RerunChecks) }
+func (b *Batch) Attempt() int { return 1 + len(b.RerunChecks) + len(b.RetriedChecks) }
 
 // State is what the queue persists between reconciles.
 type State struct {
@@ -70,6 +77,9 @@ type State struct {
 	Batches     []*Batch                     `json:"batches"`
 	// AdaptiveSize is the adaptive batch size bound, when one applies.
 	AdaptiveSize *int `json:"adaptive_size,omitempty"`
+	// Flakes are the most recent flaky checks (at most MaxFlakes): checks
+	// that failed on a batch and passed when rerun.
+	Flakes []Flake `json:"flakes,omitempty"`
 	// Landed are the most recent entries to land (at most MaxLanded), for
 	// pull requests stacked on them that are queued later.
 	Landed []LandedEntry `json:"landed,omitempty"`
@@ -80,6 +90,18 @@ type LandedEntry struct {
 	PullRequest PullRequestNumber `json:"pr"`
 	Head        CommitSHA         `json:"head"`
 }
+
+// Flake is a check that failed on a batch's candidate and passed when the
+// queue reran it.
+type Flake struct {
+	Check   CheckName           `json:"check"`
+	Batch   BatchID             `json:"batch"`
+	Entries []PullRequestNumber `json:"prs"`
+	At      string              `json:"at"`
+}
+
+// MaxFlakes bounds State.Flakes.
+const MaxFlakes = 200
 
 // MaxLanded bounds State.Landed.
 const MaxLanded = 100

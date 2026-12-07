@@ -81,6 +81,12 @@ func history(t *testing.T, seed uint64) {
 	}
 	// Seeds 4 to 7 of every 8 put a.txt and b.txt in one lane, c.txt in
 	// another.
+	// Seeds 2, 3, 6 and 7 of every 8 retry a failed batch once; some pull
+	// requests are flaky, failing a batch's first run only.
+	retries := seed%8 == 2 || seed%8 == 3 || seed%8 == 6 || seed%8 == 7
+	if retries {
+		batching += "[checks]\nretries = 1\nretries_reason = \"flaky\"\n"
+	}
 	lanes := ""
 	if seed%8 >= 4 {
 		lanes = "[lanes]\npaths = { ab = [\"a.txt\", \"b.txt\"], c = [\"c.txt\"] }\n"
@@ -89,6 +95,7 @@ func history(t *testing.T, seed uint64) {
 	next := 1
 	files := []string{"a.txt", "b.txt", "c.txt", "shared.txt", "d.txt"}
 	var queued []*fakegithub.PullRequest
+	stackedOn := map[int]int{}
 	pick := func() *fakegithub.PullRequest {
 		if len(queued) == 0 {
 			return nil
@@ -100,6 +107,8 @@ func history(t *testing.T, seed uint64) {
 		switch roll := random.IntN(20); {
 		case roll < 3:
 			content = map[string]string{fmt.Sprintf("bad%d.txt", next): Broken}
+		case roll == 4 && retries:
+			content = map[string]string{fmt.Sprintf("flaky%d.txt", next): Flaky}
 		case roll == 3:
 			content = map[string]string{".github/workflows/x.yml": "on: push\n"}
 		}
@@ -114,6 +123,7 @@ func history(t *testing.T, seed uint64) {
 			labels = append(labels, []string{"priority:high", "priority:low"}[random.IntN(2)])
 		}
 		if on := pick(); on != nil && on.State == "OPEN" && !on.Batch && random.IntN(3) == 0 {
+			stackedOn[next] = on.Number
 			queued = append(queued, w.openStackedPullRequest(next, on, content, labels...))
 		} else {
 			queued = append(queued, w.openPullRequest(next, content, labels...))
@@ -155,7 +165,7 @@ func history(t *testing.T, seed uint64) {
 	}
 	w.settle(30)
 	landed := w.landed()
-	w.stacksLandedInOrder(landed)
+	w.stacksLandedInOrder(landed, stackedOn)
 	stacked := 0
 	for _, number := range landed {
 		if testutilOK(w.remote.Bare, "merge-base", "--is-ancestor", "refs/pull/"+strconv.Itoa(number)+"/head^", "main") != nil {
@@ -167,6 +177,9 @@ func history(t *testing.T, seed uint64) {
 	for _, pullRequest := range queued {
 		broken := strings.Contains(testOutput(t, w.remote.Bare, "show", pullRequest.Head), Broken)
 		switch {
+		case retries && strings.Contains(w.gh.Comment(pullRequest.Number), "failed again when tested on its own") && !broken &&
+			!strings.Contains(testOutput(t, w.remote.Bare, "log", "-p", "main.."+pullRequest.Head), Broken):
+			t.Fatalf("#%d was evicted for a flake, which a retry should have passed", pullRequest.Number)
 		case slices.Contains(landed, pullRequest.Number):
 			if broken {
 				t.Fatalf("#%d landed although it breaks CI", pullRequest.Number)

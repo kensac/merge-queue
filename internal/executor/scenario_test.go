@@ -611,3 +611,24 @@ func TestLanesNeverShareABatch(t *testing.T) {
 		})
 	}
 }
+
+// A flaky check is rerun before the batch is bisected: the batch lands on
+// the rerun, and the flake is recorded. Without retries the same history
+// bisects and evicts nothing it should not, but takes longer.
+func TestAFlakyCheckIsRetriedAndRecorded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[checks]\nretries = 1\nretries_reason = \"CI has flaky browser tests\"\n")
+	w.openPullRequest(1, map[string]string{"a.txt": Flaky + "\n"}, label)
+	w.openPullRequest(2, file("b.txt"), label)
+	w.settle(5)
+	if landed := w.landed(); !slices.Equal(landed, []int{1, 2}) || len(w.gh.Landings) != 1 {
+		t.Fatalf("landed %v in %d landings", landed, len(w.gh.Landings))
+	}
+	flakes := w.state().Flakes
+	if len(flakes) != 1 || flakes[0].Check != ci || !slices.Equal(flakes[0].Entries, []domain.PullRequestNumber{1, 2}) {
+		t.Fatalf("flakes = %+v", flakes)
+	}
+	if len(w.gh.Reruns) != 1 {
+		t.Fatalf("reruns = %v", w.gh.Reruns)
+	}
+}

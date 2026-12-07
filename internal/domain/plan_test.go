@@ -67,6 +67,15 @@ var (
 	}
 )
 
+// failedOnActions is a failure the queue can rerun: its check ran on Actions.
+var failedOnActions = domain.Verdict{
+	Outcome: domain.Failed, Failed: []domain.CheckName{"check"},
+	Links: map[domain.CheckName]string{"check": "https://github.com/o/r/actions/runs/40/job/41"},
+	Newest: map[domain.CheckName]domain.Check{"check": {
+		Name: "check", State: domain.CheckFailed, Link: "https://github.com/o/r/actions/runs/40/job/41", CheckRun: 41,
+	}},
+}
+
 func cancelledBy(link string) domain.Verdict {
 	check := domain.Check{Name: "check", State: domain.CheckCancelled, Link: link, CheckRun: 41}
 	return domain.Verdict{
@@ -225,6 +234,9 @@ func transcript(plan domain.Plan, outcomes map[int]string) string {
 	}
 	state := plan.State
 	fmt.Fprintf(&b, "state:\n  next batch: %d\n", state.NextBatchID)
+	for _, flake := range state.Flakes {
+		fmt.Fprintf(&b, "  flake: %s on batch %d (%s) at %s\n", flake.Check, flake.Batch, domain.Numbers(flake.Entries), flake.At)
+	}
 	if state.AdaptiveSize != nil {
 		fmt.Fprintf(&b, "  adaptive size: %d\n", *state.AdaptiveSize)
 	}
@@ -245,8 +257,11 @@ func transcript(plan domain.Plan, outcomes map[int]string) string {
 	for _, batch := range state.Batches {
 		fmt.Fprintf(&b, "  batch %d: %s on %s, candidate %s", batch.ID, domain.Numbers(batch.Entries),
 			batch.BatchBase, batch.Candidate)
-		if len(batch.RerunChecks) > 0 {
+		if batch.Attempt() > 1 {
 			fmt.Fprintf(&b, ", attempt %d", batch.Attempt())
+		}
+		if batch.Retries > 0 {
+			fmt.Fprintf(&b, ", %d retries of %v", batch.Retries, batch.FlakyCandidates)
 		}
 		b.WriteString("\n")
 	}
@@ -409,6 +424,41 @@ var scenarios = map[string]func(f *fixture){
 		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
 		f.queued(1, 2)
 		f.batch(&passed, 1)
+	},
+
+	// Retries, flakes and failing fast.
+	"a failed batch is rerun in case it is flaky": func(f *fixture) {
+		f.settings.FailedCheckRetries = 1
+		f.queued(1, 2)
+		f.batch(&failedOnActions, 1, 2)
+	},
+	"a batch that fails again after its retries is bisected": func(f *fixture) {
+		f.settings.FailedCheckRetries = 1
+		f.queued(1, 2)
+		f.batch(&failedOnActions, 1, 2).Retries = 1
+	},
+	"a failure the queue cannot rerun is not retried": func(f *fixture) {
+		f.settings.FailedCheckRetries = 2
+		f.queued(1, 2)
+		f.batch(&failed, 1, 2)
+	},
+	"a retried batch that passes lands and records the flake": func(f *fixture) {
+		f.settings.FailedCheckRetries = 1
+		f.queued(1)
+		batch := f.batch(&passed, 1)
+		batch.Retries, batch.FlakyCandidates = 1, []domain.CheckName{"check"}
+	},
+	"a failed batch behind the first is bisected without waiting": func(f *fixture) {
+		f.queued(1, 2, 3, 4)
+		f.batch(&pending, 1)
+		f.batch(&failed, 2, 3)
+		f.batch(&pending, 4)
+		f.snapshot.Capacity = 1
+	},
+	"a failed single entry behind the first waits to be first": func(f *fixture) {
+		f.queued(1, 2)
+		f.batch(&pending, 1)
+		f.batch(&failed, 2)
 	},
 
 	// Lanes.

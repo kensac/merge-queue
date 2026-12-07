@@ -151,7 +151,13 @@ may push them, or adds nothing is left out of the batch and evicted.
 
 **Attempt.** One CI run of a batch's candidate commit. A rerun of the batch's
 workflow runs is a new attempt of the same batch; a rebuilt batch is a new
-batch.
+batch. The queue starts one when a required check was cancelled, and with
+`[checks] retries` when one failed (a **retry**, at most that many a batch,
+only for checks that ran on Actions), before it bisects or evicts.
+
+**Flake.** A required check that failed on a batch's candidate and passed
+when the queue retried it, recorded with the batch and its entries when the
+batch lands. The state keeps the last 200.
 
 ### How a commit is judged
 
@@ -182,9 +188,14 @@ an admission rule, it conflicts, it changes `.github/workflows`, it has no
 changes left, or it failed alone. Each has an `EvictionReason`. An evicted
 pull request loses its queue labels; to try again, fix it and label it again.
 
-**Bisection.** What follows a failed batch: the batch is abandoned and each
-of its entries gets a size limit of half the batch, so they are retested in
-halves until a failing entry is tested alone and evicted (`failed alone`).
+**Bisection.** What follows a failed batch, past its retries: the batch is
+abandoned and each of its entries gets a size limit of half the batch, so
+they are retested in halves until a failing entry is tested alone and
+evicted (`failed alone`). It **fails fast**: a failed batch of several
+entries behind the first is bisected at once, with the batches built on it,
+rather than when it reaches the front. A single entry behind the first waits
+to be first before it is evicted, since a batch ahead of it may be what
+failed it.
 
 **Abandoned batch.** A batch given up before it could land: an entry departed,
 the base branch moved outside the queue, the batch before it was abandoned or
