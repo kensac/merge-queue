@@ -11,10 +11,15 @@
 name: Merge queue
 
 on:
-  # No pull_request_target: GitHub blocks it on public repositories unless an
-  # Actions policy allows it, and this repository has none. A label or a push
-  # is picked up by the next schedule or CI completion instead, at most five
-  # minutes later; the queue's correctness never depended on the event.
+  # pull_request_target runs this workflow as it is on the base, with a token
+  # that can write. It never runs the pull request's code: the queue only
+  # merges its commits with git and pushes the result.
+  # GitHub blocks pull_request_target on public repositories unless an
+  # Actions policy allows it: repository policy 25318 ("Allow
+  # pull_request_target for the merge queue") allows it, and the other events
+  # here, for this workflow file only.
+  pull_request_target:
+    types: [labeled, unlabeled, synchronize, closed, converted_to_draft, ready_for_review, edited]
   issue_comment:
     types: [created]
   # A batch's checks finishing is what lets it land; a pull request's own CI
@@ -81,7 +86,12 @@ jobs:
       (github.event_name == 'workflow_run' &&
         (startsWith(github.event.workflow_run.head_branch, 'merge-queue/batch-') ||
          ((github.event.workflow_run.name == 'go' || github.event.workflow_run.name == 'e2e') &&
-          github.event.workflow_run.event == 'pull_request')))
+          github.event.workflow_run.event == 'pull_request'))) ||
+      (github.event_name == 'pull_request_target' &&
+        (((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+          startsWith(github.event.label.name, 'ready-to-merge')) ||
+         contains(github.event.pull_request.labels.*.name, 'ready-to-merge') ||
+         contains(github.event.pull_request.labels.*.name, 'ready-to-merge:hotfix')))
     # One run at a time. Runs queue rather than cancel: a run in progress may
     # be landing a batch. GitHub keeps one pending run per group, which is
     # enough, since any run reconciles everything the labels say.
