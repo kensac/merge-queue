@@ -117,6 +117,31 @@ jobs:
           go-version-file: go.mod
       - run: scripts/release-files.sh --check
 
+  go-run:
+    # The documented install path: go run of the module at this commit, from
+    # an empty module cache, fetched through the module proxy as users fetch
+    # it. Go refuses the whole module if one file path is not allowed (v2.0.0
+    # shipped a golden file with an apostrophe), so only this proves it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go run the module at this commit
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          module=$(go list -m)
+          cd "$RUNNER_TEMP"
+          export GOMODCACHE="$RUNNER_TEMP/modcache" GOFLAGS=-modcacherw
+          out=$(go run "$module/cmd/merge-queue@$SHA" version)
+          echo "$out"
+          # A v2 version: a pseudo-version naming this commit, or its tag.
+          case "$out" in v2.*) ;; *) echo "::error::expected a v2 module version, got $out"; exit 1 ;; esac
+
   install:
     # The action's install step on each runner it supports: the released
     # binary when this commit is a release's source, a build otherwise.
