@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/cli"
+	"github.com/kensac/merge-queue/v2/internal/cli"
 )
 
 // These tests run one at a time: Main sets the process's default logger to

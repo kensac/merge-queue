@@ -16,15 +16,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/config"
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/executor"
-	"github.com/kensac/merge-queue/internal/githubapi"
-	"github.com/kensac/merge-queue/internal/gitrepo"
-	"github.com/kensac/merge-queue/internal/lanecommand"
-	"github.com/kensac/merge-queue/internal/notify"
-	"github.com/kensac/merge-queue/internal/setupcheck"
-	"github.com/kensac/merge-queue/internal/statestore"
+	"github.com/kensac/merge-queue/v2/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/executor"
+	"github.com/kensac/merge-queue/v2/internal/githubapi"
+	"github.com/kensac/merge-queue/v2/internal/gitrepo"
+	"github.com/kensac/merge-queue/v2/internal/lanecommand"
+	"github.com/kensac/merge-queue/v2/internal/notify"
+	"github.com/kensac/merge-queue/v2/internal/setupcheck"
+	"github.com/kensac/merge-queue/v2/internal/statestore"
 )
 
 // Env is what the command line reads from its process; tests replace it.

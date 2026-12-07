@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 // Executor runs reconciles for one queue.

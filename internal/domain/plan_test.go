@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 // The plan scenarios are the planner's specification: each sets up a State
@@ -269,6 +269,21 @@ func transcript(plan domain.Plan, outcomes map[int]string) string {
 }
 
 // golden compares a transcript with testdata/plans/<name>.txt.
+// fileName is a plan's name as a golden file's: letters, digits and hyphens
+// only, since a file the module proxy refuses (an apostrophe, say) breaks
+// go install for everyone (TestEveryTrackedFileCanBeInTheModuleZip).
+func fileName(name string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == ' ':
+			return '-'
+		case r == '-' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9':
+			return r
+		}
+		return -1
+	}, name)
+}
+
 func golden(t *testing.T, name, got string) {
 	t.Helper()
 	path := filepath.Join("testdata", "plans", name+".txt")
@@ -782,7 +797,7 @@ func TestPlans(t *testing.T) {
 			f := newFixture(t)
 			setUp(f)
 			_, got := f.plan()
-			golden(t, strings.ReplaceAll(name, " ", "-"), got)
+			golden(t, fileName(name), got)
 		})
 	}
 }

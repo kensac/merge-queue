@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 func limit(n int) *int { return &n }

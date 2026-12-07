@@ -16,8 +16,8 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/githubapi"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/githubapi"
 )
 
 // ErrConflict is a write based on a state another run has since replaced.

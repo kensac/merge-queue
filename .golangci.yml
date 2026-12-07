@@ -20,7 +20,7 @@ linters:
     wrapcheck:
       # The ports return errors their adapters already put in context.
       ignore-package-globs:
-        - github.com/kensac/merge-queue/*
+        - github.com/kensac/merge-queue/v2/*
   exclusions:
     presets:
       - std-error-handling

@@ -3,8 +3,8 @@ package cli
 import (
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/config"
-	"github.com/kensac/merge-queue/internal/notify"
+	"github.com/kensac/merge-queue/v2/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/notify"
 )
 
 func TestNotifySecretsComeFromTheNamedVariables(t *testing.T) {

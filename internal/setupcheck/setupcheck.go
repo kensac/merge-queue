@@ -16,7 +16,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kensac/merge-queue/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/config"
 )
 
 // Workflows is where a repository's workflows live.

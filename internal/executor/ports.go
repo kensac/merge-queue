@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 // Lanes names the lanes a pull request is in ([lanes] command). The

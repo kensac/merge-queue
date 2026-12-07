@@ -122,7 +122,7 @@ workflow of yours to run. This queue is for the repositories that cannot.
    repository secret and set the variable on the action's step:
 
    ```yaml
-   - uses: kensac/merge-queue@<sha> # v2.0.0
+   - uses: kensac/merge-queue@<sha> # v2.0.1
      env:
        MERGE_QUEUE_SLACK_URL: ${{ secrets.MERGE_QUEUE_SLACK_URL }}
    ```
@@ -145,11 +145,15 @@ wiring fails before it lands:
 
 ```
 GITHUB_WORKFLOW_REF=owner/repo/.github/workflows/merge-queue.yml@ci \
-  go run github.com/kensac/merge-queue/cmd/merge-queue@<sha> check-setup
+  go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.0.1 check-setup
 ```
 
+The module path ends in `/v2`, as Go requires of a module at a v2 version:
+`@v2.0.1`, or `@<sha>` of any later commit, resolves with it. v2.0.0 cannot
+be installed with `go`; use v2.0.1 or later.
+
 Pin the action by commit, as for any action:
-`uses: kensac/merge-queue@<sha> # v2.0.0`.
+`uses: kensac/merge-queue@<sha> # v2.0.1`.
 
 ### How the action gets its binary
 
@@ -276,7 +280,7 @@ From the root of a checkout of the repository the queue merges for, with `gh`
 signed in:
 
 ```
-go run github.com/kensac/merge-queue/cmd/merge-queue@latest run --dry-run [--assume-labelled 12,15]
+go run github.com/kensac/merge-queue/v2/cmd/merge-queue@latest run --dry-run [--assume-labelled 12,15]
 ```
 
 ## Try a change to the queue

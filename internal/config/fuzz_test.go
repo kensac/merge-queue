@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/config"
 )
 
 // Any text either loads into a configuration that keeps the queue's

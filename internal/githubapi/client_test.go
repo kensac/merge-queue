@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/githubapi"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/githubapi"
 )
 
 func client(t *testing.T, handler http.HandlerFunc) (*githubapi.Client, *[]time.Duration) {

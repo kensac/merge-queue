@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/config"
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/notify"
+	"github.com/kensac/merge-queue/v2/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/notify"
 )
 
 const checksSection = "[checks]\nworkflows = [\"ci.yml\"]\n"

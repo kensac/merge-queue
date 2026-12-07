@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/testutil"
+	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
 
 // TestMain keeps git from reading the developer's configuration, once for

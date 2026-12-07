@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/config"
-	"github.com/kensac/merge-queue/internal/setupcheck"
+	"github.com/kensac/merge-queue/v2/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/setupcheck"
 )
 
 func root() string {

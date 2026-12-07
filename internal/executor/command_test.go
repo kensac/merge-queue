@@ -10,10 +10,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/executor"
-	"github.com/kensac/merge-queue/internal/notify"
-	"github.com/kensac/merge-queue/internal/statestore"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/executor"
+	"github.com/kensac/merge-queue/v2/internal/notify"
+	"github.com/kensac/merge-queue/v2/internal/statestore"
 )
 
 func commentEvent(number int, body string, association string, labels ...string) executor.CommentEvent {

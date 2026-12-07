@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/config"
 )
 
 var update = flag.Bool("update", false, "rewrite docs/configuration.md")

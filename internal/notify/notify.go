@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 // Kind is a destination's kind, a key of [notify].

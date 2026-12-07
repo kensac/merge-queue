@@ -7,6 +7,17 @@ top and become the release's notes.
 
 ## Unreleased
 
+### Fixed
+
+- `go install` and `go run` of the module failed for everyone: a golden
+  file's name held an apostrophe, which the module zip refuses. Golden
+  files are named with letters, digits and hyphens only, and a test checks
+  every tracked file's path as the module proxy does.
+- The module path is now `github.com/kensac/merge-queue/v2`, as Go's
+  semantic import versioning requires of a v2 module, so
+  `go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.0.1` resolves.
+  An installed binary's `version` is the module's version.
+
 ## v2.0.0 (2026-12-07)
 
 The queue in Go, released. Everything v2.0.0-rc.1 had (parity with v1.2.0:

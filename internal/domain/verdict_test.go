@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 var requirements = []domain.CheckRequirement{{Name: "check", App: 15368}, {Name: "scan"}}

@@ -32,7 +32,7 @@ awk -v floors="$floors" '
 		if ($3 > 0) covered[block] = 1
 		package = location[1]
 		sub(/\/[^\/]*$/, "", package)
-		sub(/^github.com\/kensac\/merge-queue\//, "", package)
+		sub(/^github.com\/kensac\/merge-queue\/v2\//, "", package)
 		owner[block] = package
 	}
 	END {

@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kensac/merge-queue/internal/config"
-	"github.com/kensac/merge-queue/internal/domain"
-	"github.com/kensac/merge-queue/internal/executor"
-	"github.com/kensac/merge-queue/internal/fakegithub"
-	"github.com/kensac/merge-queue/internal/githubapi"
-	"github.com/kensac/merge-queue/internal/gitrepo"
-	"github.com/kensac/merge-queue/internal/lanecommand"
-	"github.com/kensac/merge-queue/internal/statestore"
-	"github.com/kensac/merge-queue/internal/testutil"
+	"github.com/kensac/merge-queue/v2/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/executor"
+	"github.com/kensac/merge-queue/v2/internal/fakegithub"
+	"github.com/kensac/merge-queue/v2/internal/githubapi"
+	"github.com/kensac/merge-queue/v2/internal/gitrepo"
+	"github.com/kensac/merge-queue/v2/internal/lanecommand"
+	"github.com/kensac/merge-queue/v2/internal/statestore"
+	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
 
 // world is a repository on a fake GitHub, and the clone the queue runs in.
