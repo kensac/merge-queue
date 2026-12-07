@@ -20,6 +20,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/kensac/merge-queue/internal/domain"
+	"github.com/kensac/merge-queue/internal/notify"
 )
 
 // DefaultPath is where the configuration lives in the calling repository.
@@ -51,6 +52,13 @@ type Config struct {
 
 	RequirementSources   []domain.RequirementSource
 	FallbackRequirements []domain.CheckName
+	// Notify names, for each kind of destination, the environment variable
+	// holding its URL; NotifySecret and NotifyToken the ones holding the
+	// webhook's signing secret and ntfy's token. NotifyEvents are the kinds
+	// of event sent (empty: all).
+	Notify                    map[notify.Kind]string
+	NotifySecret, NotifyToken string
+	NotifyEvents              []string
 	// The workflows that produce the required checks. No default: they are
 	// the repository's own, and a batch is judged by nothing else.
 	CheckWorkflows []string
@@ -104,6 +112,7 @@ var known = map[string][]string{
 	"priority":  {"levels", "label_prefix"},
 	"lanes":     {"paths", "command"},
 	"dashboard": {"issue", "label"},
+	"notify":    {"slack", "discord", "ntfy", "webhook", "webhook_secret", "ntfy_token", "events"},
 }
 
 // Load reads and checks the configuration file.
@@ -232,6 +241,7 @@ func Parse(data map[string]any) (Config, error) {
 	collect(parseBatching(batching, &c))
 	collect(parsePriority(tables["priority"], &c))
 	collect(parseLanes(tables["lanes"], &c))
+	collect(parseNotify(tables["notify"], &c))
 	collect(tables["dashboard"].boolean("issue", &c.Dashboard))
 	dashboardLabel := string(c.DashboardLabel)
 	collect(tables["dashboard"].str("label", &dashboardLabel))
@@ -437,6 +447,47 @@ func parsePriority(priority table, c *Config) error {
 
 // parseLanes reads [lanes]: lanes by path globs, or a command that names
 // them.
+// variableName is an environment variable's name. A URL in its place is a
+// secret about to be committed.
+var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func parseNotify(t table, c *Config) error {
+	var errs []error
+	variable := func(key string, into *string) {
+		if err := t.str(key, into); err != nil {
+			errs = append(errs, err)
+		} else if *into != "" && !variableName.MatchString(*into) {
+			errs = append(errs, errorf("[notify] %s names the environment variable holding the secret, not the secret itself: "+
+				"set it from a repository secret in the action step's env, and name it here", key))
+			*into = ""
+		}
+	}
+	c.Notify = map[notify.Kind]string{}
+	for _, kind := range notify.Kinds {
+		var name string
+		if variable(string(kind), &name); name != "" {
+			c.Notify[kind] = name
+		}
+	}
+	variable("webhook_secret", &c.NotifySecret)
+	variable("ntfy_token", &c.NotifyToken)
+	if err := t.strs("events", &c.NotifyEvents); err != nil {
+		errs = append(errs, err)
+	}
+	for _, event := range c.NotifyEvents {
+		if !slices.Contains(notify.EventKinds, event) {
+			errs = append(errs, errorf("[notify] events: %q is none of %s", event, strings.Join(notify.EventKinds, ", ")))
+		}
+	}
+	if c.NotifySecret != "" && c.Notify[notify.Webhook] == "" {
+		errs = append(errs, errorf("[notify] webhook_secret signs the webhook, so it needs webhook"))
+	}
+	if c.NotifyToken != "" && c.Notify[notify.Ntfy] == "" {
+		errs = append(errs, errorf("[notify] ntfy_token needs ntfy"))
+	}
+	return errors.Join(errs...)
+}
+
 func parseLanes(lanes table, c *Config) error {
 	var errs []error
 	if err := lanes.str("command", &c.LaneCommand); err != nil {

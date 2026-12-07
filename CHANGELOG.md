@@ -18,6 +18,12 @@ top and become the release's notes.
 - Two check stages: `[checks] second_stage_workflows` are dispatched on a
   batch branch once every required check but `second_stage_checks` passed
   there; a pull request's own head is judged without the second stage.
+- Notifications: `[notify]` sends one message per reconcile, after its state
+  is saved, to Slack, Discord, ntfy or a generic webhook (JSON signed with
+  HMAC-SHA256 in `X-Merge-Queue-Signature-256`) about landings, evictions,
+  flakes, and the queue freezing and unfreezing. Each key names the
+  environment variable holding the secret URL; a URL in its place is
+  refused. A failed delivery is a warning, never a failed reconcile.
 - Analytics: the state keeps how the last 500 entries left the queue; every
   job summary sums up the last week (landed, evicted by reason, withdrawn,
   landings, mean batch size, median and 90th percentile wait, flakes by

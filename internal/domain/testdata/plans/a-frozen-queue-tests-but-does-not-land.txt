@@ -1,5 +1,6 @@
 events:
   - batch 1 passed but does not land: the queue is frozen by #9
+  - froze the queue for #9 (Release 2.0 in progress): it lands nothing until each is unfrozen or closed
 actions:
   - write the status comment on #1: **Merge queue:** Testing in batch 1 (all required checks passed).
   - set merge-queue status pending on h1: Testing in batch 1 (all required checks passed)

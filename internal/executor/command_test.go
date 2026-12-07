@@ -2,12 +2,17 @@ package executor_test
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kensac/merge-queue/internal/domain"
 	"github.com/kensac/merge-queue/internal/executor"
+	"github.com/kensac/merge-queue/internal/notify"
 	"github.com/kensac/merge-queue/internal/statestore"
 )
 
@@ -255,5 +260,50 @@ func TestFreezingAnIssueStopsLandingUntilItIsUnfrozen(t *testing.T) {
 	enqueue.Issue.PullRequest = nil
 	if err := w.command(w.executor(false), enqueue, "merge-queue.yml"); err != nil || len(w.gh.PullRequests[50].Labels) != 0 {
 		t.Fatalf("/queue on an issue: %v, labels %v", err, w.gh.PullRequests[50].Labels)
+	}
+}
+
+// [notify] tells each destination, once per reconcile and after the state is
+// saved, what landed and when the queue froze and unfroze; a destination
+// that refuses is a warning, not a failed reconcile.
+func TestNotificationsFollowTheQueue(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	var mu sync.Mutex
+	var messages []string
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		messages = append(messages, string(body))
+		mu.Unlock()
+	}))
+	t.Cleanup(server.Close)
+	refusing := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(http.StatusGone) }))
+	t.Cleanup(refusing.Close)
+	w.notifier = notify.Notifier{Repository: "o/r", Destinations: []notify.Destination{
+		{Kind: notify.Ntfy, Variable: "NTFY", URL: server.URL},
+		{Kind: notify.Slack, Variable: "SLACK", URL: refusing.URL},
+	}}
+	sent := func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), messages...) }
+	w.gh.AddIssue(50, "Release")
+	w.gh.PullRequests[50].Labels = []string{"merge-queue:freeze"}
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	if got := sent(); len(got) != 1 || got[0] != "- froze the queue for #50 (Release): it lands nothing until each is unfrozen or closed" {
+		t.Fatalf("sent %q", got)
+	}
+	if !strings.Contains(w.output, "Warning: [notify] slack: sending to SLACK: 410 Gone") {
+		t.Fatalf("reconcile:\n%s", w.output)
+	}
+	w.ci()
+	w.reconcileOK()
+	if got := sent(); len(got) != 1 {
+		t.Fatalf("sent %q while nothing worth telling happened", got)
+	}
+	w.gh.PullRequests[50].Labels = nil
+	w.settle(2)
+	got := sent()
+	if len(got) != 2 || !strings.Contains(got[1], "- landed batch 1") || !strings.Contains(got[1], "- unfroze the queue") {
+		t.Fatalf("sent %q", got)
 	}
 }

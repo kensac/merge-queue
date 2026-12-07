@@ -77,6 +77,25 @@ in seconds with nothing to install.
    the run log says "needs a pull request", and someone opens it:
    `gh pr create --base main --head merge-queue/batch-N --fill`.
 
+4. Optionally tell people what the queue does: `[notify]` names, for Slack,
+   Discord, ntfy or a webhook taking signed JSON, the environment variable
+   holding its URL. A webhook URL is its own credential, so keep it in a
+   repository secret and set the variable on the action's step:
+
+   ```yaml
+   - uses: kensac/merge-queue@<sha> # v2.0.0
+     env:
+       MERGE_QUEUE_SLACK_URL: ${{ secrets.MERGE_QUEUE_SLACK_URL }}
+   ```
+
+   Each reconcile sends at most one message to each, once its state is
+   saved: what landed, what was evicted and why, flakes, and the queue
+   freezing and unfreezing. The webhook's body is
+   `{"repository": "o/r", "items": [{"kind": "landed", "text": "..."}]}`,
+   signed with `webhook_secret`'s secret in `X-Merge-Queue-Signature-256:
+   sha256=<HMAC-SHA256 of the body, hex>`. A failed delivery is a warning
+   in the run, never a failed reconcile.
+
 Before every reconcile the action checks that the configuration and the
 calling workflow agree (named workflows exist, workflows dispatched after a
 landing can be dispatched, the calling workflow filters by the configured

@@ -22,6 +22,7 @@ import (
 	"github.com/kensac/merge-queue/internal/githubapi"
 	"github.com/kensac/merge-queue/internal/gitrepo"
 	"github.com/kensac/merge-queue/internal/lanecommand"
+	"github.com/kensac/merge-queue/internal/notify"
 	"github.com/kensac/merge-queue/internal/setupcheck"
 	"github.com/kensac/merge-queue/internal/statestore"
 )
@@ -310,6 +311,10 @@ func build(o options, env Env) (*built, error) {
 	if err != nil {
 		return nil, err
 	}
+	var notifier executor.Notifier
+	if len(c.Notify) > 0 {
+		notifier = notifierOf(&c, env, client.Repository)
+	}
 	return &built{config: &c, executor: &executor.Executor{
 		Planner: planner,
 		GitHub: &githubapi.Repository{
@@ -326,10 +331,32 @@ func build(o options, env Env) (*built, error) {
 		Store:               &statestore.Branch{API: client, Branch: c.StateBranch, Path: c.StatePath},
 		Clock:               env.Clock,
 		Lanes:               lanecommand.Command{Command: c.LaneCommand, Dir: env.Dir},
+		Notifier:            notifier,
 		DryRun:              o.dryRun,
 		MayLand:             onActions,
 		CanOpenPullRequests: pullRequestToken != "" || !onActions,
 	}}, nil
+}
+
+// notifierOf reads [notify]'s secrets from the environment the action step
+// sets from repository secrets.
+func notifierOf(c *config.Config, env Env, repository string) notify.Notifier {
+	n := notify.Notifier{Repository: repository, Events: c.NotifyEvents}
+	for _, kind := range notify.Kinds {
+		variable, configured := c.Notify[kind]
+		if !configured {
+			continue
+		}
+		destination := notify.Destination{Kind: kind, Variable: variable, URL: env.Getenv(variable)}
+		switch kind {
+		case notify.Webhook:
+			destination.Secret = env.Getenv(c.NotifySecret)
+		case notify.Ntfy:
+			destination.Token = env.Getenv(c.NotifyToken)
+		}
+		n.Destinations = append(n.Destinations, destination)
+	}
+	return n
 }
 
 func tokenOf(ctx context.Context, env Env) (string, error) {

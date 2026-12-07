@@ -18,6 +18,8 @@ internal/gitrepo 85
 internal/githubapi 80
 internal/statestore 80
 internal/lanecommand 90
+# Tested against a local HTTP server, every kind and failure.
+internal/notify 95
 # The executor: every scenario and the property tests. The rest is error
 # propagation from the ports.
 internal/executor 80

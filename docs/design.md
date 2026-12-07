@@ -225,6 +225,12 @@ and testing, so what passed lands as soon as the last freeze ends:
 `/queue unfreeze` on the issue (or removing its label), or closing it. The
 issue is the record of who froze the queue and why.
 
+**Notification.** A message to a `[notify]` destination about what a
+reconcile did: landings, evictions, flakes, and the queue freezing and
+unfreezing (the state keeps the issues freezing it, `State.Frozen`, so each
+is told once). Sent once the state is saved, so a reconcile that lost the
+race for the state tells no one; best effort, so a failure is a warning.
+
 **History.** How the most recent entries left the queue (`State.History`,
 at most 500): landed (with the batch and its size), evicted (with the
 reason) or withdrawn, with when each was queued and left. Analytics sum up

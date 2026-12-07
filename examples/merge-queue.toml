@@ -25,6 +25,19 @@ delete_head_branch = true
 # it), the queue tests but lands nothing.
 # freeze_label = "merge-queue:freeze"
 
+# [notify]
+# Tell people what landed, what was evicted, flakes, and freezes. Each value
+# names the environment variable holding the URL, which is a secret: set it
+# on the action's step from a repository secret, never here.
+# slack = "MERGE_QUEUE_SLACK_URL"
+# discord = "MERGE_QUEUE_DISCORD_URL"
+# ntfy = "MERGE_QUEUE_NTFY_URL"
+# ntfy_token = "MERGE_QUEUE_NTFY_TOKEN"
+# Signed JSON: X-Merge-Queue-Signature-256 is sha256=<hex HMAC of the body>.
+# webhook = "MERGE_QUEUE_WEBHOOK_URL"
+# webhook_secret = "MERGE_QUEUE_WEBHOOK_SECRET"
+# events = ["landed", "evicted", "flaky", "frozen", "unfrozen"]
+
 # [dashboard]
 # Keep an issue (labelled merge-queue:dashboard) up to date with the queue,
 # the batches testing and the last week's landings, evictions, waits and

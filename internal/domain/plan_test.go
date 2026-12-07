@@ -484,6 +484,15 @@ var scenarios = map[string]func(f *fixture){
 		f.batch(&passed, 1)
 		f.snapshot.Freezes = []domain.Freeze{{Issue: 9, Title: "Release 2.0 in progress"}}
 	},
+	"a freeze already seen is not announced again": func(f *fixture) {
+		f.queued(1)
+		f.state.Frozen = []domain.IssueNumber{9}
+		f.snapshot.Freezes = []domain.Freeze{{Issue: 9, Title: "Release 2.0 in progress"}}
+	},
+	"the last freeze ending unfreezes the queue": func(f *fixture) {
+		f.queued(1)
+		f.state.Frozen = []domain.IssueNumber{9}
+	},
 
 	// Optimistic landing and pending-failure depth.
 	"a batch still testing lands through a later batch that passed": func(f *fixture) {
