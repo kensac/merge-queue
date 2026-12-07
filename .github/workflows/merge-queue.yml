@@ -1,0 +1,119 @@
+# This repository lands its own changes through its own queue. The action is
+# pinned to a release by commit, never to the branch under test, so a broken
+# change cannot break the queue that is landing it; Renovate bumps the pin
+# with each release. A pull request that changes a workflow is merged by
+# hand: the workflow token cannot push one.
+#
+# Every trigger runs the same reconcile:
+# the events only decide when, so a missed event costs latency, never
+# correctness, and the schedule bounds that latency. A /queue comment is the
+# one event that carries intent, so its own job turns it into a label first.
+name: Merge queue
+
+on:
+  # pull_request_target runs this workflow as it is on the base, with a token
+  # that can write. It never runs the pull request's code: the queue only
+  # merges its commits with git and pushes the result.
+  pull_request_target:
+    types: [labeled, unlabeled, synchronize, closed, converted_to_draft, ready_for_review, edited]
+  issue_comment:
+    types: [created]
+  # A batch's checks finishing is what lets it land; a pull request's own CI
+  # finishing is what makes a queued entry ready. Name the workflows that
+  # produce the required checks, as in [checks] workflows.
+  workflow_run:
+    workflows: [go, e2e]
+    types: [completed]
+  # The safety net for any event GitHub did not deliver. Five minutes is the
+  # shortest interval GitHub schedules.
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Log every write instead of making it
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+  statuses: write
+  checks: read
+
+jobs:
+  command:
+    # A /queue comment becomes a label change here, outside the queue's
+    # concurrency group: GitHub keeps one pending run per group and cancels
+    # the others, and the comment's intent is only in its event until it is
+    # a label. Labels need no serialising. The change then dispatches a
+    # reconcile, since a label the workflow token sets starts no workflow.
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/queue')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      actions: write
+      statuses: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Only the configuration is read.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github
+      - uses: kensac/merge-queue@89801ab8fd72e500096ad5436bd7b75ef194bc69 # v2.0.0-rc.1
+        with:
+          mode: command
+
+  reconcile:
+    # Skip events that cannot concern the queue before a runner is spent.
+    # The label names and the batch prefix match .github/merge-queue.toml;
+    # the action checks that they do. Comments are the command job's.
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+        (startsWith(github.event.workflow_run.head_branch, 'merge-queue/batch-') ||
+         ((github.event.workflow_run.name == 'go' || github.event.workflow_run.name == 'e2e') &&
+          github.event.workflow_run.event == 'pull_request'))) ||
+      (github.event_name == 'pull_request_target' &&
+        (((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+          startsWith(github.event.label.name, 'ready-to-merge')) ||
+         contains(github.event.pull_request.labels.*.name, 'ready-to-merge') ||
+         contains(github.event.pull_request.labels.*.name, 'ready-to-merge:hotfix')))
+    # One run at a time. Runs queue rather than cancel: a run in progress may
+    # be landing a batch. GitHub keeps one pending run per group, which is
+    # enough, since any run reconciles everything the labels say.
+    concurrency:
+      group: merge-queue
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The base for every event but a dispatch, so the configuration is
+          # the merged one. A dispatch runs on the branch it names.
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref || github.event.repository.default_branch }}
+          # Batches need history to find merge bases; blobs are fetched as
+          # the squash merges need them.
+          fetch-depth: 0
+          filter: blob:none
+          # Batches are pushed with the workflow token; the pull request
+          # token only opens their pull requests and cannot write contents.
+          token: ${{ github.token }}
+      # Pin by commit, with the release in a comment.
+      - uses: kensac/merge-queue@89801ab8fd72e500096ad5436bd7b75ef194bc69 # v2.0.0-rc.1
+        with:
+          pull-request-token: ${{ secrets.MERGE_QUEUE_TOKEN }}
+          dry-run: ${{ inputs.dry_run || false }}
+          # Watches an in-flight batch for up to 50 minutes, leaving 10 of the
+          # job's 60 for the last reconcile and handing over to the next run.
+          watch-minutes: 50
