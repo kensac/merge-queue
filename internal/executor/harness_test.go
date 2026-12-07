@@ -18,6 +18,7 @@ import (
 	"github.com/kensac/merge-queue/internal/fakegithub"
 	"github.com/kensac/merge-queue/internal/githubapi"
 	"github.com/kensac/merge-queue/internal/gitrepo"
+	"github.com/kensac/merge-queue/internal/lanecommand"
 	"github.com/kensac/merge-queue/internal/statestore"
 	"github.com/kensac/merge-queue/internal/testutil"
 )
@@ -104,12 +105,13 @@ func (w *world) executor(dryRun bool) *executor.Executor {
 				RequirementSources: c.RequirementSources, FallbackRequirements: c.FallbackRequirements,
 				CheckWorkflows: c.CheckWorkflows, RunnerConcurrency: c.RunnerConcurrency,
 				ConcurrentBatches: c.ConcurrentBatches, AssumeLabelled: w.assumeLabelled,
-				ReadChangedFiles: len(c.IsolatePaths) > 0,
+				ReadChangedFiles: len(c.IsolatePaths) > 0 || len(c.LanePaths) > 0 || c.LaneCommand != "",
 			},
 		},
 		Git:                 gitrepo.New(w.remote.Clone, false),
 		Store:               &statestore.Branch{API: client, Branch: c.StateBranch, Path: c.StatePath},
 		Clock:               fixedClock{w.clock},
+		Lanes:               lanecommand.Command{Command: c.LaneCommand, Dir: w.remote.Work},
 		DryRun:              dryRun,
 		MayLand:             true,
 		CanOpenPullRequests: true,
@@ -280,6 +282,7 @@ func (w *world) invariants() {
 	}
 	w.isolatedEntriesAreAlone()
 	w.stacksAreBatchedInOrder()
+	w.lanesNeverShareABatch()
 	for _, number := range sortedPRs(w.gh) {
 		var status []string
 		for _, body := range w.gh.CommentsOn(number) {
@@ -349,18 +352,8 @@ func (w *world) isolatedEntriesAreAlone() {
 		if w.config.IsolateLabel != "" && slices.Contains(pullRequest.Labels, string(w.config.IsolateLabel)) {
 			return true
 		}
-		if len(w.config.IsolatePaths) == 0 {
-			return false
-		}
-		// What GitHub lists as its changed files: against its base branch,
-		// or for a stacked entry the head it was stacked on, which is what the
-		// queue read before retargeting it.
-		base := "refs/heads/" + pullRequest.Base
-		if entry := state.Entries[number]; entry != nil && entry.StackedOnHead != "" {
-			base = string(entry.StackedOnHead)
-		}
-		changed, _ := commandOutput(w.remote.Bare, "diff", "--name-only", base+"..."+pullRequest.Head)
-		for _, file := range strings.Fields(changed) {
+		changed := w.changedFiles(state, number)
+		for _, file := range changed {
 			for _, pattern := range w.config.IsolatePaths {
 				if domain.MatchPathGlob(pattern, file) {
 					return true
@@ -427,6 +420,40 @@ func (w *world) stacksLandedInOrder(landed []int) {
 			if stacked && at[parent] > at[number] {
 				w.t.Fatalf("#%d landed before #%d, which it is stacked on", number, parent)
 			}
+		}
+	}
+}
+
+// changedFiles are a pull request's changed files as the queue read them:
+// against its base branch, or for a stacked entry the head it was stacked
+// on (the queue read them before retargeting it).
+func (w *world) changedFiles(state *domain.State, number domain.PullRequestNumber) []string {
+	pullRequest := w.gh.PullRequests[int(number)]
+	if pullRequest == nil {
+		return nil
+	}
+	base := "refs/heads/" + pullRequest.Base
+	if entry := state.Entries[number]; entry != nil && entry.StackedOnHead != "" {
+		base = string(entry.StackedOnHead)
+	}
+	changed, _ := commandOutput(w.remote.Bare, "diff", "--name-only", base+"..."+pullRequest.Head)
+	return strings.Fields(changed)
+}
+
+// lanesNeverShareABatch checks that every batch holds one lane's entries.
+func (w *world) lanesNeverShareABatch() {
+	w.t.Helper()
+	if len(w.config.LanePaths) == 0 {
+		return
+	}
+	state := w.state()
+	for _, batch := range state.Batches {
+		lanes := map[domain.Lane]bool{}
+		for _, number := range batch.Entries {
+			lanes[w.config.LaneOf(&domain.PullRequest{ChangedFiles: w.changedFiles(state, number)})] = true
+		}
+		if len(lanes) > 1 {
+			w.t.Fatalf("batch %d holds entries of lanes %v: %v", batch.ID, lanes, batch.Entries)
 		}
 	}
 }

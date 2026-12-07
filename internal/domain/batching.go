@@ -94,6 +94,10 @@ func (r *Reconciliation) compose(ready []*Entry) Composition {
 	}
 	limit, from := r.sizeLimit()
 	chosen := r.formation.Form(candidates, limit)
+	in := ""
+	if r.settings.lanesOn() {
+		in = "in " + r.laneOf(ready[0]).String() + ", "
+	}
 	var why string
 	switch {
 	case r.settings.Formation == "single":
@@ -107,7 +111,7 @@ func (r *Reconciliation) compose(ready []*Entry) Composition {
 	default:
 		why = fmt.Sprintf("the first %d ready entries: %s", len(chosen), r.boundBy(chosen, candidates[len(chosen)], limit, from))
 	}
-	return Composition{Entries: chosen, Why: why}
+	return Composition{Entries: chosen, Why: in + why}
 }
 
 func allReady(n int) string {

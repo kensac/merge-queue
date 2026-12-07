@@ -1,0 +1,57 @@
+// Package lanecommand runs [lanes] command, which names the lanes a pull
+// request is in: a monorepo's own tool for what a change affects.
+//
+// The command runs with sh in the workflow's checkout of the base branch,
+// never pull request code. It gets the pull request's changed files on
+// standard input, one per line, and MERGE_QUEUE_PULL_REQUEST, its number, in
+// its environment; it prints the lanes, one per line (none is no lane).
+package lanecommand
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kensac/merge-queue/internal/domain"
+)
+
+// Timeout bounds one run of the command.
+const Timeout = time.Minute
+
+// Command is [lanes] command, run in Dir.
+type Command struct {
+	Command string
+	Dir     string
+}
+
+// LanesOf implements the executor's port.
+func (c Command) LanesOf(ctx context.Context, pullRequest *domain.PullRequest) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	run := exec.CommandContext(ctx, "sh", "-c", c.Command)
+	run.Dir = c.Dir
+	run.Env = append(os.Environ(), "MERGE_QUEUE_PULL_REQUEST="+strconv.Itoa(int(pullRequest.Number)))
+	run.Stdin = strings.NewReader(strings.Join(pullRequest.ChangedFiles, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	run.Stdout, run.Stderr = &stdout, &stderr
+	if err := run.Run(); err != nil {
+		return nil, fmt.Errorf("[lanes] command %q for %s: %w: %s", c.Command, pullRequest.Number, err,
+			strings.TrimSpace(stderr.String()))
+	}
+	var lanes []string
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		if lane := strings.TrimSpace(line); lane != "" {
+			if strings.Contains(lane, "+") {
+				return nil, fmt.Errorf("[lanes] command %q for %s printed %q: a lane name cannot hold +",
+					c.Command, pullRequest.Number, lane)
+			}
+			lanes = append(lanes, lane)
+		}
+	}
+	return lanes, nil
+}

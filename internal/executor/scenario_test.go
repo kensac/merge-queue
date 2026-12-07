@@ -583,3 +583,31 @@ func TestAStackLandsInOrderAndOutlivesItsBaseBranch(t *testing.T) {
 		})
 	}
 }
+
+// Lanes keep batches apart: a pull request is in the lanes its changed files
+// (or the lane command) put it in, and a batch only holds one lane's.
+func TestLanesNeverShareABatch(t *testing.T) {
+	t.Parallel()
+	for name, lanes := range map[string]string{
+		"paths":   "[lanes]\npaths = { web = [\"web/**\"], api = [\"api/**\"] }\n",
+		"command": "[lanes]\ncommand = 'cut -d/ -f1 | grep -E \"^(web|api)$\" | sort -u'\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, lanes)
+			w.openPullRequest(1, map[string]string{"web/a.txt": "a\n"}, label)
+			w.openPullRequest(2, map[string]string{"api/b.txt": "b\n"}, label)
+			w.openPullRequest(3, map[string]string{"web/c.txt": "c\n"}, label)
+			w.reconcileOK()
+			batches := w.state().Batches
+			if len(batches) != 2 || !slices.Equal(batches[0].Entries, []domain.PullRequestNumber{1, 3}) ||
+				!strings.Contains(batches[0].Why, "in lane web") {
+				t.Fatalf("batches:\n%s", w.output)
+			}
+			w.settle(6)
+			if landed := w.landed(); len(landed) != 3 {
+				t.Fatalf("landed %v", landed)
+			}
+		})
+	}
+}

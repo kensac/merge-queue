@@ -32,6 +32,9 @@ type PullRequest struct {
 	// ChangedFiles are the paths the pull request changes, read only when
 	// [batching] isolate_paths needs them.
 	ChangedFiles []string
+	// CommandLanes are the lanes [lanes] command printed for it, when one is
+	// configured.
+	CommandLanes []string
 	AutoMerge    bool
 }
 

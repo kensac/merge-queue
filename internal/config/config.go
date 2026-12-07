@@ -96,6 +96,7 @@ var known = map[string][]string{
 	"admission": {"reject_patterns"},
 	"batching":  {"wait", "wait_reason", "adaptive", "isolate_label", "isolate_paths"},
 	"priority":  {"levels", "label_prefix"},
+	"lanes":     {"paths", "command"},
 }
 
 // Load reads and checks the configuration file.
@@ -203,6 +204,7 @@ func Parse(data map[string]any) (Config, error) {
 	}
 	collect(parseBatching(batching, &c))
 	collect(parsePriority(tables["priority"], &c))
+	collect(parseLanes(tables["lanes"], &c))
 	var patterns []string
 	collect(admission.strs("reject_patterns", &patterns))
 	for _, pattern := range patterns {
@@ -360,11 +362,8 @@ func parseBatching(batching table, c *Config) error {
 	c.IsolateLabel = domain.LabelName(isolateLabel)
 	collect(batching.strs("isolate_paths", &c.IsolatePaths))
 	for _, pattern := range c.IsolatePaths {
-		for _, segment := range strings.Split(pattern, "/") {
-			if _, err := path.Match(segment, ""); err != nil {
-				collect(errorf("[batching] isolate_paths: bad pattern %q: %v", pattern, err))
-				break
-			}
+		if err := checkGlob(pattern); err != nil {
+			collect(errorf("[batching] isolate_paths: %v", err))
 		}
 	}
 	return errors.Join(errs...)
@@ -399,4 +398,53 @@ func parsePriority(priority table, c *Config) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// parseLanes reads [lanes]: lanes by path globs, or a command that names
+// them.
+func parseLanes(lanes table, c *Config) error {
+	var errs []error
+	if err := lanes.str("command", &c.LaneCommand); err != nil {
+		errs = append(errs, err)
+	}
+	raw, ok := lanes.values["paths"]
+	if !ok {
+		return errors.Join(errs...)
+	}
+	if c.LaneCommand != "" {
+		return errors.Join(append(errs, errorf("[lanes] has both paths and command; the command decides, so drop one"))...)
+	}
+	paths, isTable := raw.(map[string]any)
+	if !isTable {
+		return errors.Join(append(errs, errorf(`[lanes] paths must be a table of lane names to globs, like { web = ["web/**"] }`))...)
+	}
+	c.LanePaths = map[string][]string{}
+	for name, value := range paths {
+		if name == "" || strings.ContainsAny(name, "+ \t") {
+			errs = append(errs, errorf("[lanes] paths: %q cannot name a lane", name))
+			continue
+		}
+		var patterns []string
+		if err := (table{"lanes", map[string]any{name: value}}).strs(name, &patterns); err != nil {
+			errs = append(errs, errorf("[lanes] paths: %s must be a list of globs", name))
+			continue
+		}
+		for _, pattern := range patterns {
+			if err := checkGlob(pattern); err != nil {
+				errs = append(errs, errorf("[lanes] paths: %s: %v", name, err))
+			}
+		}
+		c.LanePaths[name] = patterns
+	}
+	return errors.Join(errs...)
+}
+
+// checkGlob refuses a glob path.Match would refuse in any segment.
+func checkGlob(pattern string) error {
+	for _, segment := range strings.Split(pattern, "/") {
+		if _, err := path.Match(segment, ""); err != nil {
+			return fmt.Errorf("bad pattern %q: %w", pattern, err)
+		}
+	}
+	return nil
 }

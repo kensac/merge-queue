@@ -21,6 +21,7 @@ import (
 	"github.com/kensac/merge-queue/internal/executor"
 	"github.com/kensac/merge-queue/internal/githubapi"
 	"github.com/kensac/merge-queue/internal/gitrepo"
+	"github.com/kensac/merge-queue/internal/lanecommand"
 	"github.com/kensac/merge-queue/internal/setupcheck"
 	"github.com/kensac/merge-queue/internal/statestore"
 )
@@ -318,12 +319,13 @@ func build(o options, env Env) (*built, error) {
 				RequirementSources: c.RequirementSources, FallbackRequirements: c.FallbackRequirements,
 				CheckWorkflows: c.CheckWorkflows, RunnerConcurrency: c.RunnerConcurrency,
 				ConcurrentBatches: c.ConcurrentBatches, AssumeLabelled: assumeLabelled,
-				ReadChangedFiles: len(c.IsolatePaths) > 0,
+				ReadChangedFiles: len(c.IsolatePaths) > 0 || len(c.LanePaths) > 0 || c.LaneCommand != "",
 			},
 		},
 		Git:                 gitrepo.New(env.Dir, !onActions),
 		Store:               &statestore.Branch{API: client, Branch: c.StateBranch, Path: c.StatePath},
 		Clock:               env.Clock,
+		Lanes:               lanecommand.Command{Command: c.LaneCommand, Dir: env.Dir},
 		DryRun:              o.dryRun,
 		MayLand:             onActions,
 		CanOpenPullRequests: pullRequestToken != "" || !onActions,
