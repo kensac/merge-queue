@@ -38,7 +38,7 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - { name: unit, packages: "./cmd/... ./internal/domain/... ./internal/config/... ./internal/commands/... ./internal/githubapi/... ./internal/statestore/... ./internal/setupcheck/... ./internal/cli/..." }
+          - { name: unit, packages: "./cmd/... ./internal/domain/... ./internal/config/... ./internal/commands/... ./internal/githubapi/... ./internal/statestore/... ./internal/setupcheck/... ./internal/lanecommand/... ./internal/cli/..." }
           - { name: scenario, packages: "./internal/executor/... ./internal/gitrepo/..." }
     name: test (${{ matrix.part.name }})
     steps:
