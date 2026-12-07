@@ -77,6 +77,16 @@ func LandedComment(batch *Batch, entry PullRequestNumber, repository string) str
 	}, "\n")
 }
 
+// MergedComment is the status comment of an entry landed with a merge
+// commit: GitHub already shows the pull request as merged.
+func MergedComment(batch *Batch, entry PullRequestNumber, repository string, base BranchName) string {
+	return strings.Join([]string{
+		StatusCommentMarker,
+		fmt.Sprintf("**Merge queue:** merged into %s by https://github.com/%s/commit/%s in batch %d (with %s).",
+			base, repository, batch.EntryCommits[entry], batch.ID, Numbers(batch.Entries)),
+	}, "\n")
+}
+
 // StatusDigest is the digest the state keeps of a status comment's text.
 func StatusDigest(body string) string {
 	sum := sha256.Sum256([]byte(body))

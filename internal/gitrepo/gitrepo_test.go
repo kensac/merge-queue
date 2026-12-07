@@ -29,14 +29,23 @@ func fixture(t *testing.T) (*testutil.Remote, map[int]string) {
 func candidate(number int, heads map[int]string, body string) domain.BatchCandidate {
 	return domain.BatchCandidate{
 		Entry: domain.PullRequestNumber(number), Head: domain.CommitSHA(heads[number]),
-		Title: fmt.Sprintf("Change %d", number), Body: body,
+		HeadBranch: domain.BranchName(fmt.Sprintf("feature-%d", number)),
+		Title:      fmt.Sprintf("Change %d", number), Body: body,
 	}
 }
 
 func build(t *testing.T, r *testutil.Remote, base string, workflows bool, candidates ...domain.BatchCandidate) built {
 	t.Helper()
+	return buildLanding(t, r, domain.SquashLanding, base, workflows, candidates...)
+}
+
+func buildLanding(t *testing.T, r *testutil.Remote, landing domain.LandingStyle, base string, workflows bool,
+	candidates ...domain.BatchCandidate,
+) built {
+	t.Helper()
 	outcome, err := gitrepo.New(r.Clone, workflows).BuildBatch(context.Background(), domain.BuildBatch{
-		Batch: 1, Branch: "merge-queue/batch-1", BatchBase: domain.CommitSHA(base), Candidates: candidates,
+		Batch: 1, Branch: "merge-queue/batch-1", BatchBase: domain.CommitSHA(base), Style: landing,
+		Candidates: candidates,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -192,5 +201,54 @@ func TestAMessageTrimsTheTitleAndNormalisesLineEndings(t *testing.T) {
 		if got := gitrepo.EntryCommitMessage(c); got != want {
 			t.Errorf("EntryCommitMessage(%+v) = %q, want %q", c, got, want)
 		}
+	}
+}
+
+func TestUnderTheMergeLandingEachPullRequestIsMergedWithItsOwnCommits(t *testing.T) {
+	t.Parallel()
+	r, heads := fixture(t)
+	result := buildLanding(t, r, domain.MergeLanding, r.Base, false, candidate(1, heads, ""), candidate(2, heads, ""))
+	if !slices.Equal(result.order, []int{1, 2}) {
+		t.Fatalf("order = %v", result.order)
+	}
+	log := testutil.Git(t, r.Clone, "log", "--first-parent", "--format=%s|%cn", r.Base+".."+result.head)
+	if log != "Merge pull request #2 from feature-2|github-actions[bot]\nMerge pull request #1 from feature-1|github-actions[bot]" {
+		t.Fatalf("log = %q", log)
+	}
+	// The pull request's own commit is the merge's second parent, so once
+	// the base holds it GitHub shows the pull request as merged.
+	for number := range 2 {
+		number++
+		if parent := testutil.Git(t, r.Clone, "rev-parse", result.commits[number]+"^2"); parent != heads[number] {
+			t.Fatalf("#%d's merge has %s as its second parent, not its head %s", number, parent, heads[number])
+		}
+	}
+	if message := testutil.Git(t, r.Clone, "log", "-1", "--format=%B", result.commits[1]); message !=
+		"Merge pull request #1 from feature-1\n\nChange 1" {
+		t.Fatalf("message = %q", message)
+	}
+}
+
+func TestUnderTheMergeLandingAConflictIsLeftOutAsUnderSquash(t *testing.T) {
+	t.Parallel()
+	r, heads := fixture(t)
+	result := buildLanding(t, r, domain.MergeLanding, r.Base, false, candidate(2, heads, ""), candidate(3, heads, ""), candidate(1, heads, ""))
+	if !slices.Equal(result.order, []int{2, 1}) {
+		t.Fatalf("order = %v", result.order)
+	}
+	want := skip{Reason: domain.EvictedConflict, Detail: "conflicts with pull requests ahead of it in this batch in shared.txt"}
+	if result.skipped[3] != want {
+		t.Fatalf("skipped = %+v", result.skipped)
+	}
+}
+
+func TestUnderTheMergeLandingAMergedPullRequestOrAWorkflowChangeIsLeftOut(t *testing.T) {
+	t.Parallel()
+	r, heads := fixture(t)
+	first := buildLanding(t, r, domain.MergeLanding, r.Base, false, candidate(1, heads, ""))
+	again := buildLanding(t, r, domain.MergeLanding, first.head, false, candidate(1, heads, ""), candidate(4, heads, ""))
+	if again.skipped[1].Reason != domain.EvictedNoChanges || again.skipped[4].Reason != domain.EvictedWorkflowChange ||
+		again.head != first.head {
+		t.Fatalf("again = %+v", again)
 	}
 }

@@ -91,9 +91,20 @@ head to exactly the second's batch base, so the second can land right after.
 reconcile from `[capacity] runner_concurrency` and the jobs one batch's CI
 takes, unless `[capacity] concurrent_batches` sets it.
 
-**Entry commit.** The commit one entry becomes in a batch: the change of its
-pull request squashed onto the batch so far, with the pull request's title
-and number as the subject and its body as the message.
+**Entry commit.** The commit one entry becomes in a batch, as the
+**landing style** (`[queue] landing`) says:
+
+- `squash` (the default): the change of its pull request squashed onto the
+  batch so far, authored by the pull request's author, with its title and
+  number as the subject and its body as the message. The queue closes the
+  pull request once it lands, with a link to the entry commit.
+- `merge`: a merge commit of the pull request's head into the batch so far,
+  "Merge pull request #N from <branch>" with the title as its message. The
+  pull request's own commits land with it, so once the base holds its head
+  GitHub shows the pull request as merged; the queue does not close it.
+
+Either way an entry that conflicts, changes workflows without a token that
+may push them, or adds nothing is left out of the batch and evicted.
 
 **Attempt.** One CI run of a batch's candidate commit. A rerun of the batch's
 workflow runs is a new attempt of the same batch; a rebuilt batch is a new

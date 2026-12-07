@@ -7,6 +7,12 @@ top and become the release's notes.
 
 ## Unreleased
 
+### Added
+
+- `[queue] landing = "merge"`: each pull request lands with its own commits
+  behind a merge commit, and GitHub shows it as merged. `"squash"`, the
+  default, is v1's landing.
+
 ### Fixed
 
 - On Windows runners the action refused the binary it had downloaded: the

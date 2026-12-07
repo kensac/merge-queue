@@ -314,7 +314,11 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 			comment, head = entry.StatusComment, entry.QueuedHead
 			delete(r.state.Entries, number)
 		}
-		r.act(WriteStatusComment{Entry: number, Comment: comment, Body: LandedComment(batch, number, repository)})
+		landed := LandedComment(batch, number, repository)
+		if r.settings.landingStyle() == MergeLanding {
+			landed = MergedComment(batch, number, repository, r.settings.Base)
+		}
+		r.act(WriteStatusComment{Entry: number, Comment: comment, Body: landed})
 		if head != "" {
 			r.act(SetCommitStatus{
 				Entry: number, Commit: head, State: StatusSuccess,
@@ -327,7 +331,11 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 				r.act(RemoveLabels{Entry: number, Labels: labels})
 			}
 		}
-		r.act(ClosePullRequest{Entry: number})
+		// A merged entry's head is on the base, so GitHub marks the pull
+		// request merged itself; a squashed one is closed.
+		if r.settings.landingStyle() == SquashLanding {
+			r.act(ClosePullRequest{Entry: number})
+		}
 		if pullRequest != nil && r.settings.DeleteHeadBranch && pullRequest.HeadRepository == repository &&
 			pullRequest.HeadBranch != r.settings.Base {
 			r.act(DeleteHeadBranch{Entry: number, Branch: pullRequest.HeadBranch})
@@ -443,19 +451,22 @@ func (r *Reconciliation) PreemptForHotfix() {
 
 // BatchCandidate is one entry offered to a batch build.
 type BatchCandidate struct {
-	Entry PullRequestNumber
-	Head  CommitSHA
-	Title string
-	Body  string
+	Entry      PullRequestNumber
+	Head       CommitSHA
+	HeadBranch BranchName
+	Title      string
+	Body       string
 }
 
-// BuildBatch builds a batch: each candidate's change is squashed, in order,
-// onto the batch base, and the result is pushed to the batch branch. A
+// BuildBatch builds a batch: each candidate's change is applied, in order,
+// onto the batch base in its landing style, and the result is pushed to the
+// batch branch. A
 // candidate that conflicts, changes workflows or has no changes is left out.
 type BuildBatch struct {
 	Batch      BatchID
 	Branch     BranchName
 	BatchBase  CommitSHA
+	Style      LandingStyle
 	Candidates []BatchCandidate
 }
 
@@ -507,11 +518,12 @@ func (r *Reconciliation) NextBatch() *BuildBatch {
 	}
 	id := r.state.NextBatchID
 	r.state.NextBatchID++
-	build := BuildBatch{Batch: id, Branch: r.settings.BatchBranch(id), BatchBase: batchBase}
+	build := BuildBatch{Batch: id, Branch: r.settings.BatchBranch(id), BatchBase: batchBase, Style: r.settings.landingStyle()}
 	for _, entry := range chosen {
 		pullRequest := r.snapshot.PullRequests[entry.PullRequest]
 		build.Candidates = append(build.Candidates, BatchCandidate{
-			Entry: entry.PullRequest, Head: entry.QueuedHead, Title: pullRequest.Title, Body: pullRequest.Body,
+			Entry: entry.PullRequest, Head: entry.QueuedHead, HeadBranch: pullRequest.HeadBranch,
+			Title: pullRequest.Title, Body: pullRequest.Body,
 		})
 	}
 	r.building = &build

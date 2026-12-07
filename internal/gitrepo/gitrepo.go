@@ -129,8 +129,16 @@ func EntryCommitMessage(candidate domain.BatchCandidate) string {
 	return subject + "\n\n" + body + "\n"
 }
 
-// BuildBatch implements the port: it squashes each candidate onto the batch
-// base in order, leaving out what cannot apply. It does not push.
+// MergeCommitMessage is a candidate's merge commit message under the merge
+// landing style, as GitHub writes it.
+func MergeCommitMessage(candidate domain.BatchCandidate) string {
+	return fmt.Sprintf("Merge pull request #%d from %s\n\n%s\n", candidate.Entry, candidate.HeadBranch,
+		strings.TrimSpace(candidate.Title))
+}
+
+// BuildBatch implements the port: it applies each candidate onto the batch
+// base in order, squashed or merged in build.Style, leaving out what
+// cannot apply. It does not push.
 func (g *Repository) BuildBatch(ctx context.Context, build domain.BuildBatch) (domain.BuildOutcome, error) {
 	refspecs := make([]string, 0, len(build.Candidates)+1)
 	for _, candidate := range build.Candidates {
@@ -153,14 +161,14 @@ func (g *Repository) BuildBatch(ctx context.Context, build domain.BuildBatch) (d
 	if _, err := g.Run(ctx, "", nil, "worktree", "add", "--detach", "--quiet", worktree, string(build.BatchBase)); err != nil {
 		return domain.BuildOutcome{}, err
 	}
-	outcome, err := g.squashCandidates(ctx, worktree, build)
+	outcome, err := g.applyCandidates(ctx, worktree, build)
 	if err != nil {
 		return outcome, fmt.Errorf("building batch %d: %w", build.Batch, err)
 	}
 	return outcome, nil
 }
 
-func (g *Repository) squashCandidates(ctx context.Context, worktree string, build domain.BuildBatch) (domain.BuildOutcome, error) {
+func (g *Repository) applyCandidates(ctx context.Context, worktree string, build domain.BuildBatch) (domain.BuildOutcome, error) {
 	outcome := domain.BuildOutcome{
 		EntryCommits: map[domain.PullRequestNumber]domain.CommitSHA{},
 		LeftOut:      map[domain.PullRequestNumber]domain.LeftOut{},
@@ -182,7 +190,18 @@ func (g *Repository) squashCandidates(ctx context.Context, worktree string, buil
 			continue
 		}
 		head := string(candidate.Head)
-		if output, err := g.Run(ctx, worktree, identity(), "merge", "--squash", "--quiet", head); err != nil {
+		if build.Style == domain.MergeLanding && g.Succeeds(ctx, worktree, "merge-base", "--is-ancestor", head, "HEAD") {
+			// Everything it has is already in the batch: nothing to merge.
+			outcome.LeftOut[candidate.Entry] = domain.LeftOut{Reason: domain.EvictedNoChanges}
+			continue
+		}
+		apply := []string{"merge", "--squash", "--quiet", head}
+		if build.Style == domain.MergeLanding {
+			// Stop before committing, so the change can be checked as a
+			// squash's is; hooks never run (--no-verify on the commit).
+			apply = []string{"merge", "--no-ff", "--no-commit", "--quiet", head}
+		}
+		if output, err := g.Run(ctx, worktree, identity(), apply...); err != nil {
 			slog.Info("entry does not apply", "batch", build.Batch, "entry", int(candidate.Entry), "git", output+err.Error())
 			conflicted, _ := g.Run(ctx, worktree, nil, "diff", "--name-only", "--diff-filter=U")
 			if err := reset(); err != nil {
@@ -230,16 +249,7 @@ func (g *Repository) squashCandidates(ctx context.Context, worktree string, buil
 			}
 			continue
 		}
-		author, err := g.Run(ctx, "", nil, "log", "-1", "--format=%an%x00%ae", head)
-		if err != nil {
-			return outcome, err
-		}
-		name, email, _ := strings.Cut(author, "\x00")
-		env := append(identity(), "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email)
-		// Whitespace only: a body line starting with # is kept, as a GitHub
-		// squash merge keeps it.
-		if _, err := g.Run(ctx, worktree, env, "commit", "--quiet", "--no-verify", "--cleanup=whitespace",
-			"--message="+EntryCommitMessage(candidate)); err != nil {
+		if err := g.commitEntry(ctx, worktree, build.Style, candidate); err != nil {
 			return outcome, err
 		}
 		commit, err := g.Run(ctx, worktree, nil, "rev-parse", "HEAD")
@@ -248,7 +258,7 @@ func (g *Repository) squashCandidates(ctx context.Context, worktree string, buil
 		}
 		outcome.EntryCommits[candidate.Entry] = domain.CommitSHA(commit)
 		outcome.Applied = append(outcome.Applied, candidate.Entry)
-		slog.Info("squashed entry", "batch", build.Batch, "entry", int(candidate.Entry), "commit", domain.CommitSHA(commit).Short())
+		slog.Info("applied entry", "style", string(build.Style), "batch", build.Batch, "entry", int(candidate.Entry), "commit", domain.CommitSHA(commit).Short())
 	}
 	outcome.Candidate = build.BatchBase
 	if len(outcome.Applied) > 0 {
@@ -259,4 +269,23 @@ func (g *Repository) squashCandidates(ctx context.Context, worktree string, buil
 		outcome.Candidate = domain.CommitSHA(head)
 	}
 	return outcome, nil
+}
+
+// commitEntry commits the applied candidate: as its author when squashed, as
+// the queue when merged (the merged commits keep their authors).
+func (g *Repository) commitEntry(ctx context.Context, worktree string, style domain.LandingStyle, candidate domain.BatchCandidate) error {
+	env := identity()
+	message := MergeCommitMessage(candidate)
+	if style != domain.MergeLanding {
+		author, err := g.Run(ctx, "", nil, "log", "-1", "--format=%an%x00%ae", string(candidate.Head))
+		if err != nil {
+			return err
+		}
+		name, email, _ := strings.Cut(author, "\x00")
+		env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email)
+		message = EntryCommitMessage(candidate)
+	}
+	// Whitespace only: a body line starting with # is kept, as GitHub keeps it.
+	_, err := g.Run(ctx, worktree, env, "commit", "--quiet", "--no-verify", "--cleanup=whitespace", "--message="+message)
+	return err
 }

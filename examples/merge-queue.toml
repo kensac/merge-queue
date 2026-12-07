@@ -11,6 +11,10 @@ label = "ready-to-merge"
 hotfix_label = "ready-to-merge:hotfix"
 batch_branch_prefix = "merge-queue/batch-"
 state_branch = "merge-queue/state"
+# How each pull request goes onto the base: "squash" (the default: one
+# commit per pull request, which the queue then closes) or "merge" (a merge
+# commit keeping its commits; GitHub shows the pull request as merged).
+# landing = "merge"
 ordering = "priority-fifo"
 formation = "greedy"
 # Off: dropping a batch in flight discards the CI it has run, and a hotfix is
