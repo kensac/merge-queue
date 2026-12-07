@@ -182,7 +182,8 @@ rerun produces a newer check of the same name, which replaces the older one.
 
 **CheckRequirement.** A check the base branch requires: a name, and the app
 that must report it when protection says so. Read each reconcile from branch
-protection and rulesets (`[checks] sources`); never empty.
+protection and rulesets (`[checks] sources`), or, for a repository without
+protection, listed in `[checks] required`; never empty.
 
 **Verdict.** What a commit's checks add up to against the
 CheckRequirements: **passed** (every requirement's newest check passed),

@@ -18,6 +18,11 @@ top and become the release's notes.
 - Two check stages: `[checks] second_stage_workflows` are dispatched on a
   batch branch once every required check but `second_stage_checks` passed
   there; a pull request's own head is judged without the second stage.
+- Repositories without branch protection: `[checks] required` lists the
+  required checks instead of reading protection. The README says what then
+  enforces what, and what the queue costs in Actions minutes on a private
+  repository (the example's 5-minute schedule alone is about 8,600 billed
+  minutes a month; schedule it hourly there).
 - Notifications: `[notify]` sends one message per reconcile, after its state
   is saved, to Slack, Discord, ntfy or a generic webhook (JSON signed with
   HMAC-SHA256 in `X-Merge-Queue-Signature-256`) about landings, evictions,

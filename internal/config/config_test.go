@@ -65,36 +65,40 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"same labels": {checksSection + "[queue]\nlabel = \"x\"\nhotfix_label = \"x\"\n", "must differ"},
 		"zero": {checksSection + "[capacity]\nrunner_concurrency = 0\nrunner_concurrency_reason = \"x\"\n",
 			"positive integer"},
-		"pattern":       {checksSection + "[admission]\nreject_patterns = [\"(\"]\n", "bad pattern"},
-		"no workflows":  {"[checks]\nworkflows = []\n", "[checks] workflows must name"},
-		"type":          {checksSection + "[queue]\nbase = 1\n", "[queue] base must be a string"},
-		"list type":     {"[checks]\nworkflows = \"ci.yml\"\n", "must be a list of strings"},
-		"bool":          {checksSection + "[queue]\nhotfix_preempts = \"yes\"\n", "true or false"},
-		"toml":          {"[checks\n", "not valid TOML"},
-		"state branch":  {checksSection + "[queue]\nstate_branch = \"merge-queue/batch-state\"\n", "batch branch"},
-		"not a table":   {"queue = 1\n" + checksSection, "[queue] must be a table"},
-		"landing":       {checksSection + "[queue]\nlanding = \"rebase\"\n", "unknown landing style"},
-		"wait reason":   {checksSection + "[batching]\nwait = \"5m\"\n", "wait needs wait_reason"},
-		"wait":          {checksSection + "[batching]\nwait = \"soon\"\nwait_reason = \"x\"\n", "not a duration"},
-		"long wait":     {checksSection + "[batching]\nwait = \"48h\"\nwait_reason = \"x\"\n", "between 0 and 24h"},
-		"levels":        {checksSection + "[priority]\nlevels = [\"high\"]\n", "must be a table"},
-		"level":         {checksSection + "[priority]\nlevels = { high = \"2\" }\n", "must be a whole number"},
-		"none level":    {checksSection + "[priority]\nlevels = { none = 2 }\n", "cannot name a level"},
-		"lanes both":    {checksSection + "[lanes]\ncommand = \"x\"\npaths = { web = [\"web/**\"] }\n", "both paths and command"},
-		"lane name":     {checksSection + "[lanes]\npaths = { \"a+b\" = [\"x\"] }\n", "cannot name a lane"},
-		"lane globs":    {checksSection + "[lanes]\npaths = { web = \"web/**\" }\n", "list of globs"},
-		"lane glob":     {checksSection + "[lanes]\npaths = { web = [\"web/[\"] }\n", "bad pattern"},
-		"retries":       {checksSection + "retries = 2\n", "retries needs retries_reason"},
-		"many retries":  {checksSection + "retries = 9\nretries_reason = \"x\"\n", "at most 5"},
-		"depth reason":  {checksSection + "pending_failure_depth = 2\n", "needs pending_failure_depth_reason"},
-		"freeze label":  {checksSection + "[queue]\nfreeze_label = \"ready-to-merge\"\n", "freeze_label must be a label of its own"},
-		"dashboard":     {checksSection + "[dashboard]\nlabel = \"merge-queue:freeze\"\n", "[dashboard] label must be a label of its own"},
-		"notify url":    {checksSection + "[notify]\nslack = \"https://hooks.slack.com/services/T/B/x\"\n", "not the secret itself"},
-		"notify event":  {checksSection + "[notify]\nslack = \"S\"\nevents = [\"landed\", \"lunch\"]\n", `"lunch" is none of`},
-		"notify secret": {checksSection + "[notify]\nwebhook_secret = \"S\"\n", "needs webhook"},
-		"ntfy token":    {checksSection + "[notify]\nntfy_token = \"T\"\n", "needs ntfy"},
-		"second stage":  {checksSection + "second_stage_workflows = [\"e2e.yml\"]\n", "go together"},
-		"glob":          {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
+		"pattern":              {checksSection + "[admission]\nreject_patterns = [\"(\"]\n", "bad pattern"},
+		"no workflows":         {"[checks]\nworkflows = []\n", "[checks] workflows must name"},
+		"type":                 {checksSection + "[queue]\nbase = 1\n", "[queue] base must be a string"},
+		"list type":            {"[checks]\nworkflows = \"ci.yml\"\n", "must be a list of strings"},
+		"bool":                 {checksSection + "[queue]\nhotfix_preempts = \"yes\"\n", "true or false"},
+		"toml":                 {"[checks\n", "not valid TOML"},
+		"state branch":         {checksSection + "[queue]\nstate_branch = \"merge-queue/batch-state\"\n", "batch branch"},
+		"not a table":          {"queue = 1\n" + checksSection, "[queue] must be a table"},
+		"landing":              {checksSection + "[queue]\nlanding = \"rebase\"\n", "unknown landing style"},
+		"wait reason":          {checksSection + "[batching]\nwait = \"5m\"\n", "wait needs wait_reason"},
+		"wait":                 {checksSection + "[batching]\nwait = \"soon\"\nwait_reason = \"x\"\n", "not a duration"},
+		"long wait":            {checksSection + "[batching]\nwait = \"48h\"\nwait_reason = \"x\"\n", "between 0 and 24h"},
+		"levels":               {checksSection + "[priority]\nlevels = [\"high\"]\n", "must be a table"},
+		"level":                {checksSection + "[priority]\nlevels = { high = \"2\" }\n", "must be a whole number"},
+		"none level":           {checksSection + "[priority]\nlevels = { none = 2 }\n", "cannot name a level"},
+		"lanes both":           {checksSection + "[lanes]\ncommand = \"x\"\npaths = { web = [\"web/**\"] }\n", "both paths and command"},
+		"lane name":            {checksSection + "[lanes]\npaths = { \"a+b\" = [\"x\"] }\n", "cannot name a lane"},
+		"lane globs":           {checksSection + "[lanes]\npaths = { web = \"web/**\" }\n", "list of globs"},
+		"lane glob":            {checksSection + "[lanes]\npaths = { web = [\"web/[\"] }\n", "bad pattern"},
+		"retries":              {checksSection + "retries = 2\n", "retries needs retries_reason"},
+		"many retries":         {checksSection + "retries = 9\nretries_reason = \"x\"\n", "at most 5"},
+		"depth reason":         {checksSection + "pending_failure_depth = 2\n", "needs pending_failure_depth_reason"},
+		"freeze label":         {checksSection + "[queue]\nfreeze_label = \"ready-to-merge\"\n", "freeze_label must be a label of its own"},
+		"dashboard":            {checksSection + "[dashboard]\nlabel = \"merge-queue:freeze\"\n", "[dashboard] label must be a label of its own"},
+		"notify url":           {checksSection + "[notify]\nslack = \"https://hooks.slack.com/services/T/B/x\"\n", "not the secret itself"},
+		"notify event":         {checksSection + "[notify]\nslack = \"S\"\nevents = [\"landed\", \"lunch\"]\n", `"lunch" is none of`},
+		"notify secret":        {checksSection + "[notify]\nwebhook_secret = \"S\"\n", "needs webhook"},
+		"ntfy token":           {checksSection + "[notify]\nntfy_token = \"T\"\n", "needs ntfy"},
+		"required and sources": {checksSection + "required = [\"ci\"]\nsources = [\"rulesets\"]\n", "drop them"},
+		"required none":        {checksSection + "required = []\n", "at least one check"},
+		"required stage": {checksSection + "required = [\"ci\"]\nsecond_stage_workflows = [\"e2e.yml\"]\nsecond_stage_checks = [\"e2e\"]\n",
+			"e2e is not in required"},
+		"second stage": {checksSection + "second_stage_workflows = [\"e2e.yml\"]\n", "go together"},
+		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -179,5 +183,16 @@ func TestNotificationsAreConfigured(t *testing.T) {
 	if len(c.Notify) != 2 || c.Notify[notify.Slack] != "SLACK_URL" || c.Notify[notify.Webhook] != "HOOK" ||
 		c.NotifySecret != "HOOK_SECRET" || !slices.Equal(c.NotifyEvents, []string{"landed"}) {
 		t.Fatalf("notify = %v %q %v", c.Notify, c.NotifySecret, c.NotifyEvents)
+	}
+}
+
+func TestRequiredChecksReplaceReadingProtection(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "required = [\"test\", \"lint\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RequirementSources != nil || !slices.Equal(c.FallbackRequirements, []domain.CheckName{"test", "lint"}) {
+		t.Fatalf("sources %v, requirements %v", c.RequirementSources, c.FallbackRequirements)
 	}
 }

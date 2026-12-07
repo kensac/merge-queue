@@ -142,6 +142,59 @@ attestation: `gh attestation verify merge-queue_linux_amd64 --repo kensac/merge-
 | `watch-minutes` | `0` | keep reconciling while a batch is in flight, up to this long, then hand over to a fresh run by dispatch |
 | `dry-run` | `false` | log every write instead of making it |
 
+## Without branch protection
+
+GitHub Free protects no branch of a private repository, by protection or by
+rulesets. The queue still works there: list the required checks yourself.
+
+```toml
+[checks]
+workflows = ["ci.yml"]
+required = ["test", "lint"]
+```
+
+`required` replaces reading protection (`sources` and `fallback` then do not
+apply). A pull request is ready when its own head passed these, and a batch
+lands when its candidate passed them; the second stage's checks must be among
+them. What changes is who enforces it:
+
+- Nothing on GitHub refuses a fast-forward to a commit that failed. The queue
+  checks the verdict itself before it lands (invariant 1), but only the queue
+  does.
+- Anyone who can write can still push to the base or merge a pull request by
+  hand. The queue sees the base move, abandons the batches in flight and
+  builds them again, so the CI they ran is spent twice.
+- A check named here that no job reports leaves every batch waiting. Name
+  checks as GitHub shows them on a pull request (the job's `name`, or its id).
+
+## What it costs in Actions minutes
+
+Public repositories run standard GitHub-hosted runners free. A private one
+pays for minutes beyond the plan's included ones, and GitHub bills each job
+rounded up to a whole minute, so the queue's own runs count, not just its
+CI. With the example workflow:
+
+- **The schedule.** A reconcile every 5 minutes is 288 jobs a day, each
+  billed as at least a minute: about 8,600 minutes a month while idle, more
+  than GitHub Free includes. On a private repository schedule it hourly
+  (`0 * * * *`, about 720 minutes a month): the schedule is only the safety
+  net for events GitHub did not deliver, so this costs latency on a missed
+  event, never correctness.
+- **The watch.** With `watch-minutes: 50` one job keeps reconciling while a
+  batch is in flight, so busy hours cost their wall-clock time. Other
+  triggers meanwhile wait in the concurrency group or are cancelled before
+  they start, which costs nothing. `watch-minutes: 0` costs about a minute
+  per event instead, and lands a batch at the next event after its checks
+  finish rather than at once.
+- **Batches.** Each batch runs every `[checks] workflows` workflow once, on
+  top of each pull request's own CI: 1/b runs per pull request in batches of
+  b. A failed batch of n is bisected, up to about 2 log2(n) more runs to find
+  the culprit; batches built on it are abandoned and their runs lost, unless
+  `optimistic` or `pending_failure_depth` lets them stand. `retries` reruns
+  only the failed jobs. A second stage runs only on batches whose first
+  stage passed.
+- **Commands.** Each `/queue` comment is one short job.
+
 ## Troubleshooting
 
 **A labelled pull request does nothing until the next schedule; runs end in

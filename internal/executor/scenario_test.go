@@ -738,3 +738,22 @@ func TestTheDashboardIssueFollowsTheQueue(t *testing.T) {
 		t.Fatalf("dashboard after landing:\n%s", body)
 	}
 }
+
+// A repository without branch protection lists its required checks in
+// [checks] required: the queue judges by them alone, landing a batch that
+// passed them and never one that failed, with nothing on GitHub to refuse it.
+func TestWithoutProtectionTheListedChecksDecide(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[checks]\nrequired = [\""+ci+"\"]\n")
+	w.gh.Protection = nil
+	w.openPullRequest(1, file("a.txt"), label)
+	w.openPullRequest(2, map[string]string{"b.txt": Broken}, label)
+	w.settle(12)
+	if landed := w.landed(); !slices.Equal(landed, []int{1}) {
+		t.Fatalf("landed %v", landed)
+	}
+	if !strings.Contains(w.output, "Check requirements: "+ci) {
+		t.Fatalf("reconcile:\n%s", w.output)
+	}
+	w.expectComment(2, "failed again when tested on its own")
+}
