@@ -1,0 +1,496 @@
+// Package executor runs reconciles: it reads the State and a Snapshot
+// through its ports, has the domain plan, and applies the planned actions
+// through the ports.
+//
+// Every action is idempotent and the State is written last, so a reconcile
+// that stops part way leaves nothing the next cannot finish:
+//
+//   - a batch branch pushed but never recorded is an orphan, and is deleted;
+//   - the base fast-forwarded but the State not written: the next reconcile
+//     sees the base already contains the first batch's candidate commit and
+//     completes the landing;
+//   - status comments are found again by their marker and edited, not
+//     duplicated.
+//
+// In a dry run every write is logged instead of made, batches are still built
+// in a local worktree (so conflicts show in the plan), and nothing is saved.
+package executor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/kensac/merge-queue/internal/domain"
+)
+
+// Executor runs reconciles for one queue.
+type Executor struct {
+	Planner *domain.Planner
+	GitHub  GitHub
+	Git     Git
+	Store   Store
+	Clock   Clock
+	DryRun  bool
+	// MayLand: this executor may fast-forward the base. Only on Actions,
+	// with the workflow token, which cannot bypass protection; a person's
+	// token may be an admin's.
+	MayLand bool
+	// CanOpenPullRequests: batch pull requests can be opened with a token
+	// whose events start workflows (MERGE_QUEUE_TOKEN, or a person's token).
+	CanOpenPullRequests bool
+}
+
+// Report is what one reconcile did, for the log and the job summary.
+type Report struct {
+	Requirements   []domain.CheckName
+	Capacity       int
+	CapacityReason string
+	// Events are what happened to the queue, in the domain's words.
+	Events []string
+	// Writes are the actions applied (or, in a dry run, that would be).
+	Writes []string
+	Errors []string
+	// AwaitingPullRequest are batch branches whose batch pull request a
+	// person must open, for want of a token that can.
+	AwaitingPullRequest []domain.BranchName
+}
+
+func (e *Executor) settings() domain.Settings { return e.Planner.Settings() }
+
+func (e *Executor) now() string {
+	return e.Clock.Now().UTC().Format("2006-01-02T15:04:05+00:00")
+}
+
+// ReadSnapshot reads what a reconcile of the state works with.
+func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*domain.Snapshot, error) {
+	settings := e.settings()
+	snapshot := &domain.Snapshot{
+		Repository: e.GitHub.Repository(), BatchVerdicts: map[domain.BatchID]domain.Verdict{},
+		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: e.now(),
+	}
+	var err error
+	if snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx, settings.QueueLabels()); err != nil {
+		return nil, err
+	}
+	if snapshot.Requirements, err = e.GitHub.CheckRequirements(ctx); err != nil {
+		return nil, err
+	}
+	slog.Info("check requirements", "base", settings.Base, "checks", domain.RequirementNames(snapshot.Requirements))
+	named := state.QueuedEntries()
+	for _, batch := range state.Batches {
+		named = append(named, batch.Entries...)
+	}
+	if snapshot.PullRequests, err = e.GitHub.PullRequests(ctx, named, snapshot.Requirements); err != nil {
+		return nil, err
+	}
+	if snapshot.BaseHead, err = e.GitHub.BranchHead(ctx, settings.Base); err != nil {
+		return nil, err
+	}
+	for _, batch := range state.Batches {
+		checks, err := e.GitHub.ChecksOn(ctx, batch.Candidate)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.BatchVerdicts[batch.ID], err = domain.Judge(checks, snapshot.Requirements); err != nil {
+			return nil, err
+		}
+	}
+	if len(state.Batches) > 0 && snapshot.BaseHead != state.Batches[0].BatchBase {
+		first := state.Batches[0]
+		landed := snapshot.BaseHead == first.Candidate
+		if !landed {
+			if landed, err = e.GitHub.Contains(ctx, first.Candidate, snapshot.BaseHead); err != nil {
+				return nil, err
+			}
+		}
+		snapshot.FirstBatchLanded = landed
+	}
+	if snapshot.BatchBranches, err = e.GitHub.BatchBranches(ctx); err != nil {
+		return nil, err
+	}
+	// Every batch branch, not only the state's: a reconcile that stopped
+	// before writing the state may have opened the pull request of a batch
+	// this one rebuilds under the same BatchID.
+	for _, branch := range snapshot.BatchBranches {
+		if snapshot.OpenBatchPullRequests[branch], err = e.GitHub.HasOpenPullRequestFrom(ctx, branch); err != nil {
+			return nil, err
+		}
+	}
+	if snapshot.Capacity, snapshot.CapacityReason, err = e.GitHub.Capacity(ctx); err != nil {
+		return nil, err
+	}
+	slog.Info("capacity", "batches", snapshot.Capacity, "reason", snapshot.CapacityReason)
+	return snapshot, nil
+}
+
+// Reconcile is one reconcile: read, plan, apply, write the State.
+func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
+	report := &Report{}
+	state, version, err := e.Store.Load(ctx)
+	if err != nil {
+		return report, fmt.Errorf("reading the state: %w", err)
+	}
+	snapshot, err := e.ReadSnapshot(ctx, state)
+	if err != nil {
+		return report, fmt.Errorf("reading the snapshot: %w", err)
+	}
+	report.Requirements = domain.RequirementNames(snapshot.Requirements)
+	report.Capacity, report.CapacityReason = snapshot.Capacity, snapshot.CapacityReason
+
+	reconciliation := e.Planner.Begin(state, snapshot)
+	applier := &applier{executor: e, report: report}
+	reconciliation.AdmitAndWithdraw()
+	for landing := reconciliation.NextLanding(); landing != nil; landing = reconciliation.NextLanding() {
+		if err := applier.applyUpTo(ctx, reconciliation.Actions(), nil); err != nil {
+			return report, err
+		}
+		reconciliation.RecordLanding(applier.fastForwardBase(ctx, *landing))
+	}
+	reconciliation.PreemptForHotfix()
+	for build := reconciliation.NextBatch(); build != nil; build = reconciliation.NextBatch() {
+		if err := applier.applyUpTo(ctx, reconciliation.Actions(), nil); err != nil {
+			return report, err
+		}
+		outcome, err := applier.buildBatch(ctx, *build)
+		if err != nil {
+			// Its entries stay queued and the next reconcile tries again;
+			// what this one already decided is still applied and saved.
+			slog.Error("could not build or push a batch", "batch", int(build.Batch), "error", err)
+			report.Errors = append(report.Errors, fmt.Sprintf("batch %d: %v", build.Batch, err))
+			reconciliation.RecordBuildFailed()
+			break
+		}
+		reconciliation.RecordBatchBuilt(outcome)
+	}
+	plan := reconciliation.Finish()
+	if err := applier.applyUpTo(ctx, plan.Actions, plan.State); err != nil {
+		return report, err
+	}
+	for _, event := range plan.Events {
+		report.Events = append(report.Events, event.Describe())
+		slog.Info(event.Describe(), eventAttributes(event)...)
+	}
+	message := "no change"
+	if len(report.Events) > 0 {
+		message = strings.Join(report.Events, "; ")
+	}
+	if e.DryRun {
+		slog.Info("dry run: state not saved")
+		return report, nil
+	}
+	if _, err := e.Store.Save(ctx, plan.State, version, truncate("merge queue: "+message, 200)); err != nil {
+		return report, fmt.Errorf("writing the state: %w", err)
+	}
+	return report, nil
+}
+
+// applier applies a reconcile's actions in order as the planner produces
+// them. The step actions (FastForwardBase, BuildBatch) are applied by the
+// step that asked for them; applyUpTo skips them.
+type applier struct {
+	executor *Executor
+	report   *Report
+	applied  int
+}
+
+func (a *applier) write(action domain.Action, write func() error) error {
+	description := action.Describe()
+	a.report.Writes = append(a.report.Writes, description)
+	if a.executor.DryRun {
+		slog.Info("dry run: would "+description, logAttributes(action)...)
+		return nil
+	}
+	slog.Info(description, logAttributes(action)...)
+	return write()
+}
+
+// eventAttributes are an event's structured log keys.
+func eventAttributes(event domain.Event) []any {
+	attributes := []any{"event", strings.TrimPrefix(fmt.Sprintf("%T", event), "domain.")}
+	switch e := event.(type) {
+	case domain.EntryQueued:
+		attributes = append(attributes, "entry", int(e.Entry))
+	case domain.EntryDeparted:
+		attributes = append(attributes, "entry", int(e.Entry), "reason", e.Reason.Text())
+	case domain.BatchFormed:
+		attributes = append(attributes, "batch", int(e.Batch.ID))
+	case domain.BatchAbandoned:
+		attributes = append(attributes, "batch", int(e.Batch.ID))
+	case domain.BatchLanded:
+		attributes = append(attributes, "batch", int(e.Batch.ID))
+	case domain.AttemptStarted:
+		attributes = append(attributes, "batch", int(e.Batch.ID), "attempt", e.Attempt)
+	}
+	return attributes
+}
+
+// logAttributes are an action's structured log keys: action, and entry,
+// batch and attempt where it has them.
+func logAttributes(action domain.Action) []any {
+	attributes := []any{"action", strings.TrimPrefix(fmt.Sprintf("%T", action), "domain.")}
+	switch act := action.(type) {
+	case domain.PushBatchBranch:
+		attributes = append(attributes, "batch", int(act.Batch))
+	case domain.OpenBatchPullRequest:
+		attributes = append(attributes, "batch", int(act.Batch))
+	case domain.FastForwardBase:
+		attributes = append(attributes, "batch", int(act.Batch))
+	case domain.RerunFailedJobs:
+		attributes = append(attributes, "batch", int(act.Batch), "attempt", act.Attempt)
+	case domain.WriteStatusComment:
+		attributes = append(attributes, "entry", int(act.Entry))
+	case domain.SetCommitStatus:
+		attributes = append(attributes, "entry", int(act.Entry))
+	case domain.RemoveLabels:
+		attributes = append(attributes, "entry", int(act.Entry))
+	case domain.ClosePullRequest:
+		attributes = append(attributes, "entry", int(act.Entry))
+	case domain.DisableAutoMerge:
+		attributes = append(attributes, "entry", int(act.Entry))
+	case domain.DeleteHeadBranch:
+		attributes = append(attributes, "entry", int(act.Entry))
+	}
+	return attributes
+}
+
+// applyUpTo applies every action not yet applied. state, when given, records
+// the status comments written for entries still queued.
+func (a *applier) applyUpTo(ctx context.Context, actions []domain.Action, state *domain.State) error {
+	for ; a.applied < len(actions); a.applied++ {
+		if err := a.apply(ctx, actions[a.applied], state); err != nil {
+			return fmt.Errorf("%s: %w", actions[a.applied].Describe(), err)
+		}
+	}
+	return nil
+}
+
+func (a *applier) apply(ctx context.Context, action domain.Action, state *domain.State) error {
+	gh := a.executor.GitHub
+	write := func(perform func() error) error { return a.write(action, perform) }
+	switch act := action.(type) {
+	case domain.FastForwardBase, domain.BuildBatch:
+		return nil // applied by their step
+	case domain.CreateLabel:
+		return write(func() error { return gh.CreateLabel(ctx, act.Label, act.Colour) })
+	case domain.DeleteBranch:
+		return write(func() error { return gh.DeleteBranch(ctx, act.Branch) })
+	case domain.DeleteHeadBranch:
+		// Deleting a branch an open pull request targets closes that pull
+		// request.
+		targeted, err := gh.HasOpenPullRequestInto(ctx, act.Branch)
+		if err != nil || targeted {
+			return err
+		}
+		return write(func() error { return gh.DeleteBranch(ctx, act.Branch) })
+	case domain.OpenBatchPullRequest:
+		if !a.executor.CanOpenPullRequests {
+			// Branch protection counts checks only from pull_request workflow
+			// runs, and a pull request the workflow token opens starts none.
+			slog.Warn("a batch needs a pull request to start its checks: set MERGE_QUEUE_TOKEN, or open it by hand",
+				"batch", int(act.Batch), "branch", act.Branch)
+			a.report.AwaitingPullRequest = append(a.report.AwaitingPullRequest, act.Branch)
+			return nil
+		}
+		return write(func() error {
+			return gh.OpenPullRequest(ctx, act.Branch, a.executor.settings().Base, act.Title, act.Body)
+		})
+	case domain.WriteStatusComment:
+		return write(func() error {
+			comment, err := gh.WriteStatusComment(ctx, act.Entry, act.Comment, act.Body)
+			if err == nil && state != nil && comment != 0 {
+				state.RecordStatusComment(act.Entry, comment, act.Digest)
+			}
+			return err
+		})
+	case domain.SetCommitStatus:
+		return write(func() error { return gh.SetCommitStatus(ctx, act.Commit, act.State, act.Description) })
+	case domain.RemoveLabels:
+		labels := slices.Sorted(slices.Values(act.Labels))
+		return write(func() error {
+			for _, label := range labels {
+				if err := gh.RemoveLabel(ctx, act.Entry, label); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	case domain.ClosePullRequest:
+		return write(func() error { return gh.ClosePullRequest(ctx, act.Entry) })
+	case domain.DisableAutoMerge:
+		return write(func() error { return gh.DisableAutoMerge(ctx, act.NodeID) })
+	case domain.RerunFailedJobs:
+		return write(func() error { return gh.RerunFailedJobs(ctx, act.WorkflowRun) })
+	case domain.DispatchWorkflow:
+		return write(func() error { return gh.DispatchWorkflow(ctx, act.Workflow, act.Ref) })
+	}
+	return fmt.Errorf("unknown action %T", action)
+}
+
+// fastForwardBase lands a batch, reporting whether the base moved.
+func (a *applier) fastForwardBase(ctx context.Context, landing domain.FastForwardBase) bool {
+	if !a.executor.MayLand {
+		slog.Info(landing.Describe()+": left to the reconcile on Actions", "batch", int(landing.Batch))
+		return false
+	}
+	if a.executor.DryRun {
+		_ = a.write(landing, func() error { return nil })
+		return false
+	}
+	err := a.write(landing, func() error {
+		return a.executor.GitHub.FastForward(ctx, a.executor.settings().Base, landing.Candidate)
+	})
+	if err != nil {
+		slog.Error("landing was refused", "batch", int(landing.Batch), "error", err)
+		return false
+	}
+	return true
+}
+
+// buildBatch builds a batch and pushes it to its batch branch.
+func (a *applier) buildBatch(ctx context.Context, build domain.BuildBatch) (domain.BuildOutcome, error) {
+	slog.Info("building batch", "batch", int(build.Batch), "commit", build.BatchBase.Short())
+	outcome, err := a.executor.Git.BuildBatch(ctx, build)
+	if err != nil || len(outcome.Applied) == 0 {
+		return outcome, err
+	}
+	push := domain.PushBatchBranch{Batch: build.Batch, Branch: build.Branch, Candidate: outcome.Candidate}
+	err = a.write(push, func() error { return a.executor.Git.Push(ctx, outcome.Candidate, build.Branch) })
+	return outcome, err
+}
+
+// truncate keeps the first n characters of text.
+func truncate(text string, n int) string {
+	runes := []rune(text)
+	if len(runes) <= n {
+		return text
+	}
+	return string(runes[:n])
+}
+
+// ErrNoWorkflow is a dispatch with no calling workflow to dispatch.
+var ErrNoWorkflow = errors.New("cannot tell which workflow to dispatch: GITHUB_WORKFLOW_REF is not set")
+
+// DispatchReconcile starts a workflow run of the calling workflow on the
+// base. A dispatch made with the workflow token starts a workflow run,
+// unlike its pushes, pull requests and labels.
+func (e *Executor) DispatchReconcile(ctx context.Context, workflow string) error {
+	if workflow == "" {
+		return ErrNoWorkflow
+	}
+	description := "dispatch the next reconcile: " + workflow
+	if e.DryRun {
+		slog.Info("dry run: would " + description)
+		return nil
+	}
+	slog.Info(description)
+	return e.GitHub.DispatchWorkflow(ctx, workflow, e.settings().Base)
+}
+
+// RefreshStatusComment rewrites one entry's status comment from the saved
+// state and what GitHub reports now, without reconciling. False if it is not
+// queued.
+//
+// It reads the State and never writes it, so it runs outside the queue's
+// concurrency group and is never superseded there. The next reconcile still
+// compares against the digest it saved and rewrites the comment whenever
+// what it finds differs.
+func (e *Executor) RefreshStatusComment(ctx context.Context, number domain.PullRequestNumber) (bool, error) {
+	state, _, err := e.Store.Load(ctx)
+	if err != nil {
+		return false, fmt.Errorf("reading the state: %w", err)
+	}
+	entry := state.Entries[number]
+	if entry == nil {
+		return false, nil
+	}
+	requirements, err := e.GitHub.CheckRequirements(ctx)
+	if err != nil {
+		return false, err
+	}
+	pullRequests, err := e.GitHub.PullRequests(ctx, []domain.PullRequestNumber{number}, requirements)
+	if err != nil {
+		return false, err
+	}
+	snapshot := &domain.Snapshot{PullRequests: pullRequests, BatchVerdicts: map[domain.BatchID]domain.Verdict{}}
+	if batch := state.BatchHolding(number); batch != nil {
+		checks, err := e.GitHub.ChecksOn(ctx, batch.Candidate)
+		if err != nil {
+			return false, err
+		}
+		if snapshot.BatchVerdicts[batch.ID], err = domain.Judge(checks, requirements); err != nil {
+			return false, err
+		}
+	}
+	view, ok := e.Planner.ViewEntry(state, snapshot, number)
+	if !ok {
+		return false, nil
+	}
+	body := domain.QueuedComment(view, e.GitHub.Repository(), e.settings().QueueLabel)
+	if _, err := e.GitHub.WriteStatusComment(ctx, number, entry.StatusComment, body); err != nil {
+		return false, err
+	}
+	description := domain.CommitStatusDescription(view.Summary)
+	return true, e.GitHub.SetCommitStatus(ctx, entry.QueuedHead, domain.StatusPending, description)
+}
+
+// BatchInFlight reports whether the saved state has a batch testing.
+func (e *Executor) BatchInFlight(ctx context.Context) (bool, error) {
+	state, _, err := e.Store.Load(ctx)
+	if err != nil {
+		return false, fmt.Errorf("reading the state: %w", err)
+	}
+	return len(state.Batches) > 0, nil
+}
+
+// Polling while a batch is testing. Thirty seconds between polls: each poll
+// is two API calls (the candidate's check runs and statuses), about 240 an
+// hour, well inside the workflow token's 1,000 requests an hour per
+// repository with room for the reconciles. A full reconcile at least every
+// five minutes: events that arrive meanwhile wait behind this one in its
+// concurrency group, and five minutes is the schedule's interval they would
+// otherwise wait for.
+const (
+	PollInterval      = 30 * time.Second
+	ReconcileInterval = 5 * time.Minute
+)
+
+// WaitForFirstBatchVerdict returns when the first batch's verdict settles,
+// ReconcileInterval passes, or the deadline comes.
+func (e *Executor) WaitForFirstBatchVerdict(ctx context.Context, deadline time.Time) error {
+	state, _, err := e.Store.Load(ctx)
+	if err != nil || len(state.Batches) == 0 {
+		return err
+	}
+	first := state.Batches[0]
+	requirements, err := e.GitHub.CheckRequirements(ctx)
+	if err != nil {
+		return err
+	}
+	until := e.Clock.Now().Add(ReconcileInterval)
+	if deadline.Before(until) {
+		until = deadline
+	}
+	for e.Clock.Now().Before(until) {
+		if err := e.Clock.Sleep(ctx, PollInterval); err != nil {
+			return err
+		}
+		checks, err := e.GitHub.ChecksOn(ctx, first.Candidate)
+		if err != nil {
+			return err
+		}
+		verdict, err := domain.Judge(checks, requirements)
+		if err != nil {
+			return err
+		}
+		if verdict.Outcome != domain.Pending {
+			slog.Info("first batch's verdict settled", "batch", int(first.ID), "outcome", verdict.Outcome)
+			return nil
+		}
+	}
+	return nil
+}

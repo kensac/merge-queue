@@ -1,0 +1,94 @@
+package domain
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+)
+
+// StatusCommentMarker identifies the queue's status comment among a pull
+// request's comments, so it is edited rather than duplicated.
+const StatusCommentMarker = "<!-- merge-queue-status -->"
+
+// EntryView is what one entry's status says: where it stands in the queue.
+type EntryView struct {
+	Position int
+	Total    int
+	Summary  string
+	// Batch is the batch testing the entry, if any, and CILink its CI.
+	Batch  *Batch
+	CILink string
+	// OwnChecksPending: the entry waits for its own checks to pass.
+	OwnChecksPending bool
+}
+
+// QueuedComment is the status comment on a queued entry.
+//
+// Its text is v1's, word for word: the state records a digest of the comment
+// last written, so the same text is not rewritten after a switch.
+func QueuedComment(view EntryView, repository string, queueLabel LabelName) string {
+	lines := []string{StatusCommentMarker, fmt.Sprintf("**Merge queue:** %s.", view.Summary), ""}
+	switch {
+	case view.Batch != nil:
+		link := ""
+		if view.CILink != "" {
+			link = fmt.Sprintf(" ([CI](%s))", view.CILink)
+		}
+		batch := view.Batch
+		lines = append(lines,
+			fmt.Sprintf("Batch %d on [`%s`](https://github.com/%s/tree/%s): %s. Testing commit `%s`%s.",
+				batch.ID, batch.Branch, repository, batch.Branch, Numbers(batch.Entries), batch.Candidate.Short(), link),
+			"",
+			"When the required checks pass on that commit, main fast-forwards to it and this "+
+				"PR is closed with a link to its commit.")
+	case view.OwnChecksPending:
+		lines = append(lines, "It joins a batch once its own required checks pass on its head.")
+	default:
+		lines = append(lines, "It joins the next batch when the queue has a free batch slot.")
+	}
+	lines = append(lines, "", fmt.Sprintf(
+		"Pushing to this branch removes it from the queue. `/queue dequeue` or removing `%s` takes it out.", queueLabel))
+	return strings.Join(lines, "\n")
+}
+
+// DepartedComment is the status comment on a pull request that left the
+// queue without landing.
+func DepartedComment(reason DepartureReason, detail string) string {
+	if detail != "" {
+		detail = fmt.Sprintf(" (%s)", detail)
+	}
+	return strings.Join([]string{
+		StatusCommentMarker,
+		fmt.Sprintf("**Merge queue:** removed from the queue: %s%s.", reason.Text(), detail),
+		"",
+		"Fix it and label it again, or comment `/queue`, to requeue.",
+	}, "\n")
+}
+
+// LandedComment is the status comment on an entry that landed.
+func LandedComment(batch *Batch, entry PullRequestNumber, repository string) string {
+	return strings.Join([]string{
+		StatusCommentMarker,
+		fmt.Sprintf("**Merge queue:** landed on main as https://github.com/%s/commit/%s in batch %d (with %s).",
+			repository, batch.EntryCommits[entry], batch.ID, Numbers(batch.Entries)),
+		"",
+		"Closing this pull request: its change is on main as its own commit.",
+	}, "\n")
+}
+
+// StatusDigest is the digest the state keeps of a status comment's text.
+func StatusDigest(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// CommitStatusDescription fits a description in the 140 characters GitHub
+// keeps.
+func CommitStatusDescription(text string) string {
+	runes := []rune(text)
+	if len(runes) <= 140 {
+		return text
+	}
+	return string(runes[:137]) + "..."
+}

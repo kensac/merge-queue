@@ -1,0 +1,111 @@
+package executor_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kensac/merge-queue/internal/cli"
+)
+
+// clock is time that passes only when the queue sleeps, running CI as it
+// does.
+type clock struct {
+	now   time.Time
+	sleep func()
+	slept time.Duration
+}
+
+func (c *clock) Now() time.Time { return c.now }
+
+func (c *clock) Sleep(_ context.Context, d time.Duration) error {
+	c.now = c.now.Add(d)
+	c.slept += d
+	if c.sleep != nil {
+		c.sleep()
+	}
+	return nil
+}
+
+// main runs the command line in the clone, as the action does on Actions.
+func (w *world) main(c *clock, args ...string) (int, string) {
+	w.t.Helper()
+	toml := "[checks]\nworkflows = [\"ci.yml\"]\n"
+	path := filepath.Join(w.remote.Clone, ".github", "merge-queue.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(toml), 0o644); err != nil {
+		w.t.Fatal(err)
+	}
+	summary := filepath.Join(w.t.TempDir(), "summary.md")
+	env := map[string]string{
+		"GITHUB_ACTIONS":      "true",
+		"GITHUB_REPOSITORY":   "o/r",
+		"GITHUB_TOKEN":        "workflow-token",
+		"MERGE_QUEUE_TOKEN":   "pull-request-token",
+		"GITHUB_API_URL":      w.gh.URL(),
+		"GITHUB_WORKFLOW_REF": "o/r/.github/workflows/merge-queue.yml@refs/heads/main",
+		"GITHUB_STEP_SUMMARY": summary,
+		"GITHUB_EVENT_NAME":   "schedule",
+	}
+	var stdout, stderr bytes.Buffer
+	code := cli.Main(context.Background(), args, cli.Env{
+		Getenv: func(name string) string { return env[name] },
+		Stdout: &stdout, Stderr: &stderr, Version: "test", Dir: w.remote.Clone, Clock: c,
+	})
+	written, _ := os.ReadFile(summary)
+	return code, stdout.String() + string(written)
+}
+
+func TestAWatchLandsTheBatchItBuiltWithoutWaitingForTheSchedule(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	c := &clock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), sleep: w.ci}
+	code, out := w.main(c, "event", "--watch-minutes", "50")
+	if code != 0 {
+		t.Fatalf("code = %d:\n%s", code, out)
+	}
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("landed = %v:\n%s", got, out)
+	}
+	if len(w.gh.Dispatches) != 0 || c.slept != 30*time.Second {
+		t.Fatalf("dispatches = %v, slept %v", w.gh.Dispatches, c.slept)
+	}
+	if !strings.Contains(out, "## Merge queue") || !strings.Contains(out, "landed batch 1 (#1)") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
+
+func TestAWatchThatRunsOutOfTimeHandsOverByDispatch(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	c := &clock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	code, out := w.main(c, "event", "--watch-minutes", "12")
+	if code != 0 {
+		t.Fatalf("code = %d:\n%s", code, out)
+	}
+	if !slices.Equal(w.gh.Dispatches, []string{"merge-queue.yml@main"}) {
+		t.Fatalf("dispatches = %v", w.gh.Dispatches)
+	}
+	if c.slept != 12*time.Minute {
+		t.Fatalf("slept %v, want the 12 minutes it was given", c.slept)
+	}
+}
+
+func TestADryRunFromTheCommandLinePlansWithoutWriting(t *testing.T) {
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"))
+	code, out := w.main(&clock{}, "run", "--dry-run", "--assume-labelled", "1")
+	if code != 0 || !strings.Contains(out, "would push") || !strings.Contains(out, "queued #1") {
+		t.Fatalf("code = %d:\n%s", code, out)
+	}
+	if writes := w.gh.Writes(); len(writes) != 0 {
+		t.Fatalf("writes = %v", writes)
+	}
+}

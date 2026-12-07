@@ -16,7 +16,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kensac/merge-queue/internal/config"
+	"github.com/kensac/merge-queue/internal/domain"
 )
 
 // Command is one comment command.
@@ -71,24 +71,25 @@ func Parse(body string) (command Command, ok bool, err error) {
 
 // LabelChange is what a command does to a pull request's labels.
 type LabelChange struct {
-	Add    []string
-	Remove []string
+	Add    []domain.LabelName
+	Remove []domain.LabelName
 }
 
-// Labels is the label change a command makes.
-func Labels(command Command, c *config.Config) LabelChange {
+// LabelChangeOf is the label change a command makes.
+func LabelChangeOf(command Command, settings domain.Settings) LabelChange {
 	switch command {
 	case Enqueue:
-		return LabelChange{Add: []string{c.Label}}
+		return LabelChange{Add: []domain.LabelName{settings.QueueLabel}}
 	case Hotfix:
-		return LabelChange{Add: []string{c.HotfixLabel}}
+		return LabelChange{Add: []domain.LabelName{settings.HotfixLabel}}
 	case Dequeue:
-		return LabelChange{Remove: c.Labels()}
+		return LabelChange{Remove: settings.QueueLabels()}
 	}
 	return LabelChange{}
 }
 
-// Authorised reports whether a comment author may command the queue.
-func Authorised(association string, c *config.Config) bool {
-	return slices.Contains(c.CommandAssociations, strings.ToUpper(association))
+// Authorised reports whether a comment author, by their association with
+// the repository, may command the queue.
+func Authorised(association string, associations []string) bool {
+	return slices.Contains(associations, strings.ToUpper(association))
 }

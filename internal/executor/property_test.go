@@ -1,0 +1,124 @@
+package executor_test
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kensac/merge-queue/internal/fakegithub"
+)
+
+// Randomised histories: pull requests open, queue, break CI, conflict,
+// change workflows, get pushed to, unlabelled and closed, the base moves
+// under the queue, and CI runs get cancelled, in an order each seed picks.
+// After every reconcile the invariants hold (harness_test.go), and once the
+// events stop the queue empties with every pull request accounted for.
+func TestRandomHistoriesKeepTheQueuesPromises(t *testing.T) {
+	seeds := 12
+	if testing.Short() {
+		seeds = 3
+	}
+	for seed := range seeds {
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+			t.Parallel()
+			history(t, uint64(seed))
+		})
+	}
+}
+
+func history(t *testing.T, seed uint64) {
+	random := rand.New(rand.NewPCG(seed, 0x6d71))
+	w := newWorld(t, "")
+	next := 1
+	files := []string{"a.txt", "b.txt", "c.txt", "shared.txt", "d.txt"}
+	var queued []*fakegithub.PullRequest
+	open := func() {
+		content := map[string]string{files[random.IntN(len(files))]: fmt.Sprintf("change %d\n", next)}
+		switch roll := random.IntN(20); {
+		case roll < 3:
+			content = map[string]string{fmt.Sprintf("bad%d.txt", next): Broken}
+		case roll == 3:
+			content = map[string]string{".github/workflows/x.yml": "on: push\n"}
+		}
+		labels := []string{label}
+		if random.IntN(6) == 0 {
+			labels = []string{"ready-to-merge:hotfix"}
+		}
+		queued = append(queued, w.openPullRequest(next, content, labels...))
+		next++
+	}
+	pick := func() *fakegithub.PullRequest {
+		if len(queued) == 0 {
+			return nil
+		}
+		return queued[random.IntN(len(queued))]
+	}
+	for range 40 {
+		switch roll := random.IntN(20); {
+		case roll < 6:
+			open()
+		case roll < 12:
+			w.reconcileOK()
+			w.invariants()
+		case roll < 15:
+			w.ci()
+		case roll == 15:
+			if pullRequest := pick(); pullRequest != nil && pullRequest.State == "OPEN" {
+				pullRequest.Labels = nil
+			}
+		case roll == 16:
+			if pullRequest := pick(); pullRequest != nil && pullRequest.State == "OPEN" {
+				pullRequest.Head = w.remote.PullRequest(pullRequest.Number, pullRequest.Head, file(fmt.Sprintf("more%d.txt", pullRequest.Number)))
+				w.gh.Pass(pullRequest.Head, ci)
+			}
+		case roll == 17:
+			if pullRequest := pick(); pullRequest != nil && pullRequest.State == "OPEN" {
+				pullRequest.State = "CLOSED"
+			}
+		case roll == 18:
+			w.gh.Push("main", w.remote.Advance(file(fmt.Sprintf("outside%d.txt", random.IntN(1000)))))
+		case roll == 19:
+			for _, pullRequest := range w.gh.PullRequests {
+				if pullRequest.Batch && pullRequest.State == "OPEN" && len(w.gh.Checks[pullRequest.Head]) == 0 {
+					w.gh.SetCheck(pullRequest.Head, ci, "cancelled")
+					break
+				}
+			}
+		}
+	}
+	w.settle(30)
+	landed := w.landed()
+	t.Logf("%d pull requests, %d landed in %d landings, %d reruns", len(queued), len(landed),
+		len(w.gh.Landings), len(w.gh.Reruns))
+	for _, pullRequest := range queued {
+		broken := strings.Contains(testOutput(t, w.remote.Bare, "show", pullRequest.Head), Broken)
+		switch {
+		case slices.Contains(landed, pullRequest.Number):
+			if broken {
+				t.Fatalf("#%d landed although it breaks CI", pullRequest.Number)
+			}
+			if w.gh.PullRequests[pullRequest.Number].State == "OPEN" {
+				t.Fatalf("#%d landed and is still open", pullRequest.Number)
+			}
+		case pullRequest.State == "CLOSED" && !strings.Contains(w.gh.Comment(pullRequest.Number), "landed"):
+			// Closed by a person.
+		case len(pullRequest.Labels) == 0 && w.gh.Comment(pullRequest.Number) == "":
+			// Unlabelled before the queue saw it.
+		default:
+			if comment := w.gh.Comment(pullRequest.Number); !strings.Contains(comment, "removed from the queue") {
+				t.Fatalf("#%d neither landed nor was removed with a reason:\n%s", pullRequest.Number, comment)
+			}
+		}
+	}
+}
+
+func testOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := commandOutput(dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}

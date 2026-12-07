@@ -1,0 +1,262 @@
+// Package gitrepo is the Git port of internal/executor: it builds batches,
+// one entry commit per entry on a batch base, and pushes them.
+//
+// Each entry becomes the commit a GitHub squash merge would have made: its
+// pull request's title with the number as the subject, its body as the
+// message, its head commit's author as the author. Landing the batch by
+// fast-forward then puts exactly these commits on the base branch.
+//
+// The build happens in a throwaway worktree, so it never touches the checkout
+// it runs from, and a pull request's files are only ever merged, never run.
+package gitrepo
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/kensac/merge-queue/internal/domain"
+)
+
+// WorkflowsDir is where GitHub reads workflows from; the workflow token
+// cannot push a change to it.
+const WorkflowsDir = ".github/workflows/"
+
+// Committer is the identity the queue commits as.
+var Committer = struct{ Name, Email string }{
+	"github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com",
+}
+
+// identity is a squash merge's identity: it needs one even though it commits
+// nothing, and a fresh runner has none configured.
+func identity() []string {
+	return []string{
+		"GIT_AUTHOR_NAME=" + Committer.Name,
+		"GIT_AUTHOR_EMAIL=" + Committer.Email,
+		"GIT_COMMITTER_NAME=" + Committer.Name,
+		"GIT_COMMITTER_EMAIL=" + Committer.Email,
+	}
+}
+
+// CommandError is a git command that failed.
+type CommandError struct {
+	Args   []string
+	Stderr string
+}
+
+func (e *CommandError) Error() string {
+	return fmt.Sprintf("git %s failed: %s", strings.Join(e.Args, " "), e.Stderr)
+}
+
+// Repository is a local clone that batches are built in and pushed from.
+type Repository struct {
+	Dir    string
+	Remote string
+	// CanPushWorkflows: the token pushing batches may change
+	// .github/workflows. The workflow token on Actions may not.
+	CanPushWorkflows bool
+}
+
+// New is the clone in dir, pushing to and fetching from origin.
+func New(dir string, canPushWorkflows bool) *Repository {
+	return &Repository{Dir: dir, Remote: "origin", CanPushWorkflows: canPushWorkflows}
+}
+
+func (g *Repository) command(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
+	if dir == "" {
+		dir = g.Dir
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	return cmd
+}
+
+// Run runs git in dir ("" for the clone) and returns its trimmed output, or
+// a CommandError with its stderr.
+func (g *Repository) Run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	cmd := g.command(ctx, dir, env, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", &CommandError{args, strings.TrimSpace(stderr.String() + stdout.String())}
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+// Succeeds reports whether git succeeds.
+func (g *Repository) Succeeds(ctx context.Context, dir string, args ...string) bool {
+	return g.command(ctx, dir, nil, args...).Run() == nil
+}
+
+// Fetch fetches refspecs from the remote.
+func (g *Repository) Fetch(ctx context.Context, refspecs ...string) error {
+	if len(refspecs) == 0 {
+		return nil
+	}
+	_, err := g.Run(ctx, "", nil, append([]string{"fetch", "--no-tags", "--quiet", g.Remote}, refspecs...)...)
+	return err
+}
+
+// HasCommit reports whether the commit is in the clone.
+func (g *Repository) HasCommit(ctx context.Context, commit domain.CommitSHA) bool {
+	return g.Succeeds(ctx, "", "cat-file", "-e", string(commit)+"^{commit}")
+}
+
+// Push implements the port: it force-pushes a commit to a branch of the
+// remote.
+func (g *Repository) Push(ctx context.Context, commit domain.CommitSHA, branch domain.BranchName) error {
+	_, err := g.Run(ctx, "", nil, "push", "--force", "--quiet", g.Remote, string(commit)+":refs/heads/"+string(branch))
+	return err
+}
+
+// PullRequestRef is where a pull request's head is fetched to.
+func PullRequestRef(number domain.PullRequestNumber) string {
+	return fmt.Sprintf("refs/merge-queue/pr/%d", number)
+}
+
+// EntryCommitMessage is a candidate's entry commit message.
+func EntryCommitMessage(candidate domain.BatchCandidate) string {
+	subject := fmt.Sprintf("%s (#%d)", strings.TrimSpace(candidate.Title), candidate.Entry)
+	body := strings.TrimSpace(strings.ReplaceAll(candidate.Body, "\r\n", "\n"))
+	if body == "" {
+		return subject + "\n"
+	}
+	return subject + "\n\n" + body + "\n"
+}
+
+// BuildBatch implements the port: it squashes each candidate onto the batch
+// base in order, leaving out what cannot apply. It does not push.
+func (g *Repository) BuildBatch(ctx context.Context, build domain.BuildBatch) (domain.BuildOutcome, error) {
+	refspecs := make([]string, 0, len(build.Candidates)+1)
+	for _, candidate := range build.Candidates {
+		refspecs = append(refspecs, fmt.Sprintf("+refs/pull/%d/head:%s", candidate.Entry, PullRequestRef(candidate.Entry)))
+	}
+	if !g.HasCommit(ctx, build.BatchBase) {
+		refspecs = append(refspecs, string(build.BatchBase))
+	}
+	if err := g.Fetch(ctx, refspecs...); err != nil {
+		return domain.BuildOutcome{}, fmt.Errorf("fetching batch %d's pull requests: %w", build.Batch, err)
+	}
+	worktree, err := os.MkdirTemp("", "merge-queue-")
+	if err != nil {
+		return domain.BuildOutcome{}, err
+	}
+	defer func() {
+		_, _ = g.Run(context.WithoutCancel(ctx), "", nil, "worktree", "remove", "--force", worktree)
+		_ = os.RemoveAll(worktree)
+	}()
+	if _, err := g.Run(ctx, "", nil, "worktree", "add", "--detach", "--quiet", worktree, string(build.BatchBase)); err != nil {
+		return domain.BuildOutcome{}, err
+	}
+	outcome, err := g.squashCandidates(ctx, worktree, build)
+	if err != nil {
+		return outcome, fmt.Errorf("building batch %d: %w", build.Batch, err)
+	}
+	return outcome, nil
+}
+
+func (g *Repository) squashCandidates(ctx context.Context, worktree string, build domain.BuildBatch) (domain.BuildOutcome, error) {
+	outcome := domain.BuildOutcome{
+		EntryCommits: map[domain.PullRequestNumber]domain.CommitSHA{},
+		LeftOut:      map[domain.PullRequestNumber]domain.LeftOut{},
+	}
+	reset := func() error {
+		_, err := g.Run(ctx, worktree, nil, "reset", "--hard", "--quiet", "HEAD")
+		return err
+	}
+	for _, candidate := range build.Candidates {
+		fetched, err := g.Run(ctx, "", nil, "rev-parse", PullRequestRef(candidate.Entry))
+		if err != nil {
+			return outcome, err
+		}
+		if domain.CommitSHA(fetched) != candidate.Head {
+			outcome.LeftOut[candidate.Entry] = domain.LeftOut{
+				Reason: domain.WithdrawnNewPush,
+				Detail: fmt.Sprintf("queued at %s, now at %s", candidate.Head.Short(), domain.CommitSHA(fetched).Short()),
+			}
+			continue
+		}
+		head := string(candidate.Head)
+		if output, err := g.Run(ctx, worktree, identity(), "merge", "--squash", "--quiet", head); err != nil {
+			slog.Info("entry does not apply", "batch", build.Batch, "entry", int(candidate.Entry), "git", output+err.Error())
+			conflicted, _ := g.Run(ctx, worktree, nil, "diff", "--name-only", "--diff-filter=U")
+			if err := reset(); err != nil {
+				return outcome, err
+			}
+			files := strings.Join(strings.Fields(conflicted), ", ")
+			if files == "" {
+				files = "unknown files"
+			}
+			// Tell the author whether rebasing now would help: a pull request
+			// that applies to the batch base alone only conflicts with entries
+			// ahead of it, and needs a rebase once those land.
+			where := "the base branch"
+			if g.Succeeds(ctx, "", "merge-tree", "--write-tree", string(build.BatchBase), head) {
+				where = "pull requests ahead of it in this batch"
+			}
+			outcome.LeftOut[candidate.Entry] = domain.LeftOut{
+				Reason: domain.EvictedConflict, Detail: fmt.Sprintf("conflicts with %s in %s", where, files),
+			}
+			continue
+		}
+		changed, err := g.Run(ctx, worktree, nil, "diff", "--cached", "--name-only")
+		if err != nil {
+			return outcome, err
+		}
+		if strings.TrimSpace(changed) == "" {
+			if err := reset(); err != nil {
+				return outcome, err
+			}
+			outcome.LeftOut[candidate.Entry] = domain.LeftOut{Reason: domain.EvictedNoChanges}
+			continue
+		}
+		var workflows []string
+		for _, path := range strings.Fields(changed) {
+			if strings.HasPrefix(path, WorkflowsDir) {
+				workflows = append(workflows, path)
+			}
+		}
+		if len(workflows) > 0 && !g.CanPushWorkflows {
+			if err := reset(); err != nil {
+				return outcome, err
+			}
+			outcome.LeftOut[candidate.Entry] = domain.LeftOut{
+				Reason: domain.EvictedWorkflowChange, Detail: strings.Join(workflows, ", "),
+			}
+			continue
+		}
+		author, err := g.Run(ctx, "", nil, "log", "-1", "--format=%an%x00%ae", head)
+		if err != nil {
+			return outcome, err
+		}
+		name, email, _ := strings.Cut(author, "\x00")
+		env := append(identity(), "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email)
+		// Whitespace only: a body line starting with # is kept, as a GitHub
+		// squash merge keeps it.
+		if _, err := g.Run(ctx, worktree, env, "commit", "--quiet", "--no-verify", "--cleanup=whitespace",
+			"--message="+EntryCommitMessage(candidate)); err != nil {
+			return outcome, err
+		}
+		commit, err := g.Run(ctx, worktree, nil, "rev-parse", "HEAD")
+		if err != nil {
+			return outcome, err
+		}
+		outcome.EntryCommits[candidate.Entry] = domain.CommitSHA(commit)
+		outcome.Applied = append(outcome.Applied, candidate.Entry)
+		slog.Info("squashed entry", "batch", build.Batch, "entry", int(candidate.Entry), "commit", domain.CommitSHA(commit).Short())
+	}
+	outcome.Candidate = build.BatchBase
+	if len(outcome.Applied) > 0 {
+		head, err := g.Run(ctx, worktree, nil, "rev-parse", "HEAD")
+		if err != nil {
+			return outcome, err
+		}
+		outcome.Candidate = domain.CommitSHA(head)
+	}
+	return outcome, nil
+}

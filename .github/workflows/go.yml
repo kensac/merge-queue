@@ -28,18 +28,35 @@ jobs:
       - run: go vet ./...
       - name: Test
         shell: bash
-        run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
-      - name: Coverage
+        run: go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
+      - name: Coverage floors
         if: runner.os == 'Linux'
         run: |
-          {
-            echo '## Coverage'
-            echo
-            echo '```'
-            go tool cover -func=coverage.out | tail -n 1
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          scripts/coverage.sh coverage.out > coverage.txt || status=$?
+          cat coverage.txt
+          { echo '## Coverage'; echo; echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - run: go build ./cmd/merge-queue
+
+  fuzz:
+    # The parsers that read what people write: the configuration and comment
+    # commands. A short run on every change; a finding is saved under
+    # testdata/fuzz and becomes a regression test.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { package: ./internal/config, fuzz: FuzzParseTOML }
+          - { package: ./internal/commands, fuzz: FuzzParse }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -run='^$' -fuzz='^${{ matrix.target.fuzz }}$' -fuzztime=60s ${{ matrix.target.package }}
 
   release-files:
     # release/checksums.txt must be what this source builds, or the action

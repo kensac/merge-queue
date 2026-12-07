@@ -1,0 +1,21 @@
+events:
+  - landed batch 1 (#1)
+  - landed batch 2 (#2)
+actions:
+  - fast-forward the base to b1 (batch 1) -> landed
+  - write the status comment on #1: **Merge queue:** landed on main as https://github.com/o/r/commit/c1 in batch 1 (with #1).
+  - set merge-queue status success on h1: Landed in batch 1
+  - remove labels ready-to-merge from #1
+  - close #1
+  - delete #1's head branch branch-1
+  - delete branch merge-queue/batch-1 (batch 1 landed)
+  - fast-forward the base to b2 (batch 2) -> landed
+  - write the status comment on #2: **Merge queue:** landed on main as https://github.com/o/r/commit/c2 in batch 2 (with #2).
+  - set merge-queue status success on h2: Landed in batch 2
+  - remove labels ready-to-merge from #2
+  - close #2
+  - delete #2's head branch branch-2
+  - delete branch merge-queue/batch-2 (batch 2 landed)
+  - dispatch deploy.yml on main
+state:
+  next batch: 3

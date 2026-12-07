@@ -1,0 +1,27 @@
+# Per-package statement coverage floors, checked by scripts/coverage.sh in CI
+# against the coverage every test in the module gives each package. A floor
+# sits a little under what the package has, so a change that drops tested
+# behaviour fails, and it only goes up.
+#
+# The pure core: every decision the queue makes is here, specified by the
+# golden plans and unit tests. What is left is unreachable defensive code
+# (panics on a misused Reconciliation, a State that always encodes).
+internal/domain 95
+# Small and pure: every command and label change.
+internal/commands 100
+# Parsing and refusing configurations; the rest is file-reading errors.
+internal/config 90
+internal/setupcheck 90
+# Adapters, tested against real git and the fake GitHub. The rest is error
+# paths for failures of git or the network that the fake does not produce.
+internal/gitrepo 85
+internal/githubapi 80
+internal/statestore 80
+# The executor: every scenario and the property tests. The rest is error
+# propagation from the ports.
+internal/executor 80
+# Flag parsing and wiring; the environment-reading fallbacks (gh auth token,
+# gh repo view) need a signed-in gh.
+internal/cli 70
+# cmd/merge-queue is three lines calling cli.Main. internal/fakegithub and
+# internal/testutil are test infrastructure, covered by using them.

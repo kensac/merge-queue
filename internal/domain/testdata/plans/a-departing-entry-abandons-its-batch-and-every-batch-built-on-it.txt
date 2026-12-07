@@ -1,0 +1,22 @@
+events:
+  - abandoned batch 1: #1 left the queue
+  - abandoned batch 2: #1 left the queue
+  - withdrew #1: new commits were pushed after it was queued; label it again to requeue (queued at h1, now at h1new)
+  - formed batch 3 on base as b3: #2, #3
+actions:
+  - delete branch merge-queue/batch-1 (batch 1 was abandoned)
+  - delete branch merge-queue/batch-2 (batch 2 was abandoned)
+  - write the status comment on #1: **Merge queue:** removed from the queue: new commits were pushed after it was queued; label it again to requeue (queued at h1, now at h1new).
+  - remove labels ready-to-merge from #1
+  - set merge-queue status failure on h1: Removed: new commits were pushed after it was queued; label it again to requeue
+  - build batch 3 on base from #2, #3 and push it to merge-queue/batch-3 -> applied #2, #3
+  - open the pull request for merge-queue/batch-3
+  - write the status comment on #2: **Merge queue:** Testing in batch 3 (starting checks).
+  - set merge-queue status pending on h2: Testing in batch 3 (starting checks)
+  - write the status comment on #3: **Merge queue:** Testing in batch 3 (starting checks).
+  - set merge-queue status pending on h3: Testing in batch 3 (starting checks)
+state:
+  next batch: 4
+  entry #2: queued head h2, priority 0, in batch 3
+  entry #3: queued head h3, priority 0, in batch 3
+  batch 3: #2, #3 on base, candidate b3

@@ -1,0 +1,10 @@
+events:
+  (none)
+actions:
+  - fast-forward the base to b1 (batch 1) -> refused by protection
+  - write the status comment on #1: **Merge queue:** Testing in batch 1 (all required checks passed).
+  - set merge-queue status pending on h1: Testing in batch 1 (all required checks passed)
+state:
+  next batch: 2
+  entry #1: queued head h1, priority 0, in batch 1
+  batch 1: #1 on base, candidate b1

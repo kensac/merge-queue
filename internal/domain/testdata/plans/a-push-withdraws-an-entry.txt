@@ -1,0 +1,8 @@
+events:
+  - withdrew #1: new commits were pushed after it was queued; label it again to requeue (queued at h1, now at h1new)
+actions:
+  - write the status comment on #1: **Merge queue:** removed from the queue: new commits were pushed after it was queued; label it again to requeue (queued at h1, now at h1new).
+  - remove labels ready-to-merge from #1
+  - set merge-queue status failure on h1: Removed: new commits were pushed after it was queued; label it again to requeue
+state:
+  next batch: 1

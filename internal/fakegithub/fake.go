@@ -33,8 +33,8 @@ const Repository = "o/r"
 // ActionsApp is the app id GitHub Actions check runs carry.
 const ActionsApp = 15368
 
-// PR is a pull request.
-type PR struct {
+// PullRequest is a pull request.
+type PullRequest struct {
 	Number    int
 	State     string // OPEN, CLOSED or MERGED
 	Draft     bool
@@ -63,6 +63,8 @@ type CheckRun struct {
 	App         struct {
 		ID int64 `json:"id"`
 	} `json:"app"`
+	// WorkflowRun is the Actions run the check belongs to.
+	WorkflowRun int64 `json:"-"`
 }
 
 // Status is one commit status.
@@ -77,9 +79,9 @@ type Status struct {
 
 // Comment is an issue comment.
 type Comment struct {
-	ID   int64  `json:"id"`
-	Body string `json:"body"`
-	PR   int    `json:"-"`
+	ID          int64  `json:"id"`
+	Body        string `json:"body"`
+	PullRequest int    `json:"-"`
 }
 
 // Call is one request the fake answered.
@@ -105,14 +107,16 @@ type Fake struct {
 	// Server serves the API; its URL is the API root.
 	Server *httptest.Server
 
-	PRs       map[int]*PR
-	Checks    map[string][]*CheckRun
-	Statuses  map[string][]*Status
-	Comments  []*Comment
-	Labels    map[string]bool
-	Reactions []string
+	PullRequests map[int]*PullRequest
+	Checks       map[string][]*CheckRun
+	Statuses     map[string][]*Status
+	Comments     []*Comment
+	Labels       map[string]bool
+	Reactions    []string
 	// Dispatches lists the workflows dispatched, as "file@ref".
 	Dispatches []string
+	// Reruns lists the workflow runs whose failed jobs were rerun.
+	Reruns []int64
 	// Protection lists the required checks classic branch protection
 	// reports for the base, or nil for an unprotected base.
 	Protection []string
@@ -121,7 +125,7 @@ type Fake struct {
 	// ProtectionReadable: the protection endpoint answers (it needs admin).
 	ProtectionReadable bool
 	// WorkflowJobs is the jobs in each workflow's latest successful run on
-	// the base; a workflow not listed has no run.
+	// the base; a workflow not listed has no checkRun.
 	WorkflowJobs map[string]int
 	// PageSize is the largest page a list returns, so pagination is tested.
 	PageSize int
@@ -130,6 +134,10 @@ type Fake struct {
 	Fault func(call Call, index int) int
 	// OnWrite is called after each write succeeds.
 	OnWrite func(call Call)
+
+	// Landings is every commit the base was moved to through the API, in
+	// order.
+	Landings []string
 
 	Calls  []Call
 	nextID int64
@@ -141,7 +149,7 @@ func New(t testing.TB, bare string) *Fake {
 	f := &Fake{
 		t:                  t,
 		Bare:               bare,
-		PRs:                map[int]*PR{},
+		PullRequests:       map[int]*PullRequest{},
 		Checks:             map[string][]*CheckRun{},
 		Statuses:           map[string][]*Status{},
 		Labels:             map[string]bool{},
@@ -212,36 +220,36 @@ func (f *Fake) hasCommit(sha string) bool {
 	return err == nil
 }
 
-// AddPR registers a pull request whose head is already at refs/pull/N/head.
-func (f *Fake) AddPR(pr *PR) *PR {
+// AddPullRequest registers a pull request whose head is already at refs/pull/N/head.
+func (f *Fake) AddPullRequest(pullRequest *PullRequest) *PullRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if pr.State == "" {
-		pr.State = "OPEN"
+	if pullRequest.State == "" {
+		pullRequest.State = "OPEN"
 	}
-	if pr.Base == "" {
-		pr.Base = "main"
+	if pullRequest.Base == "" {
+		pullRequest.Base = "main"
 	}
-	if pr.HeadRef == "" {
-		pr.HeadRef = fmt.Sprintf("feature-%d", pr.Number)
+	if pullRequest.HeadRef == "" {
+		pullRequest.HeadRef = fmt.Sprintf("feature-%d", pullRequest.Number)
 	}
-	if pr.HeadRepo == "" {
-		pr.HeadRepo = Repository
+	if pullRequest.HeadRepo == "" {
+		pullRequest.HeadRepo = Repository
 	}
-	if pr.Title == "" {
-		pr.Title = fmt.Sprintf("Change %d", pr.Number)
+	if pullRequest.Title == "" {
+		pullRequest.Title = fmt.Sprintf("Change %d", pullRequest.Number)
 	}
-	if pr.Author == "" {
-		pr.Author = "someone"
+	if pullRequest.Author == "" {
+		pullRequest.Author = "someone"
 	}
-	if pr.Head == "" {
-		pr.Head, _ = f.git("rev-parse", fmt.Sprintf("refs/pull/%d/head", pr.Number))
+	if pullRequest.Head == "" {
+		pullRequest.Head, _ = f.git("rev-parse", fmt.Sprintf("refs/pull/%d/head", pullRequest.Number))
 	}
-	if pr.HeadRepo == Repository {
-		_, _ = f.git("update-ref", "refs/heads/"+pr.HeadRef, pr.Head)
+	if pullRequest.HeadRepo == Repository {
+		_, _ = f.git("update-ref", "refs/heads/"+pullRequest.HeadRef, pullRequest.Head)
 	}
-	f.PRs[pr.Number] = pr
-	return pr
+	f.PullRequests[pullRequest.Number] = pullRequest
+	return pullRequest
 }
 
 // SetCheck records a check run on a commit: state is "pending", or a
@@ -250,15 +258,16 @@ func (f *Fake) AddPR(pr *PR) *PR {
 func (f *Fake) SetCheck(sha, name, state string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	run := &CheckRun{ID: f.id(), Name: name, DetailsURL: fmt.Sprintf("https://ci.example/%s/%s", name, sha[:7])}
-	run.App.ID = ActionsApp
-	run.StartedAt = f.tick()
+	checkRun := &CheckRun{ID: f.id(), Name: name, WorkflowRun: f.id()}
+	checkRun.DetailsURL = fmt.Sprintf("https://github.com/%s/actions/runs/%d/job/%d", Repository, checkRun.WorkflowRun, checkRun.ID)
+	checkRun.App.ID = ActionsApp
+	checkRun.StartedAt = f.tick()
 	if state == "pending" {
-		run.Status = "in_progress"
+		checkRun.Status = "in_progress"
 	} else {
-		run.Status, run.Conclusion, run.CompletedAt = "completed", state, f.tick()
+		checkRun.Status, checkRun.Conclusion, checkRun.CompletedAt = "completed", state, f.tick()
 	}
-	f.Checks[sha] = append(f.Checks[sha], run)
+	f.Checks[sha] = append(f.Checks[sha], checkRun)
 }
 
 // Pass records a passing run of each check on a commit.
@@ -273,7 +282,7 @@ func (f *Fake) Comment(number int) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, comment := range f.Comments {
-		if comment.PR == number && strings.Contains(comment.Body, "<!-- merge-queue-status -->") {
+		if comment.PullRequest == number && strings.Contains(comment.Body, "<!-- merge-queue-status -->") {
 			return comment.Body
 		}
 	}
@@ -286,20 +295,20 @@ func (f *Fake) CommentsOn(number int) []string {
 	defer f.mu.Unlock()
 	var out []string
 	for _, comment := range f.Comments {
-		if comment.PR == number {
+		if comment.PullRequest == number {
 			out = append(out, comment.Body)
 		}
 	}
 	return out
 }
 
-// BatchPR is the open pull request from a branch, or nil.
-func (f *Fake) BatchPR(branch string) *PR {
+// BatchPullRequest is the open pull request from a branch, or nil.
+func (f *Fake) BatchPullRequest(branch string) *PullRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, pr := range f.PRs {
-		if pr.HeadRef == branch && pr.State == "OPEN" {
-			return pr
+	for _, pullRequest := range f.PullRequests {
+		if pullRequest.HeadRef == branch && pullRequest.State == "OPEN" {
+			return pullRequest
 		}
 	}
 	return nil
@@ -348,6 +357,27 @@ func failed(status int, message string) answer {
 	return answer{status: status, body: map[string]string{"message": message}}
 }
 
+// followPushes moves each open batch pull request's head to its branch, as
+// GitHub does when a branch is pushed to: pushes reach the fake through git,
+// not its API. The caller holds f.mu.
+func (f *Fake) followPushes() {
+	for _, pullRequest := range f.PullRequests {
+		if !pullRequest.Batch || pullRequest.State != "OPEN" {
+			continue
+		}
+		if head := f.Ref(pullRequest.HeadRef); head != "" {
+			pullRequest.Head = head
+		}
+	}
+}
+
+// FollowPushes moves each open batch pull request's head to its branch.
+func (f *Fake) FollowPushes() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.followPushes()
+}
+
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	data, _ := io.ReadAll(r.Body)
 	path := r.URL.EscapedPath()
@@ -371,6 +401,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f.mu.Lock()
+	f.followPushes()
 	result := f.route(r, data)
 	onWrite := f.OnWrite
 	f.mu.Unlock()
@@ -434,6 +465,7 @@ var routes = []route{
 	r("POST", `/actions/workflows/([^/]+)/dispatches`, (*Fake).dispatch),
 	r("GET", `/actions/workflows/([^/]+)/runs`, (*Fake).workflowRuns),
 	r("GET", `/actions/runs/(\d+)/jobs`, (*Fake).jobs),
+	r("POST", `/actions/runs/(\d+)/rerun-failed-jobs`, (*Fake).rerunFailedJobs),
 }
 
 func (f *Fake) route(request *http.Request, body []byte) answer {
@@ -523,13 +555,22 @@ func (f *Fake) required() []string {
 	return append(append([]string(nil), f.Protection...), f.Rules...)
 }
 
+// Passed reports whether the newest run of each named check on sha passed.
+func (f *Fake) Passed(sha string, names ...string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.passedLocked(sha, names)
+}
+
 // passed reports whether every required check's newest run on sha passed.
-func (f *Fake) passed(sha string) bool {
-	for _, name := range f.required() {
+func (f *Fake) passed(sha string) bool { return f.passedLocked(sha, f.required()) }
+
+func (f *Fake) passedLocked(sha string, names []string) bool {
+	for _, name := range names {
 		var newest *CheckRun
-		for _, run := range f.Checks[sha] {
-			if run.Name == name {
-				newest = run
+		for _, checkRun := range f.Checks[sha] {
+			if checkRun.Name == name {
+				newest = checkRun
 			}
 		}
 		if newest == nil || newest.Conclusion != "success" {
@@ -550,7 +591,9 @@ func (f *Fake) getRef(match []string, _ url.Values, _ []byte) answer {
 }
 
 func (f *Fake) matchingRefs(match []string, query url.Values, _ []byte) answer {
-	output, _ := f.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"+match[1])
+	// GitHub matches a prefix of the name; for-each-ref matches whole path
+	// components, so list every branch and filter.
+	output, _ := f.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/")
 	var items []any
 	for line := range strings.SplitSeq(output, "\n") {
 		if name, sha, found := strings.Cut(line, " "); found && strings.HasPrefix(name, "refs/heads/"+match[1]) {
@@ -584,6 +627,7 @@ func (f *Fake) updateRef(match []string, _ url.Values, body []byte) answer {
 		return failed(422, err.Error())
 	}
 	if branch == "main" {
+		f.Landings = append(f.Landings, request.SHA)
 		f.markMerged(request.SHA)
 	}
 	return ok(map[string]any{"ref": "refs/heads/" + branch, "object": map[string]string{"sha": request.SHA}})
@@ -592,9 +636,9 @@ func (f *Fake) updateRef(match []string, _ url.Values, body []byte) answer {
 // markMerged marks merged every open pull request into the base whose head
 // the base now contains, as GitHub does on a push.
 func (f *Fake) markMerged(main string) {
-	for _, pr := range f.PRs {
-		if pr.State == "OPEN" && pr.Base == "main" && pr.Head != "" && f.isAncestor(pr.Head, main) {
-			pr.State = "MERGED"
+	for _, pullRequest := range f.PullRequests {
+		if pullRequest.State == "OPEN" && pullRequest.Base == "main" && pullRequest.Head != "" && f.isAncestor(pullRequest.Head, main) {
+			pullRequest.State = "MERGED"
 		}
 	}
 }
@@ -619,9 +663,9 @@ func (f *Fake) deleteRef(match []string, _ url.Values, _ []byte) answer {
 		return failed(422, err.Error())
 	}
 	// Deleting a pull request's head branch closes it.
-	for _, pr := range f.PRs {
-		if pr.State == "OPEN" && pr.HeadRef == match[1] && pr.HeadRepo == Repository {
-			pr.State = "CLOSED"
+	for _, pullRequest := range f.PullRequests {
+		if pullRequest.State == "OPEN" && pullRequest.HeadRef == match[1] && pullRequest.HeadRepo == Repository {
+			pullRequest.State = "CLOSED"
 		}
 	}
 	return answer{status: 204}
@@ -776,8 +820,8 @@ func (f *Fake) StateFile() string {
 
 func (f *Fake) checkRuns(match []string, query url.Values, _ []byte) answer {
 	var items []any
-	for _, run := range f.Checks[match[1]] {
-		items = append(items, run)
+	for _, checkRun := range f.Checks[match[1]] {
+		items = append(items, checkRun)
 	}
 	a := f.paginate("/repos/"+Repository+"/commits/"+match[1]+"/check-runs", query, items)
 	a.body = map[string]any{"total_count": len(items), "check_runs": a.body}
@@ -825,8 +869,8 @@ func (f *Fake) createLabel(_ []string, _ url.Values, body []byte) answer {
 }
 
 func (f *Fake) addLabels(match []string, _ url.Values, body []byte) answer {
-	pr := f.PRs[atoi(match[1])]
-	if pr == nil {
+	pullRequest := f.PullRequests[atoi(match[1])]
+	if pullRequest == nil {
 		return fail(404)
 	}
 	var request struct {
@@ -834,26 +878,26 @@ func (f *Fake) addLabels(match []string, _ url.Values, body []byte) answer {
 	}
 	decode(body, &request)
 	for _, label := range request.Labels {
-		if !slices.Contains(pr.Labels, label) {
-			pr.Labels = append(pr.Labels, label)
+		if !slices.Contains(pullRequest.Labels, label) {
+			pullRequest.Labels = append(pullRequest.Labels, label)
 		}
 	}
-	return ok(pr.Labels)
+	return ok(pullRequest.Labels)
 }
 
 func (f *Fake) removeLabel(match []string, _ url.Values, _ []byte) answer {
-	pr := f.PRs[atoi(match[1])]
-	if pr == nil || !slices.Contains(pr.Labels, match[2]) {
+	pullRequest := f.PullRequests[atoi(match[1])]
+	if pullRequest == nil || !slices.Contains(pullRequest.Labels, match[2]) {
 		return failed(404, "Label does not exist")
 	}
-	pr.Labels = slices.DeleteFunc(pr.Labels, func(label string) bool { return label == match[2] })
-	return ok(pr.Labels)
+	pullRequest.Labels = slices.DeleteFunc(pullRequest.Labels, func(label string) bool { return label == match[2] })
+	return ok(pullRequest.Labels)
 }
 
 func (f *Fake) listComments(match []string, query url.Values, _ []byte) answer {
 	var items []any
 	for _, comment := range f.Comments {
-		if comment.PR == atoi(match[1]) {
+		if comment.PullRequest == atoi(match[1]) {
 			items = append(items, comment)
 		}
 	}
@@ -861,7 +905,7 @@ func (f *Fake) listComments(match []string, query url.Values, _ []byte) answer {
 }
 
 func (f *Fake) createComment(match []string, _ url.Values, body []byte) answer {
-	comment := &Comment{ID: f.id(), PR: atoi(match[1])}
+	comment := &Comment{ID: f.id(), PullRequest: atoi(match[1])}
 	decode(body, comment)
 	f.Comments = append(f.Comments, comment)
 	return created(comment)
@@ -888,29 +932,29 @@ func (f *Fake) react(match []string, _ url.Values, body []byte) answer {
 
 // pulls ------------------------------------------------------------------------
 
-func (f *Fake) pullJSON(pr *PR) map[string]any {
+func (f *Fake) pullJSON(pullRequest *PullRequest) map[string]any {
 	return map[string]any{
-		"number": pr.Number, "state": strings.ToLower(pr.State), "title": pr.Title, "body": pr.Body,
-		"html_url": fmt.Sprintf("https://github.com/%s/pull/%d", Repository, pr.Number),
-		"head":     map[string]any{"ref": pr.HeadRef, "sha": pr.Head},
-		"base":     map[string]any{"ref": pr.Base},
+		"number": pullRequest.Number, "state": strings.ToLower(pullRequest.State), "title": pullRequest.Title, "body": pullRequest.Body,
+		"html_url": fmt.Sprintf("https://github.com/%s/pull/%d", Repository, pullRequest.Number),
+		"head":     map[string]any{"ref": pullRequest.HeadRef, "sha": pullRequest.Head},
+		"base":     map[string]any{"ref": pullRequest.Base},
 	}
 }
 
 func (f *Fake) listPulls(_ []string, query url.Values, _ []byte) answer {
 	var items []any
-	for _, number := range slices.Sorted(maps.Keys(f.PRs)) {
-		pr := f.PRs[number]
-		if query.Get("state") == "open" && pr.State != "OPEN" {
+	for _, number := range slices.Sorted(maps.Keys(f.PullRequests)) {
+		pullRequest := f.PullRequests[number]
+		if query.Get("state") == "open" && pullRequest.State != "OPEN" {
 			continue
 		}
-		if head := query.Get("head"); head != "" && head != strings.Split(Repository, "/")[0]+":"+pr.HeadRef {
+		if head := query.Get("head"); head != "" && head != strings.Split(Repository, "/")[0]+":"+pullRequest.HeadRef {
 			continue
 		}
-		if base := query.Get("base"); base != "" && base != pr.Base {
+		if base := query.Get("base"); base != "" && base != pullRequest.Base {
 			continue
 		}
-		items = append(items, f.pullJSON(pr))
+		items = append(items, f.pullJSON(pullRequest))
 	}
 	return f.paginate("/repos/"+Repository+"/pulls", query, items)
 }
@@ -927,24 +971,24 @@ func (f *Fake) createPull(_ []string, _ url.Values, body []byte) answer {
 	if head == "" {
 		return failed(422, "head does not exist")
 	}
-	for _, pr := range f.PRs {
-		if pr.State == "OPEN" && pr.HeadRef == request.Head {
+	for _, pullRequest := range f.PullRequests {
+		if pullRequest.State == "OPEN" && pullRequest.HeadRef == request.Head {
 			return failed(422, "A pull request already exists")
 		}
 	}
 	number := 1
-	for existing := range f.PRs {
+	for existing := range f.PullRequests {
 		number = max(number, existing+1)
 	}
-	pr := &PR{Number: number, State: "OPEN", Base: request.Base, HeadRef: request.Head, HeadRepo: Repository,
+	pullRequest := &PullRequest{Number: number, State: "OPEN", Base: request.Base, HeadRef: request.Head, HeadRepo: Repository,
 		Head: head, Title: request.Title, Body: request.Body, Author: "merge-queue-bot", Batch: true}
-	f.PRs[number] = pr
-	return created(f.pullJSON(pr))
+	f.PullRequests[number] = pullRequest
+	return created(f.pullJSON(pullRequest))
 }
 
 func (f *Fake) updatePull(match []string, _ url.Values, body []byte) answer {
-	pr := f.PRs[atoi(match[1])]
-	if pr == nil {
+	pullRequest := f.PullRequests[atoi(match[1])]
+	if pullRequest == nil {
 		return fail(404)
 	}
 	var request struct {
@@ -952,13 +996,13 @@ func (f *Fake) updatePull(match []string, _ url.Values, body []byte) answer {
 		Base  string `json:"base"`
 	}
 	decode(body, &request)
-	if request.State == "closed" && pr.State == "OPEN" {
-		pr.State = "CLOSED"
+	if request.State == "closed" && pullRequest.State == "OPEN" {
+		pullRequest.State = "CLOSED"
 	}
 	if request.Base != "" {
-		pr.Base = request.Base
+		pullRequest.Base = request.Base
 	}
-	return ok(f.pullJSON(pr))
+	return ok(f.pullJSON(pullRequest))
 }
 
 // actions ----------------------------------------------------------------------
@@ -991,4 +1035,52 @@ func (f *Fake) jobs(match []string, query url.Values, _ []byte) answer {
 	a := f.paginate("/repos/"+Repository+"/actions/runs/"+match[1]+"/jobs", query, items)
 	a.body = map[string]any{"jobs": a.body}
 	return a
+}
+
+// rerunFailedJobs starts a new attempt, pending, of each failed or cancelled
+// check in the workflow checkRun.
+func (f *Fake) rerunFailedJobs(match []string, _ url.Values, _ []byte) answer {
+	id := int64(atoi(match[1]))
+	rerun := false
+	for sha, runs := range f.Checks {
+		latest := map[string]*CheckRun{}
+		for _, checkRun := range runs {
+			if checkRun.WorkflowRun == id {
+				latest[checkRun.Name] = checkRun
+			}
+		}
+		for _, checkRun := range latest {
+			if checkRun.Conclusion != "failure" && checkRun.Conclusion != "cancelled" {
+				continue
+			}
+			attempt := &CheckRun{ID: f.id(), Name: checkRun.Name, Status: "queued", WorkflowRun: id,
+				StartedAt: f.tick()}
+			attempt.DetailsURL = fmt.Sprintf("https://github.com/%s/actions/runs/%d/job/%d", Repository, id, attempt.ID)
+			attempt.App.ID = ActionsApp
+			f.Checks[sha] = append(f.Checks[sha], attempt)
+			rerun = true
+		}
+	}
+	if !rerun {
+		return failed(403, "This workflow run cannot be rerun")
+	}
+	f.Reruns = append(f.Reruns, id)
+	return created(map[string]any{})
+}
+
+// Complete finishes the newest pending run of a check on sha.
+func (f *Fake) Complete(sha, name, conclusion string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	runs := f.Checks[sha]
+	for i := len(runs) - 1; i >= 0; i-- {
+		if runs[i].Name == name {
+			if runs[i].Status == "completed" {
+				return false
+			}
+			runs[i].Status, runs[i].Conclusion, runs[i].CompletedAt = "completed", conclusion, f.tick()
+			return true
+		}
+	}
+	return false
 }

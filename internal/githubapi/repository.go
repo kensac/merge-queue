@@ -1,0 +1,787 @@
+package githubapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/kensac/merge-queue/internal/domain"
+)
+
+// graphQLPage is the GraphQL API's largest page.
+const graphQLPage = 100
+
+// errFound ends a pagination once it has found what it looked for.
+var errFound = errors.New("found")
+
+// RepositorySettings are the parts of the configuration the adapter reads
+// with.
+type RepositorySettings struct {
+	Base              domain.BranchName
+	QueueLabels       []domain.LabelName
+	BatchBranchPrefix string
+	// RequirementSources are read in order; FallbackRequirements are used
+	// when none reports a requirement.
+	RequirementSources   []domain.RequirementSource
+	FallbackRequirements []domain.CheckName
+	// CheckWorkflows produce the required checks; their last successful
+	// workflow run on the base measures the jobs one attempt takes.
+	CheckWorkflows    []string
+	RunnerConcurrency int
+	// ConcurrentBatches, when set, is the capacity, unmeasured.
+	ConcurrentBatches int
+	// AssumeLabelled (dry runs only) reads these pull requests as if they
+	// carried the queue label.
+	AssumeLabelled map[domain.PullRequestNumber]bool
+}
+
+// Repository is the GitHub port of internal/executor over the REST and
+// GraphQL APIs.
+type Repository struct {
+	// Client makes every request but one: PullRequestClient opens batch pull
+	// requests, with a token whose events start workflows.
+	Client            *Client
+	PullRequestClient *Client
+	Settings          RepositorySettings
+}
+
+// Repository implements the port.
+func (r *Repository) Repository() string { return r.Client.Repository }
+
+func (r *Repository) path(suffix string) string { return r.Client.Repo(suffix) }
+
+// --- check requirements ------------------------------------------------------
+
+// ProtectionChecks is a `required_status_checks` object from either classic
+// protection endpoint.
+type ProtectionChecks struct {
+	Contexts []string `json:"contexts"`
+	Checks   []struct {
+		Context string `json:"context"`
+		AppID   *int64 `json:"app_id"`
+	} `json:"checks"`
+}
+
+// RequirementsOfProtection parses a `required_status_checks` object.
+func RequirementsOfProtection(payload ProtectionChecks) []domain.CheckRequirement {
+	if len(payload.Checks) > 0 {
+		out := make([]domain.CheckRequirement, len(payload.Checks))
+		for i, item := range payload.Checks {
+			out[i] = domain.CheckRequirement{Name: domain.CheckName(item.Context), App: valueOf(item.AppID)}
+		}
+		return out
+	}
+	out := make([]domain.CheckRequirement, len(payload.Contexts))
+	for i, name := range payload.Contexts {
+		out[i] = domain.CheckRequirement{Name: domain.CheckName(name)}
+	}
+	return out
+}
+
+// Rule is one rule from the rules-for-a-branch endpoint.
+type Rule struct {
+	Type       string `json:"type"`
+	Parameters struct {
+		RequiredStatusChecks []struct {
+			Context       string `json:"context"`
+			IntegrationID *int64 `json:"integration_id"`
+		} `json:"required_status_checks"`
+	} `json:"parameters"`
+}
+
+// RequirementsOfRules collects the required status checks of a branch's
+// rules.
+func RequirementsOfRules(rules []Rule) []domain.CheckRequirement {
+	var out []domain.CheckRequirement
+	for _, rule := range rules {
+		if rule.Type != "required_status_checks" {
+			continue
+		}
+		for _, item := range rule.Parameters.RequiredStatusChecks {
+			out = append(out, domain.CheckRequirement{
+				Name: domain.CheckName(item.Context), App: valueOf(item.IntegrationID),
+			})
+		}
+	}
+	return out
+}
+
+func valueOf(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+// readRequirements reads one source. Readable is false when the token
+// cannot see it.
+func (r *Repository) readRequirements(ctx context.Context, source domain.RequirementSource) (domain.RequirementReading, error) {
+	reading := domain.RequirementReading{Source: source}
+	branch := Quote(string(r.Settings.Base))
+	switch source {
+	case domain.SourceProtection:
+		var payload ProtectionChecks
+		err := r.Client.Get(ctx, r.path("/branches/"+branch+"/protection/required_status_checks"), &payload)
+		if status := StatusOf(err); status == 403 || status == 404 {
+			return reading, nil
+		}
+		if err != nil {
+			return reading, err
+		}
+		reading.Readable, reading.Requirements = true, RequirementsOfProtection(payload)
+	case domain.SourceBranch:
+		var payload struct {
+			Protection *struct {
+				RequiredStatusChecks *ProtectionChecks `json:"required_status_checks"`
+			} `json:"protection"`
+		}
+		if err := r.Client.Get(ctx, r.path("/branches/"+branch), &payload); err != nil {
+			return reading, err
+		}
+		if payload.Protection == nil || payload.Protection.RequiredStatusChecks == nil {
+			return reading, nil
+		}
+		reading.Readable = true
+		reading.Requirements = RequirementsOfProtection(*payload.Protection.RequiredStatusChecks)
+	case domain.SourceRulesets:
+		var rules []Rule
+		err := r.Client.Get(ctx, r.path("/rules/branches/"+branch), &rules)
+		if status := StatusOf(err); status == 403 || status == 404 {
+			return reading, nil
+		}
+		if err != nil {
+			return reading, err
+		}
+		reading.Readable, reading.Requirements = true, RequirementsOfRules(rules)
+	default:
+		return reading, fmt.Errorf("unknown check requirement source %q", source)
+	}
+	return reading, nil
+}
+
+// CheckRequirements implements the port: the union of what every readable
+// source reports, or the fallback.
+func (r *Repository) CheckRequirements(ctx context.Context) ([]domain.CheckRequirement, error) {
+	var readings []domain.RequirementReading
+	for _, source := range r.Settings.RequirementSources {
+		if domain.SkipsSource(source, readings) {
+			continue
+		}
+		reading, err := r.readRequirements(ctx, source)
+		if err != nil {
+			return nil, fmt.Errorf("reading check requirements from %s: %w", source, err)
+		}
+		if !reading.Readable {
+			slog.Info("check requirement source not readable with this token", "source", source)
+		} else {
+			slog.Info("check requirement source read", "source", source,
+				"requirements", domain.RequirementNames(reading.Requirements))
+		}
+		readings = append(readings, reading)
+	}
+	requirements, err := domain.CombineRequirements(readings, r.Settings.FallbackRequirements)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", r.Settings.Base, err)
+	}
+	return requirements, nil
+}
+
+// --- reads -------------------------------------------------------------------
+
+// BranchHead implements the port.
+func (r *Repository) BranchHead(ctx context.Context, branch domain.BranchName) (domain.CommitSHA, error) {
+	var payload struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	err := r.Client.Get(ctx, r.path("/git/ref/heads/"+Quote(string(branch))), &payload)
+	if err != nil {
+		return "", fmt.Errorf("reading the head of %s: %w", branch, err)
+	}
+	return domain.CommitSHA(payload.Object.SHA), nil
+}
+
+// Contains implements the port.
+func (r *Repository) Contains(ctx context.Context, ancestor, descendant domain.CommitSHA) (bool, error) {
+	var payload struct {
+		Status string `json:"status"`
+	}
+	err := r.Client.Get(ctx, r.path(fmt.Sprintf("/compare/%s...%s", ancestor, descendant)), &payload)
+	if StatusOf(err) == 404 { // a commit GitHub no longer has
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return payload.Status == "identical" || payload.Status == "ahead", nil
+}
+
+type checkRunPayload struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Conclusion  string `json:"conclusion"`
+	DetailsURL  string `json:"details_url"`
+	HTMLURL     string `json:"html_url"`
+	StartedAt   string `json:"started_at"`
+	CompletedAt string `json:"completed_at"`
+	App         *struct {
+		ID int64 `json:"id"`
+	} `json:"app"`
+}
+
+// ChecksOn implements the port: every check run and commit status on a
+// commit.
+func (r *Repository) ChecksOn(ctx context.Context, commit domain.CommitSHA) ([]domain.Check, error) {
+	var found []domain.Check
+	err := Paginate(ctx, r.Client, r.path("/commits/"+string(commit)+"/check-runs"), "check_runs",
+		func(run checkRunPayload) error {
+			check := domain.Check{
+				Name:     domain.CheckName(run.Name),
+				State:    domain.CheckStateOfRun(run.Status, run.Conclusion),
+				Link:     firstOf(run.DetailsURL, run.HTMLURL),
+				Reported: domain.CheckOrder{Time: firstOf(run.CompletedAt, run.StartedAt), ID: run.ID},
+				CheckRun: domain.CheckRunID(run.ID),
+			}
+			if run.App != nil {
+				check.App = run.App.ID
+			}
+			found = append(found, check)
+			return nil
+		})
+	if err != nil {
+		return nil, fmt.Errorf("reading the check runs on %s: %w", commit.Short(), err)
+	}
+	var combined struct {
+		Statuses []struct {
+			ID        int64  `json:"id"`
+			Context   string `json:"context"`
+			State     string `json:"state"`
+			TargetURL string `json:"target_url"`
+			UpdatedAt string `json:"updated_at"`
+		} `json:"statuses"`
+	}
+	if err := r.Client.Get(ctx, r.path("/commits/"+string(commit)+"/status"), &combined); err != nil {
+		return nil, fmt.Errorf("reading the commit statuses on %s: %w", commit.Short(), err)
+	}
+	for _, item := range combined.Statuses {
+		found = append(found, domain.Check{
+			Name:     domain.CheckName(item.Context),
+			State:    domain.CheckStateOfStatus(item.State),
+			Link:     item.TargetURL,
+			Reported: domain.CheckOrder{Time: item.UpdatedAt, ID: item.ID},
+		})
+	}
+	return found, nil
+}
+
+func firstOf(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+const pullRequestFields = `
+fragment pr on PullRequest {
+  id number state isDraft baseRefName headRefName headRefOid title body url
+  autoMergeRequest { enabledAt }
+  author { login }
+  headRepository { nameWithOwner }
+  labels(first: 100) { nodes { name } }
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) {
+    pageInfo { hasNextPage }
+    nodes {
+      __typename
+      ... on CheckRun { name status conclusion detailsUrl startedAt completedAt databaseId
+                        checkSuite { app { databaseId } } }
+      ... on StatusContext { context state targetUrl createdAt }
+    }
+  } } } } }
+}
+`
+
+type pullRequestNode struct {
+	ID               string `json:"id"`
+	Number           int    `json:"number"`
+	State            string `json:"state"`
+	IsDraft          bool   `json:"isDraft"`
+	BaseRefName      string `json:"baseRefName"`
+	HeadRefName      string `json:"headRefName"`
+	HeadRefOid       string `json:"headRefOid"`
+	Title            string `json:"title"`
+	Body             string `json:"body"`
+	URL              string `json:"url"`
+	AutoMergeRequest *struct {
+		EnabledAt string `json:"enabledAt"`
+	} `json:"autoMergeRequest"`
+	Author *struct {
+		Login string `json:"login"`
+	} `json:"author"`
+	HeadRepository *struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"headRepository"`
+	Labels struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	} `json:"labels"`
+	Commits struct {
+		Nodes []struct {
+			Commit struct {
+				Oid               string `json:"oid"`
+				StatusCheckRollup *struct {
+					Contexts struct {
+						PageInfo struct {
+							HasNextPage bool `json:"hasNextPage"`
+						} `json:"pageInfo"`
+						Nodes []rollupNode `json:"nodes"`
+					} `json:"contexts"`
+				} `json:"statusCheckRollup"`
+			} `json:"commit"`
+		} `json:"nodes"`
+	} `json:"commits"`
+}
+
+type rollupNode struct {
+	Typename    string `json:"__typename"`
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Conclusion  string `json:"conclusion"`
+	DetailsURL  string `json:"detailsUrl"`
+	StartedAt   string `json:"startedAt"`
+	CompletedAt string `json:"completedAt"`
+	DatabaseID  int64  `json:"databaseId"`
+	CheckSuite  *struct {
+		App *struct {
+			DatabaseID int64 `json:"databaseId"`
+		} `json:"app"`
+	} `json:"checkSuite"`
+	Context   string `json:"context"`
+	State     string `json:"state"`
+	TargetURL string `json:"targetUrl"`
+	CreatedAt string `json:"createdAt"`
+}
+
+func (n rollupNode) check() domain.Check {
+	if n.Typename == "CheckRun" {
+		check := domain.Check{
+			Name:     domain.CheckName(n.Name),
+			State:    domain.CheckStateOfRun(n.Status, n.Conclusion),
+			Link:     n.DetailsURL,
+			Reported: domain.CheckOrder{Time: firstOf(n.CompletedAt, n.StartedAt), ID: n.DatabaseID},
+			CheckRun: domain.CheckRunID(n.DatabaseID),
+		}
+		if n.CheckSuite != nil && n.CheckSuite.App != nil {
+			check.App = n.CheckSuite.App.DatabaseID
+		}
+		return check
+	}
+	return domain.Check{
+		Name:     domain.CheckName(n.Context),
+		State:    domain.CheckStateOfStatus(n.State),
+		Link:     n.TargetURL,
+		Reported: domain.CheckOrder{Time: n.CreatedAt},
+	}
+}
+
+// PullRequests implements the port.
+func (r *Repository) PullRequests(ctx context.Context, numbers []domain.PullRequestNumber,
+	requirements []domain.CheckRequirement,
+) (map[domain.PullRequestNumber]*domain.PullRequest, error) {
+	owner, name, _ := strings.Cut(r.Client.Repository, "/")
+	labels := make([]string, len(r.Settings.QueueLabels))
+	for i, label := range r.Settings.QueueLabels {
+		labels[i] = string(label)
+	}
+	var nodes []pullRequestNode
+	var cursor *string
+	for {
+		var data struct {
+			Repository struct {
+				PullRequests struct {
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+					Nodes []pullRequestNode `json:"nodes"`
+				} `json:"pullRequests"`
+			} `json:"repository"`
+		}
+		err := r.Client.GraphQL(ctx,
+			"query($owner: String!, $name: String!, $labels: [String!], $cursor: String) {"+
+				" repository(owner: $owner, name: $name) {"+
+				fmt.Sprintf(" pullRequests(states: OPEN, labels: $labels, first: %d, after: $cursor) {", graphQLPage)+
+				" pageInfo { hasNextPage endCursor } nodes { ...pr } } } }"+pullRequestFields,
+			map[string]any{"owner": owner, "name": name, "labels": labels, "cursor": cursor},
+			&data)
+		if err != nil {
+			return nil, fmt.Errorf("reading the labelled pull requests: %w", err)
+		}
+		connection := data.Repository.PullRequests
+		nodes = append(nodes, connection.Nodes...)
+		if !connection.PageInfo.HasNextPage {
+			break
+		}
+		end := connection.PageInfo.EndCursor
+		cursor = &end
+	}
+	seen := map[domain.PullRequestNumber]bool{}
+	for _, node := range nodes {
+		seen[domain.PullRequestNumber(node.Number)] = true
+	}
+	var missing []domain.PullRequestNumber
+	for _, number := range numbers {
+		if !seen[number] {
+			missing = append(missing, number)
+			seen[number] = true
+		}
+	}
+	for number := range r.Settings.AssumeLabelled {
+		if !seen[number] {
+			missing = append(missing, number)
+			seen[number] = true
+		}
+	}
+	slices.Sort(missing)
+	if len(missing) > 0 {
+		aliases := make([]string, len(missing))
+		for i, number := range missing {
+			aliases[i] = fmt.Sprintf("p%d: pullRequest(number: %d) { ...pr }", number, number)
+		}
+		var data struct {
+			Repository map[string]*pullRequestNode `json:"repository"`
+		}
+		err := r.Client.GraphQL(ctx,
+			"query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "+
+				strings.Join(aliases, " ")+" } }"+pullRequestFields,
+			map[string]any{"owner": owner, "name": name}, &data)
+		if err != nil {
+			return nil, fmt.Errorf("reading pull requests %s: %w", domain.Numbers(missing), err)
+		}
+		for _, number := range missing {
+			if node := data.Repository[fmt.Sprintf("p%d", number)]; node != nil {
+				nodes = append(nodes, *node)
+			}
+		}
+	}
+	out := make(map[domain.PullRequestNumber]*domain.PullRequest, len(nodes))
+	for _, node := range nodes {
+		pullRequest, err := r.pullRequest(ctx, node, requirements)
+		if err != nil {
+			return nil, err
+		}
+		if r.Settings.AssumeLabelled[pullRequest.Number] && len(r.Settings.QueueLabels) > 0 {
+			pullRequest.Labels = append(pullRequest.Labels, r.Settings.QueueLabels[0])
+		}
+		out[pullRequest.Number] = pullRequest
+	}
+	return out, nil
+}
+
+func (r *Repository) pullRequest(ctx context.Context, node pullRequestNode,
+	requirements []domain.CheckRequirement,
+) (*domain.PullRequest, error) {
+	var checks []domain.Check
+	rollupComplete := false
+	if len(node.Commits.Nodes) > 0 {
+		commit := node.Commits.Nodes[0].Commit
+		rollup := commit.StatusCheckRollup
+		if rollup != nil && !rollup.Contexts.PageInfo.HasNextPage && commit.Oid == node.HeadRefOid {
+			rollupComplete = true
+			for _, item := range rollup.Contexts.Nodes {
+				checks = append(checks, item.check())
+			}
+		}
+	}
+	if !rollupComplete {
+		var err error
+		if checks, err = r.ChecksOn(ctx, domain.CommitSHA(node.HeadRefOid)); err != nil {
+			return nil, err
+		}
+	}
+	verdict, err := domain.Judge(checks, requirements)
+	if err != nil {
+		return nil, err
+	}
+	pullRequest := &domain.PullRequest{
+		Number:     domain.PullRequestNumber(node.Number),
+		State:      domain.PullRequestState(node.State),
+		Draft:      node.IsDraft,
+		Head:       domain.CommitSHA(node.HeadRefOid),
+		HeadBranch: domain.BranchName(node.HeadRefName),
+		BaseBranch: domain.BranchName(node.BaseRefName),
+		Title:      node.Title,
+		Body:       node.Body,
+		Checks:     checks,
+		OwnVerdict: verdict,
+		NodeID:     node.ID,
+		AutoMerge:  node.AutoMergeRequest != nil,
+	}
+	for _, label := range node.Labels.Nodes {
+		pullRequest.Labels = append(pullRequest.Labels, domain.LabelName(label.Name))
+	}
+	if node.Author != nil {
+		pullRequest.Author = node.Author.Login
+	}
+	if node.HeadRepository != nil {
+		pullRequest.HeadRepository = node.HeadRepository.NameWithOwner
+	}
+	return pullRequest, nil
+}
+
+type pullRequestPayload struct {
+	Number  int    `json:"number"`
+	HTMLURL string `json:"html_url"`
+}
+
+func (r *Repository) hasOpenPullRequest(ctx context.Context, query string) (bool, error) {
+	var found []pullRequestPayload
+	if err := r.Client.Get(ctx, r.path("/pulls?state=open&"+query+"&per_page=1"), &found); err != nil {
+		return false, err
+	}
+	return len(found) > 0, nil
+}
+
+// HasOpenPullRequestFrom implements the port.
+func (r *Repository) HasOpenPullRequestFrom(ctx context.Context, branch domain.BranchName) (bool, error) {
+	return r.hasOpenPullRequest(ctx, "head="+url.QueryEscape(r.Client.Owner()+":"+string(branch)))
+}
+
+// HasOpenPullRequestInto implements the port: a stacked pull request
+// targets the branch.
+func (r *Repository) HasOpenPullRequestInto(ctx context.Context, branch domain.BranchName) (bool, error) {
+	return r.hasOpenPullRequest(ctx, "base="+url.QueryEscape(string(branch)))
+}
+
+// BatchBranches implements the port.
+func (r *Repository) BatchBranches(ctx context.Context) ([]domain.BranchName, error) {
+	var branches []domain.BranchName
+	err := Paginate(ctx, r.Client, r.path("/git/matching-refs/heads/"+r.Settings.BatchBranchPrefix), "",
+		func(ref struct {
+			Ref string `json:"ref"`
+		},
+		) error {
+			branches = append(branches, domain.BranchName(strings.TrimPrefix(ref.Ref, "refs/heads/")))
+			return nil
+		})
+	if err != nil {
+		return nil, fmt.Errorf("listing batch branches: %w", err)
+	}
+	return branches, nil
+}
+
+// MissingLabels implements the port.
+func (r *Repository) MissingLabels(ctx context.Context, labels []domain.LabelName) ([]domain.LabelName, error) {
+	var missing []domain.LabelName
+	for _, label := range labels {
+		err := r.Client.Get(ctx, r.path("/labels/"+Quote(string(label))), nil)
+		switch {
+		case err == nil:
+		case StatusOf(err) == 404:
+			missing = append(missing, label)
+		default:
+			return nil, fmt.Errorf("reading label %s: %w", label, err)
+		}
+	}
+	return missing, nil
+}
+
+// Capacity implements the port: runner slots over the jobs one attempt
+// takes, measured from each check workflow's last successful workflow run on
+// the base.
+func (r *Repository) Capacity(ctx context.Context) (int, string, error) {
+	settings := r.Settings
+	if settings.ConcurrentBatches > 0 {
+		return settings.ConcurrentBatches, "set in .github/merge-queue.toml", nil
+	}
+	jobs := 0
+	var parts []string
+	for _, workflow := range settings.CheckWorkflows {
+		var runs struct {
+			WorkflowRuns []struct {
+				ID int64 `json:"id"`
+			} `json:"workflow_runs"`
+		}
+		err := r.Client.Get(ctx, r.path(fmt.Sprintf("/actions/workflows/%s/runs?branch=%s&status=success&per_page=1",
+			Quote(workflow), url.QueryEscape(string(settings.Base)))), &runs)
+		if err != nil {
+			return 0, "", fmt.Errorf("measuring %s: %w", workflow, err)
+		}
+		if len(runs.WorkflowRuns) == 0 {
+			// No successful workflow run to measure: one job, the least it can be.
+			jobs++
+			parts = append(parts, workflow+": unmeasured, counted as 1 job")
+			continue
+		}
+		id := runs.WorkflowRuns[0].ID
+		count := 0
+		err = Paginate(ctx, r.Client, r.path(fmt.Sprintf("/actions/runs/%d/jobs", id)), "jobs",
+			func(job struct {
+				Conclusion string `json:"conclusion"`
+			},
+			) error {
+				if job.Conclusion != "skipped" {
+					count++
+				}
+				return nil
+			})
+		if err != nil {
+			return 0, "", fmt.Errorf("measuring %s: %w", workflow, err)
+		}
+		jobs += count
+		parts = append(parts, fmt.Sprintf("%s: %d jobs in workflow run %d", workflow, count, id))
+	}
+	batches := max(1, settings.RunnerConcurrency/max(jobs, 1))
+	reason := fmt.Sprintf("%d concurrent runner jobs / %d jobs per batch (%s)",
+		settings.RunnerConcurrency, jobs, strings.Join(parts, "; "))
+	return batches, reason, nil
+}
+
+// --- writes ------------------------------------------------------------------
+
+// CreateLabel implements the port.
+func (r *Repository) CreateLabel(ctx context.Context, label domain.LabelName, colour string) error {
+	return r.Client.Post(ctx, r.path("/labels"), map[string]string{"name": string(label), "color": colour}, nil)
+}
+
+// FastForward implements the port. Always with the workflow token, which
+// cannot bypass protection, so protection judges every landing. Measured
+// 2026-11-29: protection refuses a fast-forward whose checks came from
+// dispatched workflow runs, and accepts it once the same commit's
+// pull_request checks pass.
+func (r *Repository) FastForward(ctx context.Context, branch domain.BranchName, commit domain.CommitSHA) error {
+	return r.Client.Patch(ctx, r.path("/git/refs/heads/"+Quote(string(branch))),
+		map[string]any{"sha": string(commit), "force": false}, nil)
+}
+
+// DeleteBranch implements the port; a branch already gone is fine.
+func (r *Repository) DeleteBranch(ctx context.Context, branch domain.BranchName) error {
+	err := r.Client.Delete(ctx, r.path("/git/refs/heads/"+Quote(string(branch))))
+	if status := StatusOf(err); status == 404 || status == 422 {
+		return nil
+	}
+	return err
+}
+
+// OpenPullRequest implements the port, with PullRequestClient.
+func (r *Repository) OpenPullRequest(ctx context.Context, head, base domain.BranchName, title, body string) error {
+	client := r.PullRequestClient
+	return client.Post(ctx, client.Repo("/pulls"), map[string]string{
+		"title": title, "head": string(head), "base": string(base), "body": body,
+	}, nil)
+}
+
+// WriteStatusComment implements the port.
+func (r *Repository) WriteStatusComment(ctx context.Context, entry domain.PullRequestNumber,
+	comment *domain.CommentID, body string,
+) (domain.CommentID, error) {
+	if comment == nil {
+		found, err := r.findStatusComment(ctx, entry)
+		if err != nil {
+			return 0, err
+		}
+		comment = found
+	}
+	if comment != nil {
+		err := r.Client.Patch(ctx, r.path(fmt.Sprintf("/issues/comments/%d", *comment)), map[string]string{"body": body}, nil)
+		return *comment, err
+	}
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	err := r.Client.Post(ctx, r.path(fmt.Sprintf("/issues/%d/comments", entry)), map[string]string{"body": body}, &created)
+	return domain.CommentID(created.ID), err
+}
+
+func (r *Repository) findStatusComment(ctx context.Context, entry domain.PullRequestNumber) (*domain.CommentID, error) {
+	var found *domain.CommentID
+	err := Paginate(ctx, r.Client, r.path(fmt.Sprintf("/issues/%d/comments", entry)), "",
+		func(item struct {
+			ID   int64  `json:"id"`
+			Body string `json:"body"`
+		},
+		) error {
+			if strings.Contains(item.Body, domain.StatusCommentMarker) {
+				id := domain.CommentID(item.ID)
+				found = &id
+				return errFound
+			}
+			return nil
+		})
+	if err != nil && !errors.Is(err, errFound) {
+		return nil, fmt.Errorf("finding the status comment on %s: %w", entry, err)
+	}
+	return found, nil
+}
+
+// ReplyToComment implements the port.
+func (r *Repository) ReplyToComment(ctx context.Context, entry domain.PullRequestNumber, body string) error {
+	return r.Client.Post(ctx, r.path(fmt.Sprintf("/issues/%d/comments", entry)), map[string]string{"body": body}, nil)
+}
+
+// AcknowledgeComment implements the port.
+func (r *Repository) AcknowledgeComment(ctx context.Context, comment domain.CommentID) error {
+	return r.Client.Post(ctx, r.path(fmt.Sprintf("/issues/comments/%d/reactions", comment)),
+		map[string]string{"content": "+1"}, nil)
+}
+
+// SetCommitStatus implements the port.
+func (r *Repository) SetCommitStatus(ctx context.Context, commit domain.CommitSHA, state domain.CommitStatusState,
+	description string,
+) error {
+	return r.Client.Post(ctx, r.path("/statuses/"+string(commit)), map[string]string{
+		"state": string(state), "context": "merge-queue", "description": description,
+	}, nil)
+}
+
+// AddLabels implements the port.
+func (r *Repository) AddLabels(ctx context.Context, entry domain.PullRequestNumber, labels []domain.LabelName) error {
+	return r.Client.Post(ctx, r.path(fmt.Sprintf("/issues/%d/labels", entry)), map[string]any{"labels": labels}, nil)
+}
+
+// RemoveLabel implements the port; a label already gone is fine.
+func (r *Repository) RemoveLabel(ctx context.Context, entry domain.PullRequestNumber, label domain.LabelName) error {
+	err := r.Client.Delete(ctx, r.path(fmt.Sprintf("/issues/%d/labels/%s", entry, Quote(string(label)))))
+	if StatusOf(err) == 404 {
+		return nil
+	}
+	return err
+}
+
+// ClosePullRequest implements the port.
+func (r *Repository) ClosePullRequest(ctx context.Context, entry domain.PullRequestNumber) error {
+	return r.Client.Patch(ctx, r.path(fmt.Sprintf("/pulls/%d", entry)), map[string]string{"state": "closed"}, nil)
+}
+
+// DisableAutoMerge implements the port.
+func (r *Repository) DisableAutoMerge(ctx context.Context, nodeID string) error {
+	return r.Client.GraphQL(ctx,
+		"mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }",
+		map[string]any{"id": nodeID}, nil)
+}
+
+// RerunFailedJobs implements the port. GitHub refuses a workflow run already
+// rerunning or too old to rerun; the next reconcile sees its checks either
+// way, so a refusal is logged, not returned.
+func (r *Repository) RerunFailedJobs(ctx context.Context, workflowRun domain.WorkflowRunID) error {
+	err := r.Client.Post(ctx, r.path(fmt.Sprintf("/actions/runs/%d/rerun-failed-jobs", workflowRun)), map[string]any{}, nil)
+	if StatusOf(err) == 403 {
+		slog.Warn("GitHub refused the rerun", "workflow_run", workflowRun, "error", err)
+		return nil
+	}
+	return err
+}
+
+// DispatchWorkflow implements the port.
+func (r *Repository) DispatchWorkflow(ctx context.Context, workflow string, ref domain.BranchName) error {
+	return r.Client.Post(ctx, r.path("/actions/workflows/"+Quote(workflow)+"/dispatches"),
+		map[string]string{"ref": string(ref)}, nil)
+}

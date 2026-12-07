@@ -1,0 +1,6 @@
+events:
+  (none)
+actions:
+  - delete branch merge-queue/batch-9 (no batch in the state owns it)
+state:
+  next batch: 1

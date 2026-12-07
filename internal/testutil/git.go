@@ -12,11 +12,33 @@ import (
 
 // Isolate keeps git from reading the developer's global or system
 // configuration, so hooks or commit signing cannot change what a test does.
+// A package whose tests run in parallel isolates the process once, in
+// TestMain, with IsolateProcess; Isolate then leaves it as it is.
 func Isolate(t testing.TB) {
 	t.Helper()
+	if os.Getenv("GIT_CONFIG_NOSYSTEM") == "1" {
+		return
+	}
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+}
+
+// IsolateProcess isolates git for the whole test process; call it from
+// TestMain. It returns a function that removes what it made.
+func IsolateProcess() (func(), error) {
+	dir, err := os.MkdirTemp("", "merge-queue-git-")
+	if err != nil {
+		return nil, err
+	}
+	for name, value := range map[string]string{
+		"GIT_CONFIG_GLOBAL": filepath.Join(dir, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+	} {
+		if err := os.Setenv(name, value); err != nil {
+			return nil, err
+		}
+	}
+	return func() { _ = os.RemoveAll(dir) }, nil
 }
 
 // Git runs git in dir and returns its trimmed output, failing the test on
@@ -87,6 +109,8 @@ func (r *Remote) Commit(message string) string {
 // request number's head (refs/pull/N/head), returning it.
 func (r *Remote) PullRequest(number int, from string, files map[string]string) string {
 	r.t.Helper()
+	// from may be a commit the queue made, which only the remote has.
+	Git(r.t, r.Work, "fetch", "--quiet", r.Bare, "+refs/heads/*:refs/remotes/bare/*", "+refs/pull/*:refs/remotes/pull/*")
 	Git(r.t, r.Work, "checkout", "--quiet", "--detach", from)
 	for path, content := range files {
 		r.Write(path, content)

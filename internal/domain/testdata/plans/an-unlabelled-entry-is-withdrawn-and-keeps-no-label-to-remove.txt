@@ -1,0 +1,7 @@
+events:
+  - withdrew #1: the queue label was removed
+actions:
+  - write the status comment on #1: **Merge queue:** removed from the queue: the queue label was removed.
+  - set merge-queue status failure on h1: Removed: the queue label was removed
+state:
+  next batch: 1

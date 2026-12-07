@@ -1,0 +1,9 @@
+events:
+  (none)
+actions:
+  - build batch 1 on base from #1 and push it to merge-queue/batch-1 -> failed
+  - write the status comment on #1: **Merge queue:** Queued, position 1 of 1.
+  - set merge-queue status pending on h1: Queued, position 1 of 1
+state:
+  next batch: 2
+  entry #1: queued head h1, priority 0

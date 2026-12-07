@@ -34,8 +34,8 @@ func TestTheSmallestConfigurationNamesItsCheckWorkflows(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := config.Default()
-	if c.Label != want.Label || c.StateBranch != want.StateBranch || !c.DeleteHeadBranch ||
-		!slices.Equal(c.CheckSources, want.CheckSources) || c.MaxBatchSize != 0 || c.ConcurrentBatches != 0 {
+	if c.QueueLabel != want.QueueLabel || c.StateBranch != want.StateBranch || !c.DeleteHeadBranch ||
+		!slices.Equal(c.RequirementSources, want.RequirementSources) || c.MaxBatchSize != 0 || c.ConcurrentBatches != 0 {
 		t.Fatalf("defaults were not applied: %+v", c)
 	}
 }

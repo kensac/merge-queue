@@ -1,0 +1,7 @@
+events:
+  - withdrew #1: the pull request was closed
+actions:
+  - write the status comment on #1: **Merge queue:** removed from the queue: the pull request was closed.
+  - set merge-queue status failure on h1: Removed: the pull request was closed
+state:
+  next batch: 1

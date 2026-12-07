@@ -132,7 +132,7 @@ pull request loses its queue labels; to try again, fix it and label it again.
 of its entries gets a size limit of half the batch, so they are retested in
 halves until a failing entry is tested alone and evicted (`failed alone`).
 
-**Abandoned batch.** A batch dropped before it could land: an entry departed,
+**Abandoned batch.** A batch given up before it could land: an entry departed,
 the base branch moved outside the queue, the batch before it was abandoned or
 failed, or a hotfix preempted it. Its entries stay queued and its branch is
 deleted.
@@ -159,10 +159,11 @@ and the capacity. Never persisted.
 **Plan.** What a reconcile decides from a state and a snapshot: an ordered
 list of actions and the next state. The core that makes it is pure.
 
-**Action.** One write to GitHub or git: push a batch branch, open a batch
-pull request, fast-forward the base branch, delete a branch, write a status
-comment, set a commit status, remove labels, close a pull request, turn off
-auto-merge, rerun a workflow run's failed jobs, dispatch a workflow.
+**Action.** One write to GitHub or git: build a batch and push its branch,
+open a batch pull request, fast-forward the base branch, delete a branch,
+write a status comment, set a commit status, remove labels, close a pull
+request, turn off auto-merge, rerun a workflow run's failed jobs, dispatch a
+workflow.
 
 **Status comment.** The one comment the queue keeps on each pull request it
 holds, marked `<!-- merge-queue-status -->`: position, batch, CI link, or why
@@ -310,6 +311,46 @@ flowchart TB
    changed, open missing batch pull requests, turn off auto-merge on queued
    pull requests, delete orphan batch branches.
 6. Write the State.
+
+## How the invariants are tested
+
+- **Golden plans** (`internal/domain/plan_test.go`,
+  `internal/domain/testdata/plans/`): each scenario sets up a State and a
+  Snapshot, plans one reconcile with scripted outcomes for its two steps, and
+  compares the events, actions and next state with a golden transcript. They
+  are the planner's specification; `go test ./internal/domain -update`
+  rewrites them for review.
+- **Scenarios** (`internal/executor/scenario_test.go`): the real executor and
+  adapters against `internal/fakegithub` and real git, one story each. After
+  every reconcile, `invariants()` in `harness_test.go` checks invariants 1, 2
+  and 5: every move of the base was a fast-forward to a commit whose required
+  check passed (the fake records each landing), no pull request's commit is
+  on the base twice, and every departed pull request's status comment gives a
+  known reason. The fake refuses a non-fast-forward like GitHub.
+- **Randomised histories** (`internal/executor/property_test.go`): seeded
+  sequences of opening, queueing, breaking CI, conflicting, changing
+  workflows, pushing, unlabelling, closing, moving the base and cancelling
+  CI. The invariants are checked after every reconcile, and at the end every
+  queued pull request either landed (and never one that breaks CI) or says
+  why it left.
+- **Stopping after any write** (`TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite`):
+  the fake fails every request after the k-th write, for every k a
+  reconcile makes; the next reconciles land everything exactly once and
+  leave no batch branch behind (invariant 6).
+- **Racing writers** (`TestAReconcileThatLostTheStateRaceLeavesItToTheNext`):
+  another writer saves the state mid-reconcile; the compare-and-swap refuses
+  the stale write and the queue finishes from the state that won.
+- **Invariants 3 and 4** follow from the planner: a batch's base is checked
+  against the batch before it on every reconcile (golden plans for a moved
+  base and abandoned chains), and only unbatched entries are offered to a
+  build.
+- **Invariant 7**: batches are built with `git merge --squash` in a throwaway
+  worktree (`internal/gitrepo`), which runs no hooks and no code.
+- **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and
+  `domain.CombineRequirements` refuses to return one (unit tests).
+- **Fuzzing**: the configuration and comment-command parsers, in CI.
+- **Coverage**: per-package floors in `scripts/coverage-floors.txt`, checked
+  in CI against the coverage every test gives each package.
 
 ## Vocabulary in logs
 

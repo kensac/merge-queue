@@ -1,0 +1,274 @@
+package domain
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Snapshot is what one reconcile read from GitHub. It is never persisted.
+type Snapshot struct {
+	Repository   string
+	Requirements []CheckRequirement
+	// PullRequests holds every open pull request carrying a queue label and
+	// every pull request the state names, whatever its state now, each with
+	// its own verdict judged.
+	PullRequests map[PullRequestNumber]*PullRequest
+	BaseHead     CommitSHA
+	// BatchVerdicts is each batch's candidate commit judged.
+	BatchVerdicts map[BatchID]Verdict
+	// FirstBatchLanded: the base head already contains the first batch's
+	// candidate commit. A reconcile that landed it stopped before writing the
+	// state.
+	FirstBatchLanded bool
+	// OpenBatchPullRequests names the batch branches that have an open
+	// batch pull request.
+	OpenBatchPullRequests map[BranchName]bool
+	// BatchBranches is every branch named like a batch branch.
+	BatchBranches []BranchName
+	// MissingLabels are the queue's labels the repository does not have.
+	MissingLabels []LabelName
+	Capacity      int
+	// CapacityReason says how Capacity was decided.
+	CapacityReason string
+	// Now is when the reconcile started, as the state records times.
+	Now string
+}
+
+// Action is one write to GitHub or git.
+type Action interface {
+	// Describe says what the action does, for the log and a dry run.
+	Describe() string
+}
+
+// CommitStatusState is the state of the merge-queue commit status.
+type CommitStatusState string
+
+// The commit status states the queue sets.
+const (
+	StatusPending CommitStatusState = "pending"
+	StatusSuccess CommitStatusState = "success"
+	StatusFailure CommitStatusState = "failure"
+)
+
+// The actions.
+type (
+	// CreateLabel creates one of the queue's labels.
+	CreateLabel struct {
+		Label  LabelName
+		Colour string
+	}
+	// PushBatchBranch pushes a built batch to its branch.
+	PushBatchBranch struct {
+		Batch     BatchID
+		Branch    BranchName
+		Candidate CommitSHA
+	}
+	// OpenBatchPullRequest opens the pull request whose CI tests a batch.
+	OpenBatchPullRequest struct {
+		Batch  BatchID
+		Branch BranchName
+		Title  string
+		Body   string
+	}
+	// FastForwardBase lands a batch: the base branch moves to its candidate
+	// commit, if protection allows.
+	FastForwardBase struct {
+		Batch     BatchID
+		Candidate CommitSHA
+	}
+	// DeleteBranch deletes a branch the queue owns.
+	DeleteBranch struct {
+		Branch BranchName
+		Why    string
+	}
+	// DeleteHeadBranch deletes a landed pull request's head branch, unless an
+	// open pull request targets it (deleting it would close that one).
+	DeleteHeadBranch struct {
+		Entry  PullRequestNumber
+		Branch BranchName
+	}
+	// WriteStatusComment writes an entry's status comment: it edits Comment
+	// when known, else the comment carrying the marker, else creates one.
+	// For an entry still queued, the executor records the comment and Digest
+	// in the state.
+	WriteStatusComment struct {
+		Entry   PullRequestNumber
+		Comment *CommentID
+		Body    string
+		Digest  string
+	}
+	// SetCommitStatus sets the merge-queue commit status on an entry's head.
+	SetCommitStatus struct {
+		Entry       PullRequestNumber
+		Commit      CommitSHA
+		State       CommitStatusState
+		Description string
+	}
+	// RemoveLabels removes the queue's labels from a pull request.
+	RemoveLabels struct {
+		Entry  PullRequestNumber
+		Labels []LabelName
+	}
+	// ClosePullRequest closes a landed pull request.
+	ClosePullRequest struct {
+		Entry PullRequestNumber
+	}
+	// DisableAutoMerge turns off GitHub's auto-merge on a queued pull request,
+	// which would otherwise race its batch.
+	DisableAutoMerge struct {
+		Entry  PullRequestNumber
+		NodeID string
+	}
+	// RerunFailedJobs starts a new attempt of a batch's cancelled or failed
+	// jobs in one workflow run.
+	RerunFailedJobs struct {
+		Batch       BatchID
+		Attempt     int
+		WorkflowRun WorkflowRunID
+	}
+	// DispatchWorkflow starts a workflow on a branch.
+	DispatchWorkflow struct {
+		Workflow string
+		Ref      BranchName
+	}
+)
+
+// Describe implements Action.
+func (a CreateLabel) Describe() string { return "create label " + string(a.Label) }
+
+// Describe implements Action.
+func (a PushBatchBranch) Describe() string {
+	return fmt.Sprintf("push %s to %s", a.Candidate.Short(), a.Branch)
+}
+
+// Describe implements Action.
+func (a OpenBatchPullRequest) Describe() string {
+	return "open the pull request for " + string(a.Branch)
+}
+
+// Describe implements Action.
+func (a FastForwardBase) Describe() string {
+	return fmt.Sprintf("fast-forward the base to %s (batch %d)", a.Candidate.Short(), a.Batch)
+}
+
+// Describe implements Action.
+func (a DeleteBranch) Describe() string { return "delete branch " + string(a.Branch) }
+
+// Describe implements Action.
+func (a DeleteHeadBranch) Describe() string {
+	return fmt.Sprintf("delete %s's head branch %s", a.Entry, a.Branch)
+}
+
+// Describe implements Action.
+func (a WriteStatusComment) Describe() string {
+	return "write the status comment on " + a.Entry.String()
+}
+
+// Describe implements Action.
+func (a SetCommitStatus) Describe() string {
+	return fmt.Sprintf("set merge-queue status %s on %s", a.State, a.Commit.Short())
+}
+
+// Describe implements Action.
+func (a RemoveLabels) Describe() string {
+	labels := make([]string, len(a.Labels))
+	for i, label := range a.Labels {
+		labels[i] = string(label)
+	}
+	return fmt.Sprintf("remove labels %s from %s", strings.Join(labels, ", "), a.Entry)
+}
+
+// Describe implements Action.
+func (a ClosePullRequest) Describe() string { return "close " + a.Entry.String() }
+
+// Describe implements Action.
+func (a DisableAutoMerge) Describe() string { return "turn off auto-merge on " + a.Entry.String() }
+
+// Describe implements Action.
+func (a RerunFailedJobs) Describe() string {
+	return fmt.Sprintf("rerun workflow run %d for batch %d (attempt %d)", a.WorkflowRun, a.Batch, a.Attempt)
+}
+
+// Describe implements Action.
+func (a DispatchWorkflow) Describe() string {
+	return fmt.Sprintf("dispatch %s on %s", a.Workflow, a.Ref)
+}
+
+// Event is something that happened to the queue this reconcile, for the log,
+// the job summary and the commit message of the state.
+type Event interface {
+	Describe() string
+}
+
+// The events.
+type (
+	// EntryQueued: a pull request became an entry.
+	EntryQueued struct{ Entry PullRequestNumber }
+	// EntryDeparted: an entry left without landing, or a labelled pull
+	// request was refused entry.
+	EntryDeparted struct {
+		Entry  PullRequestNumber
+		Reason DepartureReason
+		Detail string
+	}
+	// BatchFormed: a batch was built and pushed.
+	BatchFormed struct{ Batch *Batch }
+	// BatchAbandoned: a batch was given up before it could land.
+	BatchAbandoned struct {
+		Batch *Batch
+		Why   string
+	}
+	// BatchLanded: the base fast-forwarded to a batch's candidate commit.
+	BatchLanded struct{ Batch *Batch }
+	// AttemptStarted: a batch's cancelled checks were rerun.
+	AttemptStarted struct {
+		Batch   *Batch
+		Attempt int
+		Checks  []CheckName
+	}
+)
+
+// Describe implements Event.
+func (e EntryQueued) Describe() string { return "queued " + e.Entry.String() }
+
+// Describe implements Event.
+func (e EntryDeparted) Describe() string {
+	verb := "withdrew"
+	if e.Reason.Evicted() {
+		verb = "evicted"
+	}
+	detail := ""
+	if e.Detail != "" {
+		detail = " (" + e.Detail + ")"
+	}
+	return fmt.Sprintf("%s %s: %s%s", verb, e.Entry, e.Reason.Text(), detail)
+}
+
+// Describe implements Event.
+func (e BatchFormed) Describe() string {
+	return fmt.Sprintf("formed batch %d on %s as %s: %s", e.Batch.ID, e.Batch.BatchBase.Short(),
+		e.Batch.Candidate.Short(), Numbers(e.Batch.Entries))
+}
+
+// Describe implements Event.
+func (e BatchAbandoned) Describe() string {
+	return fmt.Sprintf("abandoned batch %d: %s", e.Batch.ID, e.Why)
+}
+
+// Describe implements Event.
+func (e BatchLanded) Describe() string {
+	return fmt.Sprintf("landed batch %d (%s)", e.Batch.ID, Numbers(e.Batch.Entries))
+}
+
+// Describe implements Event.
+func (e AttemptStarted) Describe() string {
+	return fmt.Sprintf("started attempt %d of batch %d: %s was cancelled", e.Attempt, e.Batch.ID, joinNames(e.Checks))
+}
+
+// Plan is what a reconcile decided: the actions to perform, in order, what
+// happened, and the state to write once they are done.
+type Plan struct {
+	Actions []Action
+	Events  []Event
+	State   *State
+}
