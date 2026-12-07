@@ -3,6 +3,7 @@ package executor_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"maps"
 	"os/exec"
 	"regexp"
@@ -59,6 +60,9 @@ func newWorld(t *testing.T, toml string) *world {
 	c, err := config.ParseTOML(checks + toml)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range c.SecondStageChecks {
+		gh.Protection = append(gh.Protection, string(name))
 	}
 	return &world{t: t, remote: remote, gh: gh, config: c,
 		clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
@@ -205,6 +209,7 @@ func (w *world) ciOn(chosen func(number int) bool) {
 		if !pullRequest.Batch || pullRequest.State != "OPEN" || !chosen(number) {
 			continue
 		}
+		w.secondStage(pullRequest)
 		if len(w.gh.Checks[pullRequest.Head]) == 0 {
 			verdict := w.verdict(pullRequest.Head)
 			if w.contains(pullRequest.Head, Flaky) {
@@ -214,6 +219,21 @@ func (w *world) ciOn(chosen func(number int) bool) {
 		} else {
 			// A rerun the queue asked for.
 			w.gh.Complete(pullRequest.Head, ci, w.verdict(pullRequest.Head))
+		}
+	}
+}
+
+// secondStage runs the second-stage checks the queue dispatched on a batch
+// branch, once.
+func (w *world) secondStage(batch *fakegithub.PullRequest) {
+	for _, workflow := range w.config.SecondStageWorkflows {
+		if !slices.Contains(w.gh.Dispatches, workflow+"@"+batch.HeadRef) {
+			return
+		}
+	}
+	for _, name := range w.config.SecondStageChecks {
+		if !slices.ContainsFunc(w.gh.Checks[batch.Head], func(check *fakegithub.CheckRun) bool { return check.Name == string(name) }) {
+			w.gh.SetCheck(batch.Head, string(name), w.verdict(batch.Head))
 		}
 	}
 }
@@ -249,7 +269,21 @@ func (w *world) settle(rounds int) int {
 			return round
 		}
 	}
-	w.t.Fatalf("the queue did not settle in %d rounds: %+v", rounds, w.state())
+	var batches []string
+	for _, batch := range w.state().Batches {
+		pullRequest := w.gh.BatchPullRequest(string(batch.Branch))
+		description := fmt.Sprintf("batch %d %v on %s: candidate %s", batch.ID, batch.Entries, batch.BatchBase.Short(), batch.Candidate.Short())
+		if pullRequest != nil {
+			description += fmt.Sprintf(", pull request #%d %s at %.7s with checks", pullRequest.Number, pullRequest.State,
+				pullRequest.Head)
+			for _, check := range w.gh.Checks[pullRequest.Head] {
+				description += fmt.Sprintf(" %s:%s/%s", check.Name, check.Status, check.Conclusion)
+			}
+		}
+		batches = append(batches, description)
+	}
+	w.t.Fatalf("the queue did not settle in %d rounds: %+v\n%s\n%s\nmain at %.7s", rounds, w.state(), strings.Join(batches, "\n"),
+		w.output, w.gh.Ref("main"))
 	return rounds
 }
 

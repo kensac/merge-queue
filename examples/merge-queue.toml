@@ -49,6 +49,11 @@ workflows = ["ci.yml"]
 # as a flake.
 # retries = 1
 # retries_reason = "..."
+# Run expensive checks only on batches whose other required checks passed:
+# the queue dispatches these workflows on the batch branch then. Their
+# checks stay required; a pull request's own head is judged without them.
+# second_stage_workflows = ["e2e.yml"]
+# second_stage_checks = ["e2e"]
 # Land batches still testing as soon as a batch built on them passes: its
 # commit holds theirs, and passed.
 # optimistic = true

@@ -250,6 +250,13 @@ type (
 		Retry   bool
 	}
 
+	// SecondStageStarted is a batch whose first-stage checks passed getting
+	// its second-stage workflows dispatched.
+	SecondStageStarted struct {
+		Batch     *Batch
+		Workflows []string
+	}
+
 	// LandingFrozen is a passed batch not landing while the queue is frozen.
 	LandingFrozen struct {
 		Batch   *Batch
@@ -324,6 +331,12 @@ func (e AttemptStarted) Describe() string {
 // Describe implements Event.
 func (e FlakeRecorded) Describe() string {
 	return fmt.Sprintf("recorded %s as flaky: it failed on batch %d, which landed", joinNames(e.Checks), e.Batch.ID)
+}
+
+// Describe implements Event.
+func (e SecondStageStarted) Describe() string {
+	return fmt.Sprintf("started the second stage of batch %d (%s): its other required checks passed",
+		e.Batch.ID, strings.Join(e.Workflows, ", "))
 }
 
 // Describe implements Event.

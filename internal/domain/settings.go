@@ -42,6 +42,12 @@ type Settings struct {
 	// FailedCheckRetries is how many times a batch's failed checks are
 	// rerun before it is bisected or its entry evicted ([checks] retries).
 	FailedCheckRetries int
+	// SecondStageChecks are required checks that only run once every other
+	// required check passed on a batch: SecondStageWorkflows, dispatched on
+	// the batch branch then ([checks] second_stage_workflows and
+	// second_stage_checks).
+	SecondStageChecks    []CheckName
+	SecondStageWorkflows []string
 	// OptimisticLanding lands a batch still testing when one built on it
 	// passed ([checks] optimistic).
 	OptimisticLanding bool
@@ -81,6 +87,19 @@ func (s Settings) QueueLabels() []LabelName { return []LabelName{s.QueueLabel, s
 // BatchBranch is the branch of a batch.
 func (s Settings) BatchBranch(id BatchID) BranchName {
 	return BranchName(fmt.Sprintf("%s%d", s.BatchBranchPrefix, id))
+}
+
+// OwnRequirements are the requirements a pull request's own head is judged
+// against: all but the second stage, which only runs on batches. Never
+// empty: with nothing else required, it is all of them.
+func (s Settings) OwnRequirements(requirements []CheckRequirement) []CheckRequirement {
+	own := slices.DeleteFunc(slices.Clone(requirements), func(requirement CheckRequirement) bool {
+		return slices.Contains(s.SecondStageChecks, requirement.Name)
+	})
+	if len(own) == 0 {
+		return requirements
+	}
+	return own
 }
 
 // UrgentPriority is the priority of a hotfix, above every level [priority]

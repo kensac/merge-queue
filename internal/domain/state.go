@@ -59,6 +59,8 @@ type Batch struct {
 	// FlakyCandidates are the names of the checks retried: if the batch
 	// then passes, each was flaky.
 	FlakyCandidates []CheckName `json:"retried_names,omitempty"`
+	// SecondStage: the second-stage workflows were dispatched on the batch.
+	SecondStage bool `json:"second_stage,omitempty"`
 	// Why says why the batch holds the entries it holds.
 	Why string `json:"why,omitempty"`
 }

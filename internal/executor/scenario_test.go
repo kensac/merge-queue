@@ -669,3 +669,31 @@ func TestALaterBatchThatPassedLandsTheBatchesBeforeIt(t *testing.T) {
 		})
 	}
 }
+
+// The second stage runs only on a batch whose first stage passed: the queue
+// dispatches its workflow on the batch branch, and lands once it passes.
+func TestTheSecondStageRunsOnlyAfterTheFirstPassed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[checks]\nsecond_stage_workflows = [\"e2e.yml\"]\nsecond_stage_checks = [\"e2e\"]\n")
+	w.gh.Protection = []string{ci, "e2e"}
+	w.gh.WorkflowJobs["e2e.yml"] = 1
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	if len(w.gh.Dispatches) != 0 {
+		t.Fatalf("dispatched %v before the first stage ran", w.gh.Dispatches)
+	}
+	w.ci()
+	w.reconcileOK()
+	if !slices.Equal(w.gh.Dispatches, []string{"e2e.yml@merge-queue/batch-1"}) || len(w.landed()) != 0 {
+		t.Fatalf("dispatches %v, landed %v:\n%s\n%s", w.gh.Dispatches, w.landed(), w.output, w.gh.Comment(1))
+	}
+	w.reconcileOK()
+	if len(w.gh.Dispatches) != 1 {
+		t.Fatalf("dispatched the second stage again: %v", w.gh.Dispatches)
+	}
+	w.gh.SetCheck(w.gh.BatchPullRequest("merge-queue/batch-1").Head, "e2e", "success")
+	w.reconcileOK()
+	if landed := w.landed(); !slices.Equal(landed, []int{1}) {
+		t.Fatalf("landed %v", landed)
+	}
+}

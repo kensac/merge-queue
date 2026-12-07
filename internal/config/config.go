@@ -96,6 +96,7 @@ var known = map[string][]string{
 	},
 	"checks": {"sources", "fallback", "workflows", "after_land_dispatch", "retries", "retries_reason",
 		"optimistic", "pending_failure_depth", "pending_failure_depth_reason",
+		"second_stage_workflows", "second_stage_checks",
 	},
 	"admission": {"reject_patterns"},
 	"batching":  {"wait", "wait_reason", "adaptive", "isolate_label", "isolate_paths"},
@@ -199,6 +200,15 @@ func Parse(data map[string]any) (Config, error) {
 	collect(checks.reasonedInt("retries"))
 	collect(checks.integer("retries", &c.FailedCheckRetries))
 	collect(checks.boolean("optimistic", &c.OptimisticLanding))
+	var secondStage []string
+	collect(checks.strs("second_stage_checks", &secondStage))
+	for _, name := range secondStage {
+		c.SecondStageChecks = append(c.SecondStageChecks, domain.CheckName(name))
+	}
+	collect(checks.strs("second_stage_workflows", &c.SecondStageWorkflows))
+	if (len(c.SecondStageChecks) == 0) != (len(c.SecondStageWorkflows) == 0) {
+		collect(errorf("[checks] second_stage_workflows and second_stage_checks go together: the workflows the queue dispatches, and the required checks they report"))
+	}
 	collect(checks.reasonedInt("pending_failure_depth"))
 	collect(checks.integer("pending_failure_depth", &c.PendingFailureDepth))
 	if c.FailedCheckRetries > 5 {

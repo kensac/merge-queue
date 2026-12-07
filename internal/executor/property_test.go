@@ -96,6 +96,10 @@ func history(t *testing.T, seed uint64) {
 	if seed%8 >= 4 {
 		checks += "pending_failure_depth = 1\npending_failure_depth_reason = \"flaky\"\n"
 	}
+	// Every third seed from 2 runs a second stage of checks.
+	if seed%3 == 2 {
+		checks += "second_stage_workflows = [\"e2e.yml\"]\nsecond_stage_checks = [\"e2e\"]\n"
+	}
 	lanes := ""
 	if seed%8 >= 4 {
 		lanes = "[lanes]\npaths = { ab = [\"a.txt\", \"b.txt\"], c = [\"c.txt\"] }\n"

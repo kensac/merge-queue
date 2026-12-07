@@ -315,6 +315,7 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 		break
 	}
 	r.failFast()
+	r.startSecondStages()
 	r.advanced = true
 	return nil
 }
@@ -567,6 +568,31 @@ func (r *Reconciliation) failFast() {
 		}
 		r.bisect(batch, verdict)
 		return
+	}
+}
+
+// startSecondStages dispatches the second-stage workflows on each batch
+// whose other required checks all passed, once: the second stage is only
+// spent on batches the first could not fail.
+func (r *Reconciliation) startSecondStages() {
+	if len(r.settings.SecondStageWorkflows) == 0 {
+		return
+	}
+	for _, batch := range r.state.Batches {
+		verdict, judged := r.snapshot.BatchVerdicts[batch.ID]
+		if batch.SecondStage || !judged || verdict.Outcome != Pending || len(verdict.Cancelled) > 0 {
+			continue
+		}
+		if slices.ContainsFunc(verdict.Pending, func(name CheckName) bool {
+			return !slices.Contains(r.settings.SecondStageChecks, name)
+		}) {
+			continue
+		}
+		batch.SecondStage = true
+		r.record(SecondStageStarted{Batch: batch, Workflows: r.settings.SecondStageWorkflows})
+		for _, workflow := range r.settings.SecondStageWorkflows {
+			r.act(DispatchWorkflow{Workflow: workflow, Ref: batch.Branch})
+		}
 	}
 }
 
