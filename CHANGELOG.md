@@ -12,6 +12,9 @@ top and become the release's notes.
 - `[queue] landing = "merge"`: each pull request lands with its own commits
   behind a merge commit, and GitHub shows it as merged. `"squash"`, the
   default, is v1's landing.
+- `[lanes]`: `paths` (lane names to globs) or `command` (prints the lanes
+  for the changed files on stdin) put pull requests in lanes; a batch only
+  holds one lane's, and a lane held for more entries does not hold another.
 - Stacks: a pull request targeting another's head branch is queued behind
   it (while that one is queued, or after it landed), batched after it, and
   retargeted at main when it lands; leaving the queue withdraws what is

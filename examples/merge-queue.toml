@@ -49,6 +49,14 @@ workflows = ["ci.yml"]
 # levels = { high = 10, low = -10 }
 # label_prefix = "priority:"
 
+# [lanes]
+# A batch only holds pull requests of one lane, so a failure in one lane is
+# bisected among its own pull requests. Either name lanes by path globs:
+# paths = { web = ["web/**"], api = ["api/**", "proto/**"] }
+# or run a command from the base branch's checkout that reads the changed
+# files on stdin and prints the lanes, one per line:
+# command = "scripts/merge-queue-lanes"
+
 # [batching]
 # Hold a batch that could still grow until its oldest pull request has
 # waited this long, so more share one CI run. A hotfix never waits.

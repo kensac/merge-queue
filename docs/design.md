@@ -120,6 +120,16 @@ In order:
   waited `[batching] wait`, so later entries share its CI run. A hotfix is
   never held.
 
+**Lane.** The set of `[lanes]` a pull request is in: those whose `paths`
+globs one of its changed files matches, or what `[lanes] command` prints
+for it (run with sh in the workflow's checkout of the base, never pull
+request code, with the changed files on standard input). A pull request in
+none is in no lane; one in several is in the lane of that set. A batch only
+holds one lane's entries, so a failure bisects only that lane's pull
+requests and a waiting lane (`[batching] wait`) does not hold another. The
+base still only fast-forwards, so batches of different lanes still chain:
+lanes keep failures apart, they do not land out of order.
+
 **Capacity.** How many batches may be testing at once. Measured each
 reconcile from `[capacity] runner_concurrency` and the jobs one batch's CI
 takes, unless `[capacity] concurrent_batches` sets it.
@@ -304,6 +314,7 @@ them fails first, it is abandoned with them and rebuilt.
 9. **A stack lands in order:** no pull request lands before the one it is
    stacked on, and no batch tests it ahead of that one.
 10. **An entry to isolate is never in a batch with another.**
+11. **Lanes never share a batch.**
 
 ## Structure
 
@@ -392,14 +403,15 @@ flowchart TB
   against the batch before it on every reconcile (golden plans for a moved
   base and abandoned chains), and only unbatched entries are offered to a
   build.
-- **Invariants 9 and 10**: random histories stack a third of new pull
-  requests on an open one, and half the seeds isolate pull requests by label
-  and by path. After every reconcile the harness checks that no batch holds
-  an entry to isolate with another, and that no stacked entry is batched
-  ahead of the one below; at the end, that each landed pull request landed
+- **Invariants 9, 10 and 11**: random histories stack a third of new pull
+  requests on an open one, half the seeds isolate pull requests by label
+  and by path, and half put files in lanes. After every reconcile the
+  harness checks that no batch holds an entry to isolate with another or
+  entries of two lanes, and that no stacked entry is batched ahead of the
+  one below; at the end, that each landed pull request landed
   after every landed one its head is built on. Golden plans and
-  `TestAStackLandsInOrderAndOutlivesItsBaseBranch` (both landing styles)
-  cover the rest.
+  `TestAStackLandsInOrderAndOutlivesItsBaseBranch` (both landing styles) and
+  `TestLanesNeverShareABatch` (paths and a command) cover the rest.
 - **Invariant 7**: batches are built with `git merge --squash` in a throwaway
   worktree (`internal/gitrepo`), which runs no hooks and no code.
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and

@@ -76,8 +76,9 @@ type Reconciliation struct {
 	// those entries.
 	building    *BuildBatch
 	buildingWhy string
-	// held: the next batch waits for more entries ([batching] wait).
-	held bool
+	// heldLanes wait for more entries ([batching] wait); without lanes,
+	// every entry is in no lane.
+	heldLanes map[Lane]bool
 	// formationStopped: a build failed, so no more are attempted.
 	formationStopped bool
 	landedAny        bool
@@ -95,7 +96,7 @@ func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
 		settings: p.settings, ordering: p.ordering, formation: p.formation,
 		state: state.Clone(), snapshot: snapshot, baseHead: snapshot.BaseHead,
 		departed: map[PullRequestNumber]bool{}, deleted: map[BranchName]bool{},
-		retargeted: map[PullRequestNumber]bool{},
+		retargeted: map[PullRequestNumber]bool{}, heldLanes: map[Lane]bool{},
 	}
 	if len(r.state.Batches) > 0 {
 		r.initialFirstBatch = r.state.Batches[0]
@@ -536,20 +537,26 @@ func (r *Reconciliation) NextBatch() *BuildBatch {
 	if r.building != nil {
 		panic("NextBatch called before the last build was recorded")
 	}
-	if r.formationStopped || r.held || len(r.state.Batches) >= r.snapshot.Capacity {
+	if r.formationStopped || len(r.state.Batches) >= r.snapshot.Capacity {
 		return nil
 	}
-	ready := r.readyEntries()
-	composition := r.compose(ready)
+	var composition Composition
+	for {
+		ready := r.notHeld(r.readyEntries())
+		if len(ready) == 0 {
+			return nil
+		}
+		lane := r.laneOf(ready[0])
+		ready = r.inLane(ready, lane)
+		composition = r.compose(ready)
+		until, hold := r.holdForMore(composition, ready)
+		if !hold {
+			break
+		}
+		r.heldLanes[lane] = true
+		r.record(BatchHeld{Entries: entryNumbers(composition.Entries), Until: until})
+	}
 	chosen := composition.Entries
-	if len(chosen) == 0 {
-		return nil
-	}
-	if until, hold := r.holdForMore(composition, ready); hold {
-		r.held = true
-		r.record(BatchHeld{Entries: entryNumbers(chosen), Until: until})
-		return nil
-	}
 	batchBase := r.baseHead
 	if len(r.state.Batches) > 0 {
 		batchBase = r.state.Batches[len(r.state.Batches)-1].Candidate

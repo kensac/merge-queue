@@ -35,7 +35,9 @@ type Executor struct {
 	Git     Git
 	Store   Store
 	Clock   Clock
-	DryRun  bool
+	// Lanes runs [lanes] command; nil when none is configured.
+	Lanes  Lanes
+	DryRun bool
 	// MayLand: this executor may fast-forward the base. Only on Actions,
 	// with the workflow token, which cannot bypass protection; a person's
 	// token may be an admin's.
@@ -88,6 +90,16 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 	}
 	if snapshot.PullRequests, err = e.GitHub.PullRequests(ctx, named, snapshot.Requirements); err != nil {
 		return nil, err
+	}
+	if settings.LaneCommand != "" && e.Lanes != nil {
+		for _, pullRequest := range snapshot.PullRequests {
+			if pullRequest.State != domain.PullRequestOpen {
+				continue
+			}
+			if pullRequest.CommandLanes, err = e.Lanes.LanesOf(ctx, pullRequest); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if snapshot.BaseHead, err = e.GitHub.BranchHead(ctx, settings.Base); err != nil {
 		return nil, err

@@ -411,6 +411,55 @@ var scenarios = map[string]func(f *fixture){
 		f.batch(&passed, 1)
 	},
 
+	// Lanes.
+	"a batch takes only its lane's entries": func(f *fixture) {
+		f.settings.LanePaths = map[string][]string{"web": {"web/**"}, "api": {"api/**"}}
+		f.queued(1, 2, 3, 4)
+		f.snapshot.PullRequests[1].ChangedFiles = []string{"web/app.ts"}
+		f.snapshot.PullRequests[2].ChangedFiles = []string{"api/main.go"}
+		f.snapshot.PullRequests[3].ChangedFiles = []string{"web/index.html"}
+		f.snapshot.PullRequests[4].ChangedFiles = []string{"README.md"}
+		f.snapshot.Capacity = 4
+	},
+	"a pull request in two lanes batches only with others in both": func(f *fixture) {
+		f.settings.LanePaths = map[string][]string{"web": {"web/**"}, "api": {"api/**"}}
+		f.queued(1, 2, 3)
+		f.snapshot.PullRequests[1].ChangedFiles = []string{"web/app.ts", "api/main.go"}
+		f.snapshot.PullRequests[2].ChangedFiles = []string{"web/app.ts"}
+		f.snapshot.PullRequests[3].ChangedFiles = []string{"api/main.go", "web/x.ts"}
+		f.snapshot.Capacity = 3
+	},
+	"a lane command decides the lane": func(f *fixture) {
+		f.settings.LaneCommand = "scripts/lanes"
+		f.queued(1, 2)
+		f.snapshot.PullRequests[1].CommandLanes = []string{"backend"}
+		f.snapshot.PullRequests[2].CommandLanes = []string{"frontend"}
+		f.snapshot.Capacity = 2
+	},
+	"a lane held for more entries does not hold another": func(f *fixture) {
+		f.settings.LanePaths = map[string][]string{"web": {"web/**"}, "api": {"api/**"}}
+		f.settings.BatchWait = 15 * time.Minute
+		f.queued(1, 2)
+		f.snapshot.PullRequests[1].ChangedFiles = []string{"web/app.ts"}
+		f.snapshot.PullRequests[2].ChangedFiles = []string{"api/main.go"}
+		// #1 (web) is served first and held; #2 (api) waited long enough.
+		f.settings.PriorityLevels = map[string]int{"high": 1}
+		f.settings.PriorityLabelPrefix = "priority:"
+		f.snapshot.PullRequests[1].Labels = append(f.snapshot.PullRequests[1].Labels, "priority:high")
+		f.state.Entries[2].QueuedAt = "2025-12-31T23:00:00+00:00"
+		f.snapshot.Capacity = 2
+	},
+	"a stacked entry in another lane waits for the one below": func(f *fixture) {
+		f.settings.LanePaths = map[string][]string{"web": {"web/**"}, "api": {"api/**"}}
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(1, 2, 3)
+		f.snapshot.PullRequests[1].ChangedFiles = []string{"api/main.go"}
+		f.snapshot.PullRequests[2].ChangedFiles = []string{"web/app.ts"}
+		f.snapshot.PullRequests[3].ChangedFiles = []string{"web/index.html"}
+		f.settings.MaxBatchSize = 1
+		f.snapshot.Capacity = 1
+	},
+
 	// Batching.
 	"an entry with the isolate label is tested alone and no batch reaches past it": func(f *fixture) {
 		f.settings.IsolateLabel = "merge-queue:isolate"

@@ -37,6 +37,10 @@ type Settings struct {
 	// their own ([batching] isolate_label, isolate_paths).
 	IsolateLabel LabelName
 	IsolatePaths []string
+	// LanePaths are [lanes] paths: lane names to globs of the files that put
+	// a pull request in them. LaneCommand, when set, decides instead.
+	LanePaths   map[string][]string
+	LaneCommand string
 	// PriorityLevels name priorities ([priority] levels); a pull request
 	// carrying PriorityLabelPrefix plus a level's name has that priority.
 	PriorityLevels      map[string]int

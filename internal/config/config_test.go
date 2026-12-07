@@ -79,6 +79,10 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"levels":       {checksSection + "[priority]\nlevels = [\"high\"]\n", "must be a table"},
 		"level":        {checksSection + "[priority]\nlevels = { high = \"2\" }\n", "must be a whole number"},
 		"none level":   {checksSection + "[priority]\nlevels = { none = 2 }\n", "cannot name a level"},
+		"lanes both":   {checksSection + "[lanes]\ncommand = \"x\"\npaths = { web = [\"web/**\"] }\n", "both paths and command"},
+		"lane name":    {checksSection + "[lanes]\npaths = { \"a+b\" = [\"x\"] }\n", "cannot name a lane"},
+		"lane globs":   {checksSection + "[lanes]\npaths = { web = \"web/**\" }\n", "list of globs"},
+		"lane glob":    {checksSection + "[lanes]\npaths = { web = [\"web/[\"] }\n", "bad pattern"},
 		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
 	}
 	for name, tc := range cases {
@@ -129,5 +133,20 @@ func TestPriorityLevelsAreConfigured(t *testing.T) {
 	}
 	if c.PriorityLevels["high"] != 2 || c.PriorityLevels["low"] != -1 || c.PriorityLabel("high") != "p/high" {
 		t.Fatalf("levels = %v, prefix %q", c.PriorityLevels, c.PriorityLabelPrefix)
+	}
+}
+
+func TestLanesAreConfigured(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "[lanes]\npaths = { web = [\"web/**\"], api = [\"api/**\", \"proto/**\"] }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.LanePaths["api"], []string{"api/**", "proto/**"}) || len(c.LanePaths) != 2 {
+		t.Fatalf("lanes = %v", c.LanePaths)
+	}
+	c, err = config.ParseTOML(checksSection + "[lanes]\ncommand = \"scripts/lanes\"\n")
+	if err != nil || c.LaneCommand != "scripts/lanes" {
+		t.Fatalf("command = %q, %v", c.LaneCommand, err)
 	}
 }

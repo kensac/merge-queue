@@ -8,6 +8,12 @@ import (
 	"github.com/kensac/merge-queue/internal/domain"
 )
 
+// Lanes names the lanes a pull request is in ([lanes] command). The
+// adapter is internal/lanecommand.
+type Lanes interface {
+	LanesOf(ctx context.Context, pullRequest *domain.PullRequest) ([]string, error)
+}
+
 // GitHub is what the executor reads from and writes to GitHub. The adapter
 // is internal/githubapi.
 type GitHub interface {

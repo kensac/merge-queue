@@ -79,7 +79,13 @@ func history(t *testing.T, seed uint64) {
 		batching = "[batching]\nadaptive = true\nisolate_label = \"isolate\"\nisolate_paths = [\"d.txt\"]\n" +
 			"[priority]\nlevels = { high = 5, low = -5 }\n"
 	}
-	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n"+batching)
+	// Seeds 4 to 7 of every 8 put a.txt and b.txt in one lane, c.txt in
+	// another.
+	lanes := ""
+	if seed%8 >= 4 {
+		lanes = "[lanes]\npaths = { ab = [\"a.txt\", \"b.txt\"], c = [\"c.txt\"] }\n"
+	}
+	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n"+batching+lanes)
 	next := 1
 	files := []string{"a.txt", "b.txt", "c.txt", "shared.txt", "d.txt"}
 	var queued []*fakegithub.PullRequest
