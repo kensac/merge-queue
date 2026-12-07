@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kensac/merge-queue/internal/domain"
 )
@@ -221,6 +222,9 @@ func transcript(plan domain.Plan, outcomes map[int]string) string {
 	}
 	state := plan.State
 	fmt.Fprintf(&b, "state:\n  next batch: %d\n", state.NextBatchID)
+	if state.AdaptiveSize != nil {
+		fmt.Fprintf(&b, "  adaptive size: %d\n", *state.AdaptiveSize)
+	}
 	for _, number := range state.QueuedEntries() {
 		entry := state.Entries[number]
 		fmt.Fprintf(&b, "  entry %s: queued head %s, priority %d", number, entry.QueuedHead, entry.Priority)
@@ -328,6 +332,48 @@ var scenarios = map[string]func(f *fixture){
 	"under the merge landing a passed batch lands and GitHub marks its pull requests merged": func(f *fixture) {
 		f.settings.LandingStyle = domain.MergeLanding
 		f.queued(1, 2)
+		f.batch(&passed, 1, 2)
+	},
+	// Batching.
+	"an entry with the isolate label is tested alone and no batch reaches past it": func(f *fixture) {
+		f.settings.IsolateLabel = "merge-queue:isolate"
+		f.queued(1, 2, 3)
+		f.snapshot.PullRequests[2].Labels = append(f.snapshot.PullRequests[2].Labels, "merge-queue:isolate")
+		f.snapshot.Capacity = 3
+	},
+	"an entry changing an isolated path is tested alone": func(f *fixture) {
+		f.settings.IsolatePaths = []string{"db/migrations/**"}
+		f.queued(1, 2)
+		f.snapshot.PullRequests[1].ChangedFiles = []string{"README.md", "db/migrations/2026/001.sql"}
+	},
+	"a batch that could grow waits out the batch wait": func(f *fixture) {
+		f.settings.BatchWait = 15 * time.Minute
+		f.queued(1, 2)
+	},
+	"a batch forms once its oldest entry has waited the batch wait": func(f *fixture) {
+		f.settings.BatchWait = 10 * time.Minute
+		f.queued(1, 2)
+	},
+	"a full batch does not wait": func(f *fixture) {
+		f.settings.BatchWait = 15 * time.Minute
+		f.settings.MaxBatchSize = 2
+		f.queued(1, 2, 3)
+	},
+	"a hotfix does not wait": func(f *fixture) {
+		f.settings.BatchWait = 15 * time.Minute
+		f.queued(1)
+		f.snapshot.PullRequests[1].Labels = []domain.LabelName{"ready-to-merge:hotfix"}
+	},
+	"a failed batch halves the adaptive size": func(f *fixture) {
+		f.settings.AdaptiveBatchSize = true
+		f.queued(1, 2, 3, 4)
+		f.batch(&failed, 1, 2, 3, 4)
+	},
+	"the adaptive size bounds the next batch and grows after a landing": func(f *fixture) {
+		f.settings.AdaptiveBatchSize = true
+		two := 2
+		f.state.AdaptiveSize = &two
+		f.queued(1, 2, 3, 4, 5)
 		f.batch(&passed, 1, 2)
 	},
 	"a batch formed after a landing builds on what landed": func(f *fixture) {

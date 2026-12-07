@@ -12,6 +12,12 @@ top and become the release's notes.
 - `[queue] landing = "merge"`: each pull request lands with its own commits
   behind a merge commit, and GitHub shows it as merged. `"squash"`, the
   default, is v1's landing.
+- `[batching]`: `wait` holds a batch that could grow until its oldest entry
+  has waited that long; `adaptive` halves the batch size bound after a
+  failure and grows it after each landing; `isolate_label` and
+  `isolate_paths` test a pull request in a batch of its own.
+- Every batch says why it holds the pull requests it holds, in its formed
+  event and its batch pull request.
 
 ### Fixed
 

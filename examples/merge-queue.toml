@@ -42,6 +42,18 @@ workflows = ["ci.yml"]
 # a deploy). Each needs a workflow_dispatch trigger.
 # after_land_dispatch = ["build.yml"]
 
+# [batching]
+# Hold a batch that could still grow until its oldest pull request has
+# waited this long, so more share one CI run. A hotfix never waits.
+# wait = "5m"
+# wait_reason = "..."
+# Halve the batch size bound after a failed batch; grow it by one per landing.
+# adaptive = true
+# Test these pull requests in a batch of their own: those carrying the label,
+# and those changing a matching path (** spans directories).
+# isolate_label = "merge-queue:isolate"
+# isolate_paths = ["db/migrations/**"]
+
 [admission]
 # A pull request's title and body become its commit message on the base.
 # Refuse one that matches any of these (Python regular expressions).

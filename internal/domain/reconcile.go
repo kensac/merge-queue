@@ -72,8 +72,12 @@ type Reconciliation struct {
 	landing *Batch
 	// advanced: the chain of batches has been walked to where it waits.
 	advanced bool
-	// building is the batch NextBatch asked to build.
-	building *BuildBatch
+	// building is the batch NextBatch asked to build, and why it holds
+	// those entries.
+	building    *BuildBatch
+	buildingWhy string
+	// held: the next batch waits for more entries ([batching] wait).
+	held bool
 	// formationStopped: a build failed, so no more are attempted.
 	formationStopped bool
 	landedAny        bool
@@ -305,6 +309,7 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 	r.state.Batches = slices.DeleteFunc(r.state.Batches, func(b *Batch) bool { return b == batch })
 	r.baseHead = batch.Candidate
 	r.landedAny = true
+	r.adaptAfterLanding()
 	r.record(BatchLanded{Batch: batch})
 	repository := r.snapshot.Repository
 	for _, number := range batch.Entries {
@@ -359,6 +364,7 @@ func (r *Reconciliation) bisect(batch *Batch, verdict Verdict) {
 		}
 		return
 	}
+	r.adaptAfterFailure(len(batch.Entries))
 	half := (len(batch.Entries) + 1) / 2
 	for _, number := range batch.Entries {
 		if entry := r.state.Entries[number]; entry != nil && (entry.SizeLimit == nil || *entry.SizeLimit > half) {
@@ -505,11 +511,18 @@ func (r *Reconciliation) NextBatch() *BuildBatch {
 	if r.building != nil {
 		panic("NextBatch called before the last build was recorded")
 	}
-	if r.formationStopped || len(r.state.Batches) >= r.snapshot.Capacity {
+	if r.formationStopped || r.held || len(r.state.Batches) >= r.snapshot.Capacity {
 		return nil
 	}
-	chosen := r.formation.Form(r.readyEntries(), r.settings.MaxBatchSize)
+	ready := r.readyEntries()
+	composition := r.compose(ready)
+	chosen := composition.Entries
 	if len(chosen) == 0 {
+		return nil
+	}
+	if until, hold := r.holdForMore(composition, ready); hold {
+		r.held = true
+		r.record(BatchHeld{Entries: entryNumbers(chosen), Until: until})
 		return nil
 	}
 	batchBase := r.baseHead
@@ -526,7 +539,7 @@ func (r *Reconciliation) NextBatch() *BuildBatch {
 			Title: pullRequest.Title, Body: pullRequest.Body,
 		})
 	}
-	r.building = &build
+	r.building, r.buildingWhy = &build, composition.Why
 	r.act(build)
 	return &build
 }
@@ -547,7 +560,7 @@ func (r *Reconciliation) RecordBatchBuilt(outcome BuildOutcome) {
 	}
 	batch := &Batch{
 		ID: build.Batch, Branch: build.Branch, BatchBase: build.BatchBase, Candidate: outcome.Candidate,
-		EntryCommits: map[PullRequestNumber]CommitSHA{}, CreatedAt: r.snapshot.Now,
+		EntryCommits: map[PullRequestNumber]CommitSHA{}, CreatedAt: r.snapshot.Now, Why: r.buildingWhy,
 	}
 	for _, number := range outcome.Applied {
 		if r.state.Entries[number] != nil {
@@ -690,7 +703,19 @@ func batchPullRequestBody(batch *Batch, base BranchName) string {
 	for i, number := range batch.Entries {
 		listed[i] = fmt.Sprintf("- %s: `%s`", number, batch.EntryCommits[number].Short())
 	}
-	return "Built by the merge queue (https://github.com/kensac/merge-queue). One commit per pull " +
+	body := "Built by the merge queue (https://github.com/kensac/merge-queue). One commit per pull " +
 		"request, landed on " + string(base) + " by fast-forward once the required checks pass here:\n\n" +
 		strings.Join(listed, "\n") + "\n"
+	if batch.Why != "" {
+		body += "\nWhy these pull requests: " + batch.Why + ".\n"
+	}
+	return body
+}
+
+func entryNumbers(entries []*Entry) []PullRequestNumber {
+	numbers := make([]PullRequestNumber, len(entries))
+	for i, entry := range entries {
+		numbers[i] = entry.PullRequest
+	}
+	return numbers
 }

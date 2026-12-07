@@ -318,6 +318,7 @@ func build(o options, env Env) (*built, error) {
 				RequirementSources: c.RequirementSources, FallbackRequirements: c.FallbackRequirements,
 				CheckWorkflows: c.CheckWorkflows, RunnerConcurrency: c.RunnerConcurrency,
 				ConcurrentBatches: c.ConcurrentBatches, AssumeLabelled: assumeLabelled,
+				ReadChangedFiles: len(c.IsolatePaths) > 0,
 			},
 		},
 		Git:                 gitrepo.New(env.Dir, !onActions),

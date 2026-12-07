@@ -72,7 +72,13 @@ func history(t *testing.T, seed uint64) {
 	if seed%2 == 1 {
 		landing = "merge"
 	}
-	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n")
+	// Every other pair of seeds batches adaptively and isolates labelled
+	// pull requests and changes to d.txt.
+	batching := ""
+	if seed%4 >= 2 {
+		batching = "[batching]\nadaptive = true\nisolate_label = \"isolate\"\nisolate_paths = [\"d.txt\"]\n"
+	}
+	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n"+batching)
 	next := 1
 	files := []string{"a.txt", "b.txt", "c.txt", "shared.txt", "d.txt"}
 	var queued []*fakegithub.PullRequest
@@ -87,6 +93,9 @@ func history(t *testing.T, seed uint64) {
 		labels := []string{label}
 		if random.IntN(6) == 0 {
 			labels = []string{"ready-to-merge:hotfix"}
+		}
+		if batching != "" && random.IntN(5) == 0 {
+			labels = append(labels, "isolate")
 		}
 		queued = append(queued, w.openPullRequest(next, content, labels...))
 		next++

@@ -38,6 +38,9 @@ type RepositorySettings struct {
 	// AssumeLabelled (dry runs only) reads these pull requests as if they
 	// carried the queue label.
 	AssumeLabelled map[domain.PullRequestNumber]bool
+	// ReadChangedFiles reads each pull request's changed files, which
+	// [batching] isolate_paths needs: one more request a pull request.
+	ReadChangedFiles bool
 }
 
 // Repository is the GitHub port of internal/executor over the REST and
@@ -482,6 +485,11 @@ func (r *Repository) PullRequests(ctx context.Context, numbers []domain.PullRequ
 		if r.Settings.AssumeLabelled[pullRequest.Number] && len(r.Settings.QueueLabels) > 0 {
 			pullRequest.Labels = append(pullRequest.Labels, r.Settings.QueueLabels[0])
 		}
+		if r.Settings.ReadChangedFiles {
+			if pullRequest.ChangedFiles, err = r.changedFiles(ctx, pullRequest.Number); err != nil {
+				return nil, err
+			}
+		}
 		out[pullRequest.Number] = pullRequest
 	}
 	return out, nil
@@ -805,4 +813,21 @@ func (r *Repository) RerunFailedJobs(ctx context.Context, workflowRun domain.Wor
 func (r *Repository) DispatchWorkflow(ctx context.Context, workflow string, ref domain.BranchName) error {
 	return r.Client.Post(ctx, r.path("/actions/workflows/"+Quote(workflow)+"/dispatches"),
 		map[string]string{"ref": string(ref)}, nil)
+}
+
+// changedFiles are the paths a pull request changes (GitHub lists at most
+// 3000).
+func (r *Repository) changedFiles(ctx context.Context, number domain.PullRequestNumber) ([]string, error) {
+	var files []string
+	err := Paginate(ctx, r.Client, r.path(fmt.Sprintf("/pulls/%d/files", number)), "", func(file struct {
+		Filename string `json:"filename"`
+	},
+	) error {
+		files = append(files, file.Filename)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading %s's changed files: %w", number, err)
+	}
+	return files, nil
 }

@@ -1,6 +1,6 @@
 events:
   - abandoned batch 1: a hotfix is waiting
-  - formed batch 2 on base as b2: #2, #1
+  - formed batch 2 on base as b2: #2, #1 (both ready entries)
 actions:
   - delete branch merge-queue/batch-1 (batch 1 was abandoned)
   - build batch 2 on base from #2, #1 and push it to merge-queue/batch-2 -> applied #2, #1

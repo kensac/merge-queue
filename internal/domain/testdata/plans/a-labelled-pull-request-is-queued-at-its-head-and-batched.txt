@@ -1,6 +1,6 @@
 events:
   - queued #1
-  - formed batch 1 on base as b1: #1
+  - formed batch 1 on base as b1: #1 (the only ready entry)
 actions:
   - build batch 1 on base from #1 and push it to merge-queue/batch-1 -> applied #1
   - open the pull request for merge-queue/batch-1

@@ -1,6 +1,6 @@
 events:
-  - formed batch 1 on base as b1: #1, #2
-  - formed batch 2 on b1 as b2: #3
+  - formed batch 1 on base as b1: #1, #2 (the first 2 ready entries: max_batch_size is 2)
+  - formed batch 2 on b1 as b2: #3 (the only ready entry)
 actions:
   - build batch 1 on base from #1, #2 and push it to merge-queue/batch-1 -> applied #1, #2
   - build batch 2 on b1 from #3 and push it to merge-queue/batch-2 -> applied #3

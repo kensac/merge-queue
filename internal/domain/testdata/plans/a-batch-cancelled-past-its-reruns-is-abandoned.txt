@@ -1,6 +1,6 @@
 events:
   - abandoned batch 1: batch 1: check was cancelled
-  - formed batch 2 on base as b2: #1
+  - formed batch 2 on base as b2: #1 (the only ready entry)
 actions:
   - delete branch merge-queue/batch-1 (batch 1 was abandoned)
   - build batch 2 on base from #1 and push it to merge-queue/batch-2 -> applied #1

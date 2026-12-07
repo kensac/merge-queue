@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"regexp"
+	"time"
 )
 
 // Settings are the parts of the configuration the planner decides with.
@@ -24,6 +25,17 @@ type Settings struct {
 	DeleteHeadBranch bool
 	// MaxBatchSize bounds every batch; 0 is no bound.
 	MaxBatchSize int
+	// BatchWait holds a batch that could still grow until its oldest entry
+	// has waited this long, so more entries share one CI run ([batching]
+	// wait). A hotfix is never held.
+	BatchWait time.Duration
+	// AdaptiveBatchSize halves the batch size bound after a failed batch
+	// and grows it by one after each landing ([batching] adaptive).
+	AdaptiveBatchSize bool
+	// IsolateLabel and IsolatePaths name pull requests tested in a batch of
+	// their own ([batching] isolate_label, isolate_paths).
+	IsolateLabel LabelName
+	IsolatePaths []string
 	// AdmissionRules refuse a pull request whose title or body matches.
 	AdmissionRules []*regexp.Regexp
 	// AfterLandingWorkflows are dispatched on the base branch after a
