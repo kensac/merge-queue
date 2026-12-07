@@ -56,6 +56,9 @@ runner_concurrency_reason = "GitHub-hosted runners for a public repository owned
 # Required checks are read from branch protection and rulesets, never listed
 # here. `fallback` would only apply if none of these could be read.
 sources = ["protection", "branch", "rulesets"]
+# Without branch protection (GitHub Free cannot protect a private
+# repository's branches), list the required checks instead of sources:
+# required = ["test", "lint"]
 # The workflows that produce the required checks. They run on each batch's
 # pull request; the jobs in their latest runs on the base are what one batch
 # costs in runner slots.

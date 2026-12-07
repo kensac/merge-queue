@@ -20,7 +20,9 @@ on:
     workflows: [CI]
     types: [completed]
   # The safety net for any event GitHub did not deliver. Five minutes is the
-  # shortest interval GitHub schedules.
+  # shortest interval GitHub schedules. On a private repository each run is
+  # billed as at least a minute (about 8,600 a month at this interval):
+  # schedule it hourly there, '0 * * * *'.
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:

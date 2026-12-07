@@ -103,7 +103,7 @@ var known = map[string][]string{
 		"concurrent_batches", "concurrent_batches_reason",
 		"max_batch_size", "max_batch_size_reason",
 	},
-	"checks": {"sources", "fallback", "workflows", "after_land_dispatch", "retries", "retries_reason",
+	"checks": {"sources", "fallback", "required", "workflows", "after_land_dispatch", "retries", "retries_reason",
 		"optimistic", "pending_failure_depth", "pending_failure_depth_reason",
 		"second_stage_workflows", "second_stage_checks",
 	},
@@ -203,9 +203,10 @@ func Parse(data map[string]any) (Config, error) {
 	collect(capacity.integer("runner_concurrency", &c.RunnerConcurrency))
 	collect(capacity.integer("concurrent_batches", &c.ConcurrentBatches))
 	collect(capacity.integer("max_batch_size", &c.MaxBatchSize))
-	var sources, fallback []string
+	var sources, fallback, required []string
 	collect(checks.strs("sources", &sources))
 	collect(checks.strs("fallback", &fallback))
+	collect(checks.strs("required", &required))
 	collect(checks.strs("workflows", &c.CheckWorkflows))
 	collect(checks.strs("after_land_dispatch", &c.AfterLandingWorkflows))
 	collect(checks.reasonedInt("retries"))
@@ -238,6 +239,7 @@ func Parse(data map[string]any) (Config, error) {
 	for _, name := range fallback {
 		c.FallbackRequirements = append(c.FallbackRequirements, domain.CheckName(name))
 	}
+	collect(requireExplicitly(&c, required, sources != nil || fallback != nil))
 	collect(parseBatching(batching, &c))
 	collect(parsePriority(tables["priority"], &c))
 	collect(parseLanes(tables["lanes"], &c))
@@ -447,6 +449,31 @@ func parsePriority(priority table, c *Config) error {
 
 // parseLanes reads [lanes]: lanes by path globs, or a command that names
 // them.
+// requireExplicitly applies [checks] required: the required checks, listed
+// instead of read from branch protection, for a repository without it.
+func requireExplicitly(c *Config, required []string, readsProtection bool) error {
+	if required == nil {
+		return nil
+	}
+	if readsProtection {
+		return errorf("[checks] required lists the required checks, so sources and fallback, which read them from protection, do not apply: drop them")
+	}
+	if len(required) == 0 {
+		return errorf("[checks] required must name at least one check: a batch is judged by nothing else")
+	}
+	c.RequirementSources = nil
+	c.FallbackRequirements = nil
+	for _, name := range required {
+		c.FallbackRequirements = append(c.FallbackRequirements, domain.CheckName(name))
+	}
+	for _, name := range c.SecondStageChecks {
+		if !slices.Contains(c.FallbackRequirements, name) {
+			return errorf("[checks] second_stage_checks: %s is not in required; the second stage's checks are required checks", name)
+		}
+	}
+	return nil
+}
+
 // variableName is an environment variable's name. A URL in its place is a
 // secret about to be committed.
 var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
