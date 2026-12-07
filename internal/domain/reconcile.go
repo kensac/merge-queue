@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Planner decides reconciles. It is pure: everything it knows comes from the
@@ -217,6 +218,11 @@ func (r *Reconciliation) removeEntry(number PullRequestNumber, reason DepartureR
 	entry := r.state.Entries[number]
 	delete(r.state.Entries, number)
 	r.departed[number] = true
+	kind := ExitWithdrawn
+	if reason.Evicted() {
+		kind = ExitEvicted
+	}
+	r.remember(Exit{PullRequest: number, Kind: kind, Reason: reason.Text(), QueuedAt: entry.QueuedAt})
 	r.record(EntryDeparted{Entry: number, Reason: reason, Detail: detail})
 	r.announceDeparture(number, entry.QueuedHead, entry.StatusComment, reason, detail)
 	r.withdrawStackedOn(number)
@@ -410,6 +416,8 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 			comment, head = entry.StatusComment, entry.QueuedHead
 			delete(r.state.Entries, number)
 			r.rememberLanded(number, head)
+			r.remember(Exit{PullRequest: number, Kind: ExitLanded, QueuedAt: entry.QueuedAt,
+				Batch: batch.ID, BatchSize: len(batch.Entries)})
 		}
 		landed := LandedComment(batch, number, repository)
 		if r.settings.landingStyle() == MergeLanding {
@@ -593,6 +601,24 @@ func (r *Reconciliation) startSecondStages() {
 		for _, workflow := range r.settings.SecondStageWorkflows {
 			r.act(DispatchWorkflow{Workflow: workflow, Ref: batch.Branch})
 		}
+	}
+}
+
+// writeDashboard rewrites the dashboard issue when its text changed.
+func (r *Reconciliation) writeDashboard() {
+	if !r.settings.Dashboard {
+		return
+	}
+	now, err := time.Parse(time.RFC3339, r.snapshot.Now)
+	if err != nil {
+		return
+	}
+	body := Dashboard(r.state, r.snapshot, r.ordering, now)
+	// The time it was written alone does not make it worth rewriting.
+	_, rest, _ := strings.Cut(body, "\n\n")
+	if digest := StatusDigest(rest); digest != r.state.DashboardDigest {
+		r.state.DashboardDigest = digest
+		r.act(WriteDashboard{Label: r.settings.DashboardLabel, Body: body})
 	}
 }
 
@@ -871,6 +897,7 @@ func (r *Reconciliation) Finish() Plan {
 			r.act(DispatchWorkflow{Workflow: workflow, Ref: r.settings.Base})
 		}
 	}
+	r.writeDashboard()
 	order := servingOrder(r.state, r.ordering)
 	for _, number := range r.state.QueuedEntries() {
 		entry := r.state.Entries[number]

@@ -60,6 +60,8 @@ type Report struct {
 	// AwaitingPullRequest are batch branches whose batch pull request a
 	// person must open, for want of a token that can.
 	AwaitingPullRequest []domain.BranchName
+	// Analytics sums up the queue's recent history, in Markdown.
+	Analytics string
 }
 
 func (e *Executor) settings() domain.Settings { return e.Planner.Settings() }
@@ -76,8 +78,11 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: e.now(),
 	}
 	var err error
-	if snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx,
-		append(append(settings.QueueLabels(), settings.FreezeLabel), settings.PriorityLabels()...)); err != nil {
+	labels := append(append(settings.QueueLabels(), settings.FreezeLabel), settings.PriorityLabels()...)
+	if settings.Dashboard {
+		labels = append(labels, settings.DashboardLabel)
+	}
+	if snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx, labels); err != nil {
 		return nil, err
 	}
 	if snapshot.Requirements, err = e.GitHub.CheckRequirements(ctx); err != nil {
@@ -197,6 +202,7 @@ func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
 		report.Events = append(report.Events, event.Describe())
 		slog.Info(event.Describe(), eventAttributes(event)...)
 	}
+	report.Analytics = domain.Analyze(plan.State, e.Clock.Now(), domain.AnalyticsWindow).Markdown()
 	message := "no change"
 	if len(report.Events) > 0 {
 		message = strings.Join(report.Events, "; ")
@@ -301,6 +307,8 @@ func (a *applier) apply(ctx context.Context, action domain.Action, state *domain
 		return nil // applied by their step
 	case domain.CreateLabel:
 		return write(func() error { return gh.CreateLabel(ctx, act.Label, act.Colour) })
+	case domain.WriteDashboard:
+		return write(func() error { return gh.WriteDashboard(ctx, act.Label, act.Body) })
 	case domain.DeleteBranch:
 		return write(func() error { return gh.DeleteBranch(ctx, act.Branch) })
 	case domain.DeleteHeadBranch:

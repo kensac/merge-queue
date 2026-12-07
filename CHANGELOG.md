@@ -18,6 +18,12 @@ top and become the release's notes.
 - Two check stages: `[checks] second_stage_workflows` are dispatched on a
   batch branch once every required check but `second_stage_checks` passed
   there; a pull request's own head is judged without the second stage.
+- Analytics: the state keeps how the last 500 entries left the queue; every
+  job summary sums up the last week (landed, evicted by reason, withdrawn,
+  landings, mean batch size, median and 90th percentile wait, flakes by
+  check). `[dashboard] issue = true` keeps an issue labelled
+  `merge-queue:dashboard` up to date with the queue, the batches testing and
+  the same analytics, rewriting it only when it changes.
 - Freezes: `/queue freeze` on any issue or pull request adds the freeze
   label (`[queue] freeze_label`, `merge-queue:freeze`); while an open one
   carries it the queue tests but lands nothing, and status comments name it.

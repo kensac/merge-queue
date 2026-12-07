@@ -23,6 +23,9 @@ in seconds with nothing to install.
   lands.
   `[checks] second_stage_workflows` run expensive checks only on batches
   whose other required checks passed.
+  Every run's job summary sums up the last week (landings, evictions, waits,
+  batch sizes, flakes); `[dashboard] issue` keeps an issue up to date with
+  the queue and the same numbers.
   `/queue freeze` on any issue stops landing (testing goes on) until
   `/queue unfreeze` there or the issue is closed.
   `[checks] retries` reruns a failed batch's checks before bisecting it, and

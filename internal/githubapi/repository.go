@@ -607,6 +607,23 @@ func (r *Repository) stackedOn(ctx context.Context, nodes []pullRequestNode) ([]
 	return numbers, nil
 }
 
+// DashboardTitle is the dashboard issue's title.
+const DashboardTitle = "Merge queue dashboard"
+
+// WriteDashboard implements the port.
+func (r *Repository) WriteDashboard(ctx context.Context, label domain.LabelName, body string) error {
+	var open []pullRequestPayload
+	if err := r.Client.Get(ctx, r.path("/issues?state=open&per_page=1&labels="+url.QueryEscape(string(label))), &open); err != nil {
+		return fmt.Errorf("finding the dashboard issue: %w", err)
+	}
+	if len(open) > 0 {
+		return r.Client.Patch(ctx, r.path(fmt.Sprintf("/issues/%d", open[0].Number)), map[string]string{"body": body}, nil)
+	}
+	return r.Client.Post(ctx, r.path("/issues"), map[string]any{
+		"title": DashboardTitle, "body": body, "labels": []string{string(label)},
+	}, nil)
+}
+
 // Freezes implements the port.
 func (r *Repository) Freezes(ctx context.Context, label domain.LabelName) ([]domain.Freeze, error) {
 	var freezes []domain.Freeze

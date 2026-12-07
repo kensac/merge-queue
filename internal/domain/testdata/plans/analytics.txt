@@ -1,0 +1,13 @@
+### The last 7 days
+
+| Queued now | Batches testing | Landed | Evicted | Withdrawn | Landings | Mean batch | Median wait | 90th percentile wait |
+| --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| 1 | 0 | 3 | 1 | 1 | 2 | 1.5 | 20m | 2h 0m |
+
+| Evicted because | Pull requests |
+| --- | --: |
+| it does not apply cleanly; rebase it onto main and label it again | 1 |
+
+| Flaky check | Flakes |
+| --- | --: |
+| e2e | 1 |

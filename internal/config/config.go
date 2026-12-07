@@ -70,6 +70,7 @@ func Default() Config {
 			DeleteHeadBranch:    true,
 			PriorityLabelPrefix: "priority:",
 			FreezeLabel:         "merge-queue:freeze",
+			DashboardLabel:      "merge-queue:dashboard",
 		},
 		StateBranch:         "merge-queue/state",
 		StatePath:           "state.json",
@@ -102,6 +103,7 @@ var known = map[string][]string{
 	"batching":  {"wait", "wait_reason", "adaptive", "isolate_label", "isolate_paths"},
 	"priority":  {"levels", "label_prefix"},
 	"lanes":     {"paths", "command"},
+	"dashboard": {"issue", "label"},
 }
 
 // Load reads and checks the configuration file.
@@ -230,6 +232,10 @@ func Parse(data map[string]any) (Config, error) {
 	collect(parseBatching(batching, &c))
 	collect(parsePriority(tables["priority"], &c))
 	collect(parseLanes(tables["lanes"], &c))
+	collect(tables["dashboard"].boolean("issue", &c.Dashboard))
+	dashboardLabel := string(c.DashboardLabel)
+	collect(tables["dashboard"].str("label", &dashboardLabel))
+	c.DashboardLabel = domain.LabelName(dashboardLabel)
 	var patterns []string
 	collect(admission.strs("reject_patterns", &patterns))
 	for _, pattern := range patterns {
@@ -265,6 +271,8 @@ func (c *Config) check() error {
 		return errorf("the queue and hotfix labels must differ")
 	case c.FreezeLabel == "" || c.FreezeLabel == c.QueueLabel || c.FreezeLabel == c.HotfixLabel:
 		return errorf("[queue] freeze_label must be a label of its own")
+	case c.DashboardLabel == "" || slices.Contains([]domain.LabelName{c.QueueLabel, c.HotfixLabel, c.FreezeLabel}, c.DashboardLabel):
+		return errorf("[dashboard] label must be a label of its own")
 	case c.BatchBranchPrefix == "" || strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix):
 		return errorf("the state branch must not look like a batch branch")
 	case c.StateBranch == "" || c.StatePath == "":

@@ -491,6 +491,8 @@ var routes = []route{
 	r("DELETE", `/issues/(\d+)/labels/(.+)`, (*Fake).removeLabel),
 	r("GET", `/issues/(\d+)/comments`, (*Fake).listComments),
 	r("GET", `/issues`, (*Fake).listIssues),
+	r("POST", `/issues`, (*Fake).createIssue),
+	r("PATCH", `/issues/(\d+)`, (*Fake).updateIssue),
 	r("POST", `/issues/(\d+)/comments`, (*Fake).createComment),
 	r("PATCH", `/issues/comments/(\d+)`, (*Fake).editComment),
 	r("POST", `/issues/comments/(\d+)/reactions`, (*Fake).react),
@@ -946,6 +948,37 @@ func (f *Fake) listIssues(_ []string, query url.Values, _ []byte) answer {
 		items = append(items, map[string]any{"number": issue.Number, "title": issue.Title})
 	}
 	return f.paginate("/repos/"+Repository+"/issues", query, items)
+}
+
+func (f *Fake) createIssue(_ []string, _ url.Values, body []byte) answer {
+	var request struct {
+		Title  string   `json:"title"`
+		Body   string   `json:"body"`
+		Labels []string `json:"labels"`
+	}
+	decode(body, &request)
+	number := 1
+	for existing := range f.PullRequests {
+		number = max(number, existing+1)
+	}
+	f.PullRequests[number] = &PullRequest{Number: number, State: "OPEN", Title: request.Title, Body: request.Body,
+		Labels: request.Labels, Issue: true}
+	return created(map[string]any{"number": number})
+}
+
+func (f *Fake) updateIssue(match []string, _ url.Values, body []byte) answer {
+	issue := f.PullRequests[atoi(match[1])]
+	if issue == nil {
+		return fail(404)
+	}
+	var request struct {
+		Body *string `json:"body"`
+	}
+	decode(body, &request)
+	if request.Body != nil {
+		issue.Body = *request.Body
+	}
+	return ok(map[string]any{"number": issue.Number})
 }
 
 // AddIssue registers an issue.
