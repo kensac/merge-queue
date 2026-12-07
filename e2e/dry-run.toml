@@ -1,0 +1,9 @@
+# The e2e dry run's configuration: the queue planned against this repository
+# itself, writing nothing. This repository's required checks are named as the
+# fallback, for a token that cannot read protection.
+[queue]
+base = "main"
+
+[checks]
+workflows = ["go.yml"]
+fallback = ["test (ubuntu-latest)"]

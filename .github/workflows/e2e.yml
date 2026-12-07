@@ -1,0 +1,85 @@
+name: e2e
+
+# The queue against real GitHub. The dry run plans against this repository on
+# every change and every day, writing nothing. The live run lands a pull
+# request in a sandbox repository, daily and on demand, when the sandbox is
+# configured; without it the job says so and passes.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: read
+  actions: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go build -o merge-queue ./cmd/merge-queue
+      - name: Plan against this repository
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          # A dry run writes nothing and saves no state, whatever the token
+          # could do. On a pull request, plan as if it were labelled: it is
+          # queued (its own checks are still running as this one runs). A
+          # batch's own pull request is not something to queue, nor is one
+          # stacked on another branch.
+          case "$HEAD_BRANCH" in merge-queue/batch-*) NUMBER="" ;; esac
+          if [ "$BASE_BRANCH" != main ]; then NUMBER=""; fi
+          assume=""
+          if [ -n "$NUMBER" ]; then assume="--assume-labelled $NUMBER"; fi
+          ./merge-queue run --dry-run --config e2e/dry-run.toml $assume | tee plan.txt
+          grep -q '^Check requirements: ' plan.txt
+          grep -q '^Capacity: ' plan.txt
+          if [ -n "$NUMBER" ]; then grep -q "queued #$NUMBER" plan.txt; fi
+
+  live:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Skip without a sandbox
+        id: sandbox
+        env:
+          TOKEN: ${{ secrets.SANDBOX_TOKEN }}
+          REPOSITORY: ${{ vars.SANDBOX_REPOSITORY }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$REPOSITORY" ]; then
+            echo "No sandbox: set the SANDBOX_TOKEN secret and SANDBOX_REPOSITORY variable to run live." \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.sandbox.outputs.configured == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: steps.sandbox.outputs.configured == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - if: steps.sandbox.outputs.configured == 'true'
+        run: go build -o merge-queue ./cmd/merge-queue
+      - if: steps.sandbox.outputs.configured == 'true'
+        name: Land a pull request in the sandbox
+        env:
+          GITHUB_TOKEN: ${{ secrets.SANDBOX_TOKEN }}
+          MERGE_QUEUE_TOKEN: ${{ secrets.SANDBOX_TOKEN }}
+          SANDBOX_REPOSITORY: ${{ vars.SANDBOX_REPOSITORY }}
+        run: scripts/e2e-live.sh ./merge-queue
