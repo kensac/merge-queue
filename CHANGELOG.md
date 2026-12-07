@@ -20,6 +20,10 @@ top and become the release's notes.
 
 ### Changed
 
+- A refused pull request token (expired, revoked, or without access) fails
+  the run with what to do about it, and a failed run writes its error to the
+  job summary.
+
 - Errors from the standard library and the network now say what the queue
   was doing when they happened.
 

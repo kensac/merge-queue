@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -674,9 +675,29 @@ func (r *Repository) DeleteBranch(ctx context.Context, branch domain.BranchName)
 // OpenPullRequest implements the port, with PullRequestClient.
 func (r *Repository) OpenPullRequest(ctx context.Context, head, base domain.BranchName, title, body string) error {
 	client := r.PullRequestClient
-	return client.Post(ctx, client.Repo("/pulls"), map[string]string{
+	err := client.Post(ctx, client.Repo("/pulls"), map[string]string{
 		"title": title, "head": string(head), "base": string(base), "body": body,
 	}, nil)
+	return pullRequestTokenError(err)
+}
+
+// ErrPullRequestToken is the pull request token being refused: expired,
+// revoked, or without access to open pull requests here.
+var ErrPullRequestToken = errors.New("the pull-request-token was refused")
+
+// pullRequestTokenError says what to do when GitHub refuses the pull request
+// token, which a fine-grained token's expiry makes routine.
+func pullRequestTokenError(err error) error {
+	switch StatusOf(err) {
+	case http.StatusUnauthorized:
+		return fmt.Errorf("%w: it is expired, revoked or mistyped. Create a new fine-grained token "+
+			"for this repository with Pull requests: read and write, and store it in the secret the "+
+			"workflow passes as pull-request-token: %w", ErrPullRequestToken, err)
+	case http.StatusForbidden, http.StatusNotFound:
+		return fmt.Errorf("%w: it cannot open pull requests here. Give the token access to this "+
+			"repository with Pull requests: read and write: %w", ErrPullRequestToken, err)
+	}
+	return err
 }
 
 // WriteStatusComment implements the port.

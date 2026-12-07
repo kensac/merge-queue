@@ -498,3 +498,31 @@ func TestUnderTheMergeLandingPullRequestsLandAsMerged(t *testing.T) {
 	}
 	w.expectComment(1, "merged into main by")
 }
+
+// An expired pull request token, routine for a fine-grained token, fails the
+// reconcile with what to do about it, and the batch waits for its pull
+// request.
+func TestARefusedPullRequestTokenSaysWhatToDo(t *testing.T) {
+	t.Parallel()
+	for status, says := range map[int]string{
+		http.StatusUnauthorized: "it is expired, revoked or mistyped",
+		http.StatusForbidden:    "it cannot open pull requests here",
+	} {
+		w := newWorld(t, "")
+		w.gh.RefusedTokens = map[string]int{"pull-request-token": status}
+		w.openPullRequest(1, file("a.txt"), label)
+		if !w.reconcile() {
+			t.Fatalf("the reconcile succeeded:\n%s", w.output)
+		}
+		if !strings.Contains(w.output, "the pull-request-token was refused: "+says) {
+			t.Fatalf("status %d:\n%s", status, w.output)
+		}
+		w.gh.RefusedTokens = nil
+		w.reconcileOK()
+		w.ci()
+		w.settle(3)
+		if landed := w.landed(); !slices.Equal(landed, []int{1}) {
+			t.Fatalf("landed %v once the token worked", landed)
+		}
+	}
+}

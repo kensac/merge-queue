@@ -107,6 +107,42 @@ attestation: `gh attestation verify merge-queue_linux_amd64 --repo kensac/merge-
 | `watch-minutes` | `0` | keep reconciling while a batch is in flight, up to this long, then hand over to a fresh run by dispatch |
 | `dry-run` | `false` | log every write instead of making it |
 
+## Troubleshooting
+
+**A labelled pull request does nothing until the next schedule; runs end in
+`startup_failure`.** GitHub blocks `pull_request_target` on public
+repositories unless an Actions policy allows it. Allow it for the queue's
+workflow only, under Settings, Actions, Policies, or with the API:
+
+```
+gh api -X POST repos/OWNER/REPO/actions/policies --input - <<'JSON'
+{
+  "name": "Allow pull_request_target for the merge queue",
+  "enforcement": "active",
+  "conditions": {"workflow_path": {"include": [".github/workflows/merge-queue.yml"], "exclude": []}},
+  "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events":
+    ["pull_request_target", "issue_comment", "workflow_run", "schedule", "workflow_dispatch"]}}]
+}
+JSON
+```
+
+`allowed_events` is an allowlist: name every event the workflow uses. Without
+the policy the queue still works, from the schedule and CI completions, a
+few minutes later.
+
+**A run fails with "the pull-request-token was refused".** The token that
+opens batch pull requests was revoked, has expired, or cannot open pull
+requests in this repository; the error says which. Batches built meanwhile
+wait, and get their pull requests on the first run after the token works.
+Without any token the run log says which batch needs a pull request opened
+by hand.
+
+To rotate the token: create a new fine-grained token for this repository
+only, with Pull requests: read and write and nothing else; store it in the
+secret the workflow passes as `pull-request-token` (`gh secret set
+MERGE_QUEUE_TOKEN`); dispatch the queue's workflow to check a run succeeds;
+then revoke the old token.
+
 ## Preview a run
 
 From the root of a checkout of the repository the queue merges for, with `gh`
