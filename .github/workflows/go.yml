@@ -38,7 +38,9 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - { name: unit, packages: "./cmd/... ./internal/domain/... ./internal/config/... ./internal/commands/... ./internal/githubapi/... ./internal/statestore/... ./internal/setupcheck/... ./internal/lanecommand/... ./internal/cli/..." }
+          # unit is every package scenario does not name, so a new package
+          # is tested without editing this workflow.
+          - { name: unit, packages: "" }
           - { name: scenario, packages: "./internal/executor/... ./internal/gitrepo/..." }
     name: test (${{ matrix.part.name }})
     steps:
@@ -50,6 +52,9 @@ jobs:
         env:
           PACKAGES: ${{ matrix.part.packages }}
         run: |
+          if [ -z "$PACKAGES" ]; then
+            PACKAGES=$(go list ./... | grep -v -e '/internal/executor$' -e '/internal/gitrepo$')
+          fi
           go build -o "$RUNNER_TEMP/testbudget" ./cmd/testbudget
           # Race-detector builds run several times slower: the budget is the
           # local one's (30s, 10s) with room for that.
