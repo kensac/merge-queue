@@ -67,9 +67,18 @@ several the highest counts, and with none it is 0. A level only orders.
 every level. Only an urgent entry is never held for more entries and, with
 `[queue] hotfix_preempts`, preempts batches carrying none.
 
-**Stack** *(planned)*. A chain of pull requests, each based on the head
-branch of the one below. Queueing one queues the chain below it; they batch
-together and land in order.
+**Stack.** A chain of pull requests, each targeting the head branch of the
+one below (in this repository). A **stacked entry** is queued only while the
+one below is queued, or after it landed; it is never ready before the one
+below is batched or ahead of it, so a stack is batched and lands in order,
+whatever the priorities. Its change is what its head adds to the head it was
+stacked on (`stacked_on_head`), so under the squash landing it applies after
+the one below landed squashed. When an entry lands, the pull requests the
+queue knows are stacked on it are **retargeted** at the base; one it does not
+know keeps its base branch (which is then not deleted) until it is queued,
+when it is retargeted and the branch deleted. If the one below leaves the
+queue, the entries stacked on it are withdrawn with it. **Landed** keeps the
+last 100 entries to land, and their heads, for this.
 
 **Size limit.** The largest batch an entry may be tested in. Bisection sets
 it; it is otherwise unlimited (or `[capacity] max_batch_size`).
@@ -292,6 +301,9 @@ them fails first, it is abandoned with them and rebuilt.
 7. **The queue never runs a pull request's code.** It merges commits with git
    in a throwaway worktree and pushes the result.
 8. **An empty set of CheckRequirements is an error, never a pass.**
+9. **A stack lands in order:** no pull request lands before the one it is
+   stacked on, and no batch tests it ahead of that one.
+10. **An entry to isolate is never in a batch with another.**
 
 ## Structure
 
@@ -380,6 +392,14 @@ flowchart TB
   against the batch before it on every reconcile (golden plans for a moved
   base and abandoned chains), and only unbatched entries are offered to a
   build.
+- **Invariants 9 and 10**: random histories stack a third of new pull
+  requests on an open one, and half the seeds isolate pull requests by label
+  and by path. After every reconcile the harness checks that no batch holds
+  an entry to isolate with another, and that no stacked entry is batched
+  ahead of the one below; at the end, that each landed pull request landed
+  after every landed one its head is built on. Golden plans and
+  `TestAStackLandsInOrderAndOutlivesItsBaseBranch` (both landing styles)
+  cover the rest.
 - **Invariant 7**: batches are built with `git merge --squash` in a throwaway
   worktree (`internal/gitrepo`), which runs no hooks and no code.
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and

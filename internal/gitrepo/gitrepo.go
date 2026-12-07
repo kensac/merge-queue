@@ -143,6 +143,9 @@ func (g *Repository) BuildBatch(ctx context.Context, build domain.BuildBatch) (d
 	refspecs := make([]string, 0, len(build.Candidates)+1)
 	for _, candidate := range build.Candidates {
 		refspecs = append(refspecs, fmt.Sprintf("+refs/pull/%d/head:%s", candidate.Entry, PullRequestRef(candidate.Entry)))
+		if candidate.StackedOn != "" && !g.HasCommit(ctx, candidate.StackedOn) {
+			refspecs = append(refspecs, string(candidate.StackedOn))
+		}
 	}
 	if !g.HasCommit(ctx, build.BatchBase) {
 		refspecs = append(refspecs, string(build.BatchBase))
@@ -196,6 +199,16 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 			continue
 		}
 		apply := []string{"merge", "--squash", "--quiet", head}
+		if build.Style == domain.SquashLanding && candidate.StackedOn != "" {
+			// Its change is what it adds to the entry it is stacked on, which
+			// may have landed as a squash its history does not contain: pick
+			// that change alone.
+			change, err := g.stackedChange(ctx, candidate)
+			if err != nil {
+				return outcome, err
+			}
+			apply = []string{"cherry-pick", "--no-commit", change}
+		}
 		if build.Style == domain.MergeLanding {
 			// Stop before committing, so the change can be checked as a
 			// squash's is; hooks never run (--no-verify on the commit).
@@ -269,6 +282,21 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 		outcome.Candidate = domain.CommitSHA(head)
 	}
 	return outcome, nil
+}
+
+// stackedChange is a commit holding what a stacked candidate adds to the
+// entry it is stacked on: its tree, on the commit the two last shared.
+func (g *Repository) stackedChange(ctx context.Context, candidate domain.BatchCandidate) (string, error) {
+	shared, err := g.Run(ctx, "", nil, "merge-base", string(candidate.Head), string(candidate.StackedOn))
+	if err != nil {
+		return "", fmt.Errorf("finding where %s left the entry it is stacked on: %w", candidate.Entry, err)
+	}
+	change, err := g.Run(ctx, "", identity(), "commit-tree", string(candidate.Head)+"^{tree}", "-p", shared,
+		"-m", "stacked change of "+candidate.Entry.String())
+	if err != nil {
+		return "", fmt.Errorf("isolating %s's stacked change: %w", candidate.Entry, err)
+	}
+	return change, nil
 }
 
 // commitEntry commits the applied candidate: as its author when squashed, as

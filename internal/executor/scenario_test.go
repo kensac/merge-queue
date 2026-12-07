@@ -547,3 +547,39 @@ func TestAPullRequestChangingAnIsolatedPathIsTestedAlone(t *testing.T) {
 		t.Fatalf("landed %v", landed)
 	}
 }
+
+// A stack lands in order whatever its priorities, each squashed to its own
+// change even when it edits the same lines as the pull request below it. A
+// pull request stacked on one that landed before it was queued keeps its
+// base branch until it is queued, then is retargeted at main.
+func TestAStackLandsInOrderAndOutlivesItsBaseBranch(t *testing.T) {
+	t.Parallel()
+	for _, landing := range []string{"squash", "merge"} {
+		t.Run(landing, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n")
+			first := w.openPullRequest(1, map[string]string{"a.txt": "one\n"}, label)
+			second := w.openStackedPullRequest(2, first, map[string]string{"a.txt": "two\n"}, "ready-to-merge:hotfix")
+			third := w.openStackedPullRequest(3, second, map[string]string{"a.txt": "three\n"})
+			w.settle(6)
+			if landed := w.landed(); !slices.Equal(landed, []int{1, 2}) {
+				t.Fatalf("landed %v", landed)
+			}
+			// #3 is not queued, so its base branch is kept for it.
+			if third.State != "OPEN" || third.Base != "feature-2" || w.gh.Ref("feature-2") == "" {
+				t.Fatalf("#3 is %s on %s", third.State, third.Base)
+			}
+			third.Labels = []string{label}
+			w.settle(6)
+			if landed := w.landed(); !slices.Equal(landed, []int{1, 2, 3}) {
+				t.Fatalf("landed %v: %s", landed, w.gh.Comment(3))
+			}
+			if got := testOutput(t, w.remote.Bare, "show", "main:a.txt"); got != "three\n" {
+				t.Fatalf("a.txt on main is %q", got)
+			}
+			if third.Base != "main" || w.gh.Ref("feature-2") != "" || w.gh.Ref("feature-3") != "" {
+				t.Fatalf("#3 is on %s; the landed head branches are not all deleted", third.Base)
+			}
+		})
+	}
+}

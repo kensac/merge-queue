@@ -18,6 +18,9 @@ in seconds with nothing to install.
 
 - **Intent lives in labels.** The queue label enqueues a pull request, the
   hotfix label enqueues it at the front, and removing the label dequeues it.
+  A pull request targeting another's head branch is stacked on it: it is
+  queued behind that one, batched after it and retargeted at main once it
+  lands.
   `[priority] levels` name more priorities, each a label such as
   `priority:high`. Comment commands (`/queue`, `/queue hotfix`,
   `/queue priority <level>`, `/queue dequeue`) only change those labels, in a job of their own outside the queue's concurrency group,

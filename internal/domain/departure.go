@@ -11,6 +11,8 @@ const (
 	WithdrawnNewPush    WithdrawalReason = "new commits were pushed after it was queued; label it again to requeue"
 	WithdrawnDraft      WithdrawalReason = "it is a draft"
 	WithdrawnRetargeted WithdrawalReason = "it does not target the queue's base branch"
+	// WithdrawnStackLeft is a stacked entry whose parent left the queue.
+	WithdrawnStackLeft WithdrawalReason = "the pull request it is stacked on left the queue; label it again once that one is queued"
 )
 
 // EvictionReason is why the queue removed an entry. Its text is the sentence
@@ -53,6 +55,7 @@ func (EvictionReason) Evicted() bool { return true }
 var (
 	WithdrawalReasons = []WithdrawalReason{
 		WithdrawnUnlabelled, WithdrawnClosed, WithdrawnNewPush, WithdrawnDraft, WithdrawnRetargeted,
+		WithdrawnStackLeft,
 	}
 	EvictionReasons = []EvictionReason{
 		EvictedOwnChecksFailed, EvictedAdmissionRule, EvictedConflict, EvictedWorkflowChange,

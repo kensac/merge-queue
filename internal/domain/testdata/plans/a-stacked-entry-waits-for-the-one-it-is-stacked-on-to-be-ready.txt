@@ -1,0 +1,11 @@
+events:
+  (none)
+actions:
+  - write the status comment on #1: **Merge queue:** Queued, position 1 of 2; this PR's own checks are waiting on: .
+  - set merge-queue status pending on h1: Queued, position 1 of 2; this PR's own checks are waiting on: 
+  - write the status comment on #2: **Merge queue:** Queued, position 2 of 2.
+  - set merge-queue status pending on h2: Queued, position 2 of 2
+state:
+  next batch: 1
+  entry #1: queued head h1, priority 0
+  entry #2: queued head h2, priority 0, stacked on h1

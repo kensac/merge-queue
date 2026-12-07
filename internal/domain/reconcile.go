@@ -81,6 +81,9 @@ type Reconciliation struct {
 	// formationStopped: a build failed, so no more are attempted.
 	formationStopped bool
 	landedAny        bool
+	// retargeted are pull requests stacked on an entry that landed in this
+	// reconcile, now pointed at the base.
+	retargeted map[PullRequestNumber]bool
 	// initialFirstBatch is the first batch of the state the reconcile began
 	// with: the one the snapshot's FirstBatchLanded is about.
 	initialFirstBatch *Batch
@@ -92,6 +95,7 @@ func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
 		settings: p.settings, ordering: p.ordering, formation: p.formation,
 		state: state.Clone(), snapshot: snapshot, baseHead: snapshot.BaseHead,
 		departed: map[PullRequestNumber]bool{}, deleted: map[BranchName]bool{},
+		retargeted: map[PullRequestNumber]bool{},
 	}
 	if len(r.state.Batches) > 0 {
 		r.initialFirstBatch = r.state.Batches[0]
@@ -120,12 +124,20 @@ func (r *Reconciliation) Actions() []Action { return r.actions }
 
 // ineligibility is why a pull request may not be an entry, or nil.
 func (r *Reconciliation) ineligibility(pullRequest *PullRequest) (DepartureReason, string) {
-	switch {
-	case pullRequest.Draft:
+	if pullRequest.Draft {
 		return WithdrawnDraft, ""
-	case pullRequest.BaseBranch != r.settings.Base:
-		return WithdrawnRetargeted, "it targets " + string(pullRequest.BaseBranch)
-	case pullRequest.OwnVerdict.Outcome == Failed:
+	}
+	if pullRequest.BaseBranch != r.settings.Base {
+		// A pull request stacked on a queued entry is queued behind it.
+		parent, queued := r.stackedOnQueued(pullRequest)
+		switch {
+		case parent != 0 && !queued:
+			return WithdrawnRetargeted, "it is stacked on " + parent.String() + ", which is not queued"
+		case !queued:
+			return WithdrawnRetargeted, "it targets " + string(pullRequest.BaseBranch)
+		}
+	}
+	if pullRequest.OwnVerdict.Outcome == Failed {
 		return EvictedOwnChecksFailed, pullRequest.OwnVerdict.DescribeFailure()
 	}
 	if broken := r.settings.BrokenAdmissionRule(pullRequest); broken != "" {
@@ -141,6 +153,9 @@ func (r *Reconciliation) AdmitAndWithdraw() {
 	labels := r.settings.QueueLabels()
 	for _, number := range r.state.QueuedEntries() {
 		entry := r.state.Entries[number]
+		if entry == nil {
+			continue // withdrawn with the entry it was stacked on
+		}
 		pullRequest := r.snapshot.PullRequests[number]
 		var reason DepartureReason
 		detail := ""
@@ -161,7 +176,7 @@ func (r *Reconciliation) AdmitAndWithdraw() {
 		}
 		r.removeEntry(number, reason, detail)
 	}
-	for _, number := range sortedNumbers(r.snapshot.PullRequests) {
+	for _, number := range r.inStackOrder(sortedNumbers(r.snapshot.PullRequests)) {
 		pullRequest := r.snapshot.PullRequests[number]
 		if r.state.Entries[number] != nil || r.departed[number] {
 			continue
@@ -179,6 +194,7 @@ func (r *Reconciliation) AdmitAndWithdraw() {
 			PullRequest: number, QueuedHead: pullRequest.Head, QueuedAt: r.snapshot.Now,
 			Priority: r.settings.PriorityOf(pullRequest),
 		}
+		r.admitStacked(r.state.Entries[number], pullRequest)
 		r.record(EntryQueued{Entry: number})
 	}
 }
@@ -203,6 +219,7 @@ func (r *Reconciliation) removeEntry(number PullRequestNumber, reason DepartureR
 	r.departed[number] = true
 	r.record(EntryDeparted{Entry: number, Reason: reason, Detail: detail})
 	r.announceDeparture(number, entry.QueuedHead, entry.StatusComment, reason, detail)
+	r.withdrawStackedOn(number)
 }
 
 // announceDeparture tells the pull request why it is not in the queue.
@@ -321,6 +338,7 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 		if entry := r.state.Entries[number]; entry != nil {
 			comment, head = entry.StatusComment, entry.QueuedHead
 			delete(r.state.Entries, number)
+			r.rememberLanded(number, head)
 		}
 		landed := LandedComment(batch, number, repository)
 		if r.settings.landingStyle() == MergeLanding {
@@ -344,6 +362,7 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 		if r.settings.landingStyle() == SquashLanding {
 			r.act(ClosePullRequest{Entry: number})
 		}
+		r.retargetStackedOn(batch, number)
 		if pullRequest != nil && r.settings.DeleteHeadBranch && pullRequest.HeadRepository == repository &&
 			pullRequest.HeadBranch != r.settings.Base {
 			r.act(DeleteHeadBranch{Entry: number, Branch: pullRequest.HeadBranch})
@@ -419,7 +438,7 @@ func (r *Reconciliation) readyEntries() []*Entry {
 			ready = append(ready, entry)
 		}
 	}
-	return ready
+	return r.inStackOrderReady(ready)
 }
 
 func (r *Reconciliation) unbatchedEntries() []*Entry {
@@ -465,6 +484,9 @@ type BatchCandidate struct {
 	HeadBranch BranchName
 	Title      string
 	Body       string
+	// StackedOn is the head of the entry it is stacked on, if any: its
+	// change is what Head adds to that.
+	StackedOn CommitSHA
 }
 
 // BuildBatch builds a batch: each candidate's change is applied, in order,
@@ -539,7 +561,7 @@ func (r *Reconciliation) NextBatch() *BuildBatch {
 		pullRequest := r.snapshot.PullRequests[entry.PullRequest]
 		build.Candidates = append(build.Candidates, BatchCandidate{
 			Entry: entry.PullRequest, Head: entry.QueuedHead, HeadBranch: pullRequest.HeadBranch,
-			Title: pullRequest.Title, Body: pullRequest.Body,
+			Title: pullRequest.Title, Body: pullRequest.Body, StackedOn: entry.StackedOnHead,
 		})
 	}
 	r.building, r.buildingWhy = &build, composition.Why

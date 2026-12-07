@@ -32,6 +32,10 @@ type Entry struct {
 	// StatusDigest is a digest of the status comment last written, so it is
 	// rewritten only when its text changes.
 	StatusDigest string `json:"status_digest"`
+	// StackedOnHead is the head of the entry it was stacked on when it was
+	// queued: its own change is what it adds to that, even once that entry
+	// has landed squashed.
+	StackedOnHead CommitSHA `json:"stacked_on_head,omitempty"`
 }
 
 // Batch is entries tested together, on a batch branch built on a batch base.
@@ -66,6 +70,29 @@ type State struct {
 	Batches     []*Batch                     `json:"batches"`
 	// AdaptiveSize is the adaptive batch size bound, when one applies.
 	AdaptiveSize *int `json:"adaptive_size,omitempty"`
+	// Landed are the most recent entries to land (at most MaxLanded), for
+	// pull requests stacked on them that are queued later.
+	Landed []LandedEntry `json:"landed,omitempty"`
+}
+
+// LandedEntry is an entry that landed, at the head it landed.
+type LandedEntry struct {
+	PullRequest PullRequestNumber `json:"pr"`
+	Head        CommitSHA         `json:"head"`
+}
+
+// MaxLanded bounds State.Landed.
+const MaxLanded = 100
+
+// LandedHead is the head an entry landed at, or "" if it is not among the
+// most recent to land.
+func (s *State) LandedHead(number PullRequestNumber) CommitSHA {
+	for _, landed := range s.Landed {
+		if landed.PullRequest == number {
+			return landed.Head
+		}
+	}
+	return ""
 }
 
 // NewState is an empty queue.

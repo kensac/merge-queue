@@ -62,6 +62,17 @@ func (w *world) openPullRequest(number int, files map[string]string, labels ...s
 	return w.gh.AddPullRequest(&fakegithub.PullRequest{Number: number, Head: head, Labels: labels})
 }
 
+// openStackedPullRequest opens a pull request stacked on another: built on
+// its head and targeting its head branch.
+func (w *world) openStackedPullRequest(number int, on *fakegithub.PullRequest, files map[string]string,
+	labels ...string,
+) *fakegithub.PullRequest {
+	w.t.Helper()
+	head := w.remote.PullRequest(number, on.Head, files)
+	w.gh.Pass(head, ci)
+	return w.gh.AddPullRequest(&fakegithub.PullRequest{Number: number, Head: head, Base: on.HeadRef, Labels: labels})
+}
+
 func (w *world) api(token string) *githubapi.Client {
 	client := githubapi.New(token, fakegithub.Repository, w.gh.URL())
 	client.Sleep = func(time.Duration) {}
@@ -268,6 +279,7 @@ func (w *world) invariants() {
 		}
 	}
 	w.isolatedEntriesAreAlone()
+	w.stacksAreBatchedInOrder()
 	for _, number := range sortedPRs(w.gh) {
 		var status []string
 		for _, body := range w.gh.CommentsOn(number) {
@@ -328,6 +340,7 @@ func commandOutput(dir string, args ...string) (string, error) {
 // with any other.
 func (w *world) isolatedEntriesAreAlone() {
 	w.t.Helper()
+	state := w.state()
 	isolated := func(number domain.PullRequestNumber) bool {
 		pullRequest := w.gh.PullRequests[int(number)]
 		if pullRequest == nil {
@@ -339,7 +352,14 @@ func (w *world) isolatedEntriesAreAlone() {
 		if len(w.config.IsolatePaths) == 0 {
 			return false
 		}
-		changed, _ := commandOutput(w.remote.Bare, "diff", "--name-only", "main..."+pullRequest.Head)
+		// What GitHub lists as its changed files: against its base branch,
+		// or for a stacked entry the head it was stacked on, which is what the
+		// queue read before retargeting it.
+		base := "refs/heads/" + pullRequest.Base
+		if entry := state.Entries[number]; entry != nil && entry.StackedOnHead != "" {
+			base = string(entry.StackedOnHead)
+		}
+		changed, _ := commandOutput(w.remote.Bare, "diff", "--name-only", base+"..."+pullRequest.Head)
 		for _, file := range strings.Fields(changed) {
 			for _, pattern := range w.config.IsolatePaths {
 				if domain.MatchPathGlob(pattern, file) {
@@ -349,9 +369,64 @@ func (w *world) isolatedEntriesAreAlone() {
 		}
 		return false
 	}
-	for _, batch := range w.state().Batches {
+	for _, batch := range state.Batches {
 		if len(batch.Entries) > 1 && slices.ContainsFunc(batch.Entries, isolated) {
 			w.t.Fatalf("batch %d holds an entry to isolate with others: %v", batch.ID, batch.Entries)
+		}
+	}
+}
+
+// stackedOn is the pull request one targets the head branch of, or nil.
+func (w *world) stackedOn(pullRequest *fakegithub.PullRequest) *fakegithub.PullRequest {
+	if pullRequest == nil || pullRequest.Base == "main" {
+		return nil
+	}
+	for _, parent := range w.gh.PullRequests {
+		if parent.HeadRef == pullRequest.Base && parent.Number != pullRequest.Number {
+			return parent
+		}
+	}
+	return nil
+}
+
+// stacksAreBatchedInOrder checks that no batch tests a stacked entry ahead
+// of the entry it is stacked on.
+func (w *world) stacksAreBatchedInOrder() {
+	w.t.Helper()
+	position := map[int]int{}
+	for _, batch := range w.state().Batches {
+		for _, number := range batch.Entries {
+			position[int(number)] = len(position)
+		}
+	}
+	for number, at := range position {
+		if parent := w.stackedOn(w.gh.PullRequests[number]); parent != nil {
+			if parentAt, batched := position[parent.Number]; batched && parentAt > at {
+				w.t.Fatalf("#%d is batched ahead of #%d, which it is stacked on", number, parent.Number)
+			}
+		}
+	}
+}
+
+// stacksLandedInOrder checks that a stacked pull request landed only after
+// the one it was stacked on. Its base may since have been retargeted, so the
+// stack is read from its history: it was opened on the other's head.
+func (w *world) stacksLandedInOrder(landed []int) {
+	w.t.Helper()
+	at := map[int]int{}
+	for i, number := range landed {
+		at[number] = i
+	}
+	for _, number := range landed {
+		for _, parent := range landed {
+			child, below := w.gh.PullRequests[number], w.gh.PullRequests[parent]
+			if parent == number || child == nil || below == nil || below.Batch {
+				continue
+			}
+			stacked := testutilOK(w.remote.Bare, "merge-base", "--is-ancestor", below.Head, child.Head) == nil
+			if stacked && at[parent] > at[number] {
+				w.t.Fatalf("#%d landed before #%d, which it is stacked on", number, parent)
+			}
 		}
 	}
 }

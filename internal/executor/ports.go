@@ -48,6 +48,7 @@ type GitHub interface {
 	AddLabels(ctx context.Context, entry domain.PullRequestNumber, labels []domain.LabelName) error
 	RemoveLabel(ctx context.Context, entry domain.PullRequestNumber, label domain.LabelName) error
 	ClosePullRequest(ctx context.Context, entry domain.PullRequestNumber) error
+	RetargetPullRequest(ctx context.Context, number domain.PullRequestNumber, base domain.BranchName) error
 	DisableAutoMerge(ctx context.Context, nodeID string) error
 	RerunFailedJobs(ctx context.Context, workflowRun domain.WorkflowRunID) error
 	DispatchWorkflow(ctx context.Context, workflow string, ref domain.BranchName) error
