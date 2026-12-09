@@ -15,7 +15,7 @@
       "why": "the only ready entry"
     }
   ],
-  "dashboard_digest": "5224ce8a9ad2ea70",
+  "dashboard_digest": "0e8c323e279b6d67",
   "entries": {
     "59": {
       "batch_limit": null,
@@ -24,7 +24,7 @@
       "head": "84179bdd53b1138abf69527d10b8faeb557fc70a",
       "pr": 59,
       "priority": 0,
-      "status_digest": "a05d8017451596b5"
+      "status_digest": "1d2d3b9800b0cc62"
     }
   },
   "next_batch": 20,
