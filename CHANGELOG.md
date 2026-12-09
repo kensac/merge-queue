@@ -7,6 +7,16 @@ top and become the release's notes.
 
 ## Unreleased
 
+## v2.1.0 (2026-12-09)
+
+Install with `go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.1.0`,
+or pin the action by this release's commit. With `[dashboard] issue = true`,
+add the `issues: types: [edited]` trigger and widen the command job's `if:`
+in the same change (see examples/merge-queue.yml): the setup check stops the
+queue's runs until a workflow handles the dashboard's edits.
+
+### Added
+
 - The dashboard issue is rebuilt: badges for the queue's state, depth,
   landings this week and median wait; batches testing as a table with each
   required check's state and run, how many passed, elapsed time and an ETA
