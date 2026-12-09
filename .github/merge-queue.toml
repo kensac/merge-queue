@@ -23,3 +23,8 @@ runner_concurrency_reason = "GitHub-hosted runners for a public repository owned
 # protection decides what lands, and the queue reads the same list.
 sources = ["rulesets"]
 workflows = ["go.yml", "e2e.yml"]
+
+# An issue the queue keeps up to date: what is queued, the batches testing,
+# and a week of analytics.
+[dashboard]
+issue = true
