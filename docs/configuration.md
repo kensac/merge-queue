@@ -79,7 +79,7 @@ Every key of `.github/merge-queue.toml`. A number marked *needs a reason* is ref
 
 | key | default | |
 |---|---|---|
-| `issue` | `false` | Keep an issue up to date with the queue, the batches testing and a week's analytics. |
+| `issue` | `false` | Keep an issue up to date with the queue, the batches testing, what landed and was evicted, and charts, with boxes to tick that act on the queue (the trigger they need: README). |
 | `label` | `"merge-queue:dashboard"` | The dashboard issue's label. |
 
 ## [notify]

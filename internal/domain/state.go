@@ -84,8 +84,12 @@ type State struct {
 	History []Exit `json:"history,omitempty"`
 	// Frozen are the issues freezing the queue when it was last reconciled.
 	Frozen []IssueNumber `json:"frozen,omitempty"`
-	// DashboardDigest is a digest of the dashboard issue last written.
-	DashboardDigest string `json:"dashboard_digest,omitempty"`
+	// DashboardDigest is a digest of the dashboard issue last written, its
+	// times left out; DashboardTimesDigest with them, and DashboardWrittenAt
+	// when it was written.
+	DashboardDigest      string `json:"dashboard_digest,omitempty"`
+	DashboardTimesDigest string `json:"dashboard_times_digest,omitempty"`
+	DashboardWrittenAt   string `json:"dashboard_written_at,omitempty"`
 	// Flakes are the most recent flaky checks (at most MaxFlakes): checks
 	// that failed on a batch and passed when rerun.
 	Flakes []Flake `json:"flakes,omitempty"`

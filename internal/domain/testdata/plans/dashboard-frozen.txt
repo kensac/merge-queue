@@ -1,0 +1,32 @@
+<!-- merge-queue-dashboard -->
+<sub>Updated 2026-01-14 12:00 UTC. The queue keeps this issue up to date: tick a box below to act on it.</sub>
+
+![queue: frozen](https://img.shields.io/badge/queue-frozen-1d76db) ![waiting: 1](https://img.shields.io/badge/waiting-1-informational) ![testing: 0 batches](https://img.shields.io/badge/testing-0%20batches-informational) ![landed this week: 0](https://img.shields.io/badge/landed%20this%20week-0-2ea44f) ![median wait: -](https://img.shields.io/badge/median%20wait----informational)
+
+> [!WARNING]
+> The queue is frozen by #58 (Release): it lands nothing until each is unfrozen (`/queue unfreeze` there) or closed.
+
+### Controls
+
+- [ ] Reconcile now <!-- mq:action=reconcile -->
+- [ ] Unfreeze the queue (frozen by #58) <!-- mq:action=unfreeze -->
+
+### Testing now
+
+No batch is testing.
+
+### Queue
+
+| # | Pull request | Priority | Waiting |
+|--:|---|---|--:|
+| 1 | [#1](https://github.com/o/r/pull/1) Change 1<br><sub>@alice</sub> | normal | 40m |
+
+<details><summary>Act on a queued pull request</summary>
+
+- [ ] Remove #1 (Change 1) from the queue <!-- mq:action=dequeue pr=1 -->
+- [ ] Make #1 (Change 1) a hotfix <!-- mq:action=hotfix pr=1 -->
+
+</details>
+
+---
+<sub>Queue a pull request with the `ready-to-merge` label (`ready-to-merge:hotfix` puts it first) or `/queue` in a comment. Tick a box above and the queue acts on it within a minute, then unticks it; only people who can write to the repository can tick boxes that act. Do not edit the rest: the queue rewrites this issue.</sub>

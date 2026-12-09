@@ -118,3 +118,24 @@ func TestCommandModeRefusesAnyOtherEvent(t *testing.T) {
 		t.Fatalf("code = %d, stderr = %q", code, stderr)
 	}
 }
+
+func TestCommandModeReadsAnIssuesEvent(t *testing.T) {
+	dir := writeRepository(t, nil, "[checks]\nworkflows = [\"ci.yml\"]\n[dashboard]\nissue = true\n")
+	event := filepath.Join(dir, "event.json")
+	env := map[string]string{"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "GITHUB_EVENT_NAME": "issues",
+		"GITHUB_EVENT_PATH": event}
+	// An edit of another issue needs nothing from GitHub.
+	other := `{"action":"edited","issue":{"number":5,"body":"- [x] <!-- mq:action=reconcile -->","labels":[]},"sender":{"login":"a"}}`
+	if err := os.WriteFile(event, []byte(other), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := run(t, dir, env, "command", "--reconcile-workflow", "merge-queue.yml"); code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, stderr)
+	}
+	if err := os.WriteFile(event, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := run(t, dir, env, "command"); code != 1 || !strings.Contains(stderr, "reading the event") {
+		t.Fatalf("code = %d, stderr = %q", code, stderr)
+	}
+}

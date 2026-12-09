@@ -571,9 +571,14 @@ func (r *Repository) hasOpenPullRequest(ctx context.Context, query string) (bool
 	return len(found) > 0, nil
 }
 
-// HasOpenPullRequestFrom implements the port.
-func (r *Repository) HasOpenPullRequestFrom(ctx context.Context, branch domain.BranchName) (bool, error) {
-	return r.hasOpenPullRequest(ctx, "head="+url.QueryEscape(r.Client.Owner()+":"+string(branch)))
+// OpenPullRequestFrom implements the port.
+func (r *Repository) OpenPullRequestFrom(ctx context.Context, branch domain.BranchName) (domain.PullRequestNumber, error) {
+	var found []pullRequestPayload
+	query := "head=" + url.QueryEscape(r.Client.Owner()+":"+string(branch))
+	if err := r.Client.Get(ctx, r.path("/pulls?state=open&"+query+"&per_page=1"), &found); err != nil || len(found) == 0 {
+		return 0, err
+	}
+	return domain.PullRequestNumber(found[0].Number), nil
 }
 
 // HasOpenPullRequestInto implements the port: a stacked pull request
@@ -622,6 +627,40 @@ func (r *Repository) WriteDashboard(ctx context.Context, label domain.LabelName,
 	return r.Client.Post(ctx, r.path("/issues"), map[string]any{
 		"title": DashboardTitle, "body": body, "labels": []string{string(label)},
 	}, nil)
+}
+
+// Permission implements the port. GitHub reports maintain as write in
+// permission, and the role itself in role_name.
+func (r *Repository) Permission(ctx context.Context, user string) (string, error) {
+	var payload struct {
+		Permission string `json:"permission"`
+		RoleName   string `json:"role_name"`
+	}
+	err := r.Client.Get(ctx, r.path("/collaborators/"+url.PathEscape(user)+"/permission"), &payload)
+	if StatusOf(err) == 404 {
+		return "none", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if payload.RoleName == "maintain" {
+		return payload.RoleName, nil
+	}
+	return payload.Permission, nil
+}
+
+// IssueBody implements the port.
+func (r *Repository) IssueBody(ctx context.Context, issue domain.PullRequestNumber) (string, error) {
+	var payload struct {
+		Body string `json:"body"`
+	}
+	err := r.Client.Get(ctx, r.path(fmt.Sprintf("/issues/%d", issue)), &payload)
+	return payload.Body, err
+}
+
+// SetIssueBody implements the port.
+func (r *Repository) SetIssueBody(ctx context.Context, issue domain.PullRequestNumber, body string) error {
+	return r.Client.Patch(ctx, r.path(fmt.Sprintf("/issues/%d", issue)), map[string]string{"body": body}, nil)
 }
 
 // Freezes implements the port.

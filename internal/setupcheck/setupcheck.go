@@ -58,6 +58,55 @@ func HandlesCommands(text string) bool {
 	return !commentTrigger.MatchString(text) || commandMode.MatchString(text)
 }
 
+var (
+	onKey       = regexp.MustCompile(`^["']?on["']?\s*:\s*(.*)$`)
+	issuesEntry = regexp.MustCompile(`^(\s+)(?:-\s*)?issues\s*(?::\s*(.*))?$`)
+)
+
+// ActsOnDashboardEdits reports whether a workflow triggers on edits of
+// issues (issues, with edited among its types if it names any) and applies
+// them in command mode, as the dashboard's boxes need.
+func ActsOnDashboardEdits(text string) bool {
+	if !commandMode.MatchString(text) {
+		return false
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		match := onKey.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		if inline := strings.TrimSpace(match[1]); inline != "" && !strings.HasPrefix(inline, "#") {
+			return regexp.MustCompile(`\bissues\b`).MatchString(inline)
+		}
+		// The block under on:, up to the next top-level key.
+		for j := i + 1; j < len(lines) && (lines[j] == "" || strings.HasPrefix(lines[j], " ") ||
+			strings.HasPrefix(strings.TrimSpace(lines[j]), "#")); j++ {
+			entry := issuesEntry.FindStringSubmatch(lines[j])
+			if entry == nil {
+				continue
+			}
+			if inline := strings.TrimSpace(entry[2]); inline != "" && !strings.HasPrefix(inline, "#") {
+				return inline == "{}" || strings.Contains(inline, "edited")
+			}
+			// Its types, if it names them, on the lines indented under it.
+			for k := j + 1; k < len(lines) && (lines[k] == "" ||
+				len(lines[k])-len(strings.TrimLeft(lines[k], " ")) > len(entry[1])); k++ {
+				if strings.Contains(lines[k], "types") {
+					block := lines[k]
+					for m := k + 1; m < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[m]), "-"); m++ {
+						block += lines[m]
+					}
+					return strings.Contains(block, "edited")
+				}
+			}
+			return true
+		}
+		return false
+	}
+	return false
+}
+
 // Problems is what is wrong with the calling repository's setup; empty when
 // nothing is. workflow is the calling workflow's path, or "".
 func Problems(root string, c *config.Config, workflow string) []string {
@@ -73,6 +122,11 @@ func Problems(root string, c *config.Config, workflow string) []string {
 			found = append(found, fmt.Sprintf("%s/%s is dispatched after landing and has no workflow_dispatch",
 				Workflows, name))
 		}
+	}
+	if c.Dashboard && !dashboardEditsHandled(root) {
+		found = append(found, "[dashboard] issue is on, and no workflow in "+Workflows+" triggers on "+
+			"`issues: types: [edited]` and runs a step with `mode: command`, so ticking a box on the dashboard "+
+			"would do nothing (see examples/merge-queue.yml)")
 	}
 	if workflow == "" {
 		return found
@@ -106,4 +160,20 @@ func Problems(root string, c *config.Config, workflow string) []string {
 		}
 	}
 	return found
+}
+
+func dashboardEditsHandled(root string) bool {
+	entries, err := os.ReadDir(filepath.Join(root, Workflows))
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".yml") && !strings.HasSuffix(entry.Name(), ".yaml") {
+			continue
+		}
+		if text, err := os.ReadFile(filepath.Join(root, Workflows, entry.Name())); err == nil && ActsOnDashboardEdits(string(text)) {
+			return true
+		}
+	}
+	return false
 }

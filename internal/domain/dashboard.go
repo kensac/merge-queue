@@ -2,6 +2,10 @@ package domain
 
 import (
 	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -12,51 +16,622 @@ const DashboardMarker = "<!-- merge-queue-dashboard -->"
 // AnalyticsWindow is the history analytics sum up.
 const AnalyticsWindow = 7 * 24 * time.Hour
 
-// Dashboard is the dashboard issue's body ([dashboard] issue): the queue in
-// serving order, the batches testing, any freeze, and the analytics.
-func Dashboard(state *State, snapshot *Snapshot, ordering Ordering, now time.Time) string {
-	var b strings.Builder
-	b.WriteString(DashboardMarker + "\n")
-	fmt.Fprintf(&b, "The merge queue as of %s. The queue rewrites this issue; do not edit it.\n\n",
-		now.UTC().Format("2006-01-02 15:04 MST"))
-	if len(snapshot.Freezes) > 0 {
-		b.WriteString("> [!WARNING]\n> " + FreezeNote(snapshot.Freezes) + "\n\n")
+// ChartDays is how many days the dashboard's charts cover.
+const ChartDays = 14
+
+// dashboardRefresh is how often the dashboard is rewritten when only its
+// times moved (elapsed, waiting, an ETA); anything else rewrites it at once.
+const dashboardRefresh = 5 * time.Minute
+
+// The dashboard's boxes. Each carries a hidden marker naming what ticking it
+// does, and for some the pull request it does it to.
+const (
+	BoxReconcile = "reconcile"
+	BoxFreeze    = "freeze"
+	BoxUnfreeze  = "unfreeze"
+	BoxRequeue   = "requeue"
+	BoxDequeue   = "dequeue"
+	BoxHotfix    = "hotfix"
+)
+
+// boxKinds are the boxes the queue acts on, and whether each needs a pull
+// request.
+var boxKinds = map[string]bool{
+	BoxReconcile: false, BoxFreeze: false, BoxUnfreeze: false,
+	BoxRequeue: true, BoxDequeue: true, BoxHotfix: true,
+}
+
+// Box is a ticked box on the dashboard: what to do, and to which pull request.
+type Box struct {
+	Action      string
+	PullRequest PullRequestNumber
+}
+
+func boxMarker(action string, number PullRequestNumber) string {
+	if number == 0 {
+		return fmt.Sprintf("<!-- mq:action=%s -->", action)
 	}
-	b.WriteString("### Batches testing\n\n")
-	if len(state.Batches) == 0 {
-		b.WriteString("None.\n")
-	}
-	for _, batch := range state.Batches {
-		progress := "starting checks"
-		if verdict, judged := snapshot.BatchVerdicts[batch.ID]; judged {
-			progress = verdict.Describe()
-			if link := verdict.FirstLink(); link != "" {
-				progress = fmt.Sprintf("[%s](%s)", progress, link)
-			}
-		}
-		fmt.Fprintf(&b, "- Batch %d: %s, %s", batch.ID, Numbers(batch.Entries), progress)
-		if batch.Why != "" {
-			fmt.Fprintf(&b, " (%s)", batch.Why)
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("\n### Queue\n\n")
-	order := servingOrder(state, ordering)
-	waiting := 0
-	for i, number := range order {
-		if state.BatchHolding(number) != nil {
+	return fmt.Sprintf("<!-- mq:action=%s pr=%d -->", action, number)
+}
+
+var (
+	boxLine = regexp.MustCompile(`(?m)^(\s*[-*] \[)([ xX])(\] .*<!-- mq:action=([a-z]+)(?: pr=(\d+))? -->.*)$`)
+)
+
+// TickedBoxes are the boxes ticked in a dashboard's body, in order and once
+// each, and the markers of ticked boxes the queue does not know.
+func TickedBoxes(body string) (ticked []Box, unknown []string) {
+	for _, match := range boxLine.FindAllStringSubmatch(body, -1) {
+		if match[2] == " " {
 			continue
 		}
-		waiting++
-		title := ""
-		if pullRequest := snapshot.PullRequests[number]; pullRequest != nil {
-			title = " " + pullRequest.Title
+		action := match[4]
+		needsPullRequest, known := boxKinds[action]
+		number, _ := strconv.Atoi(match[5])
+		if !known || needsPullRequest != (number > 0) {
+			unknown = append(unknown, strings.TrimSpace(match[0]))
+			continue
 		}
-		fmt.Fprintf(&b, "%d. %s%s (priority %d)\n", i+1, number, title, state.Entries[number].Priority)
+		box := Box{Action: action, PullRequest: PullRequestNumber(number)}
+		if !slices.Contains(ticked, box) {
+			ticked = append(ticked, box)
+		}
 	}
-	if waiting == 0 {
-		b.WriteString("Nothing waits for a batch.\n")
+	return ticked, unknown
+}
+
+// UntickBoxes is a dashboard's body with every box of the queue's unticked.
+func UntickBoxes(body string) string {
+	return boxLine.ReplaceAllString(body, "${1} ${3}")
+}
+
+// dashboard renders the dashboard issue's body. With volatile false, it
+// leaves out everything that moves with the clock alone, for telling whether
+// anything else changed.
+type dashboard struct {
+	r        *Reconciliation
+	now      time.Time
+	volatile bool
+	b        strings.Builder
+}
+
+// Dashboard is the dashboard issue's body ([dashboard] issue).
+func Dashboard(settings Settings, state *State, snapshot *Snapshot, ordering Ordering, now time.Time) string {
+	r := &Reconciliation{settings: settings, snapshot: snapshot, state: state, ordering: ordering}
+	return r.renderDashboard(now, true)
+}
+
+func (r *Reconciliation) renderDashboard(now time.Time, volatile bool) string {
+	d := &dashboard{r: r, now: now, volatile: volatile}
+	d.header()
+	d.controls()
+	d.batches()
+	d.queue()
+	d.landed()
+	d.evicted()
+	d.flakes()
+	d.charts()
+	d.footer()
+	return d.b.String()
+}
+
+func (d *dashboard) line(format string, args ...any) {
+	fmt.Fprintf(&d.b, format, args...)
+	d.b.WriteString("\n")
+}
+
+func (d *dashboard) link(number PullRequestNumber) string {
+	if d.r.snapshot.Repository == "" {
+		return number.String()
 	}
-	b.WriteString("\n" + Analyze(state, now, AnalyticsWindow).Markdown())
-	return b.String()
+	return fmt.Sprintf("[%s](https://github.com/%s/pull/%d)", number, d.r.snapshot.Repository, int(number))
+}
+
+// since is how long ago at was, to the minute; "" when the render leaves out
+// what moves with the clock.
+func (d *dashboard) since(at string) string {
+	when, err := time.Parse(time.RFC3339, at)
+	if err != nil || !d.volatile {
+		return ""
+	}
+	return humanDuration(d.now.Sub(when))
+}
+
+// badge is a static shields.io badge: label, message, colour.
+func badge(label, message, colour string) string {
+	escape := func(s string) string {
+		s = strings.NewReplacer("-", "--", "_", "__").Replace(s)
+		return strings.ReplaceAll(url.PathEscape(s), "%2F", "/")
+	}
+	return fmt.Sprintf("![%s: %s](https://img.shields.io/badge/%s-%s-%s)", label, message, escape(label), escape(message), colour)
+}
+
+func (d *dashboard) header() {
+	r := d.r
+	d.line(DashboardMarker)
+	updated := "Updated " + d.now.UTC().Format("2006-01-02 15:04 MST")
+	if !d.volatile {
+		updated = "Updated"
+	}
+	d.line("<sub>%s. The queue keeps this issue up to date: tick a box below to act on it.</sub>", updated)
+	d.line("")
+	analytics := Analyze(r.state, d.now, AnalyticsWindow)
+	state, colour := "open", "2ea44f"
+	if len(r.snapshot.Freezes) > 0 {
+		state, colour = "frozen", "1d76db"
+	}
+	waiting := 0
+	for _, number := range r.state.QueuedEntries() {
+		if r.state.BatchHolding(number) == nil {
+			waiting++
+		}
+	}
+	median := "-"
+	if analytics.MedianWait > 0 {
+		median = humanDuration(analytics.MedianWait)
+	}
+	d.line("%s %s %s %s %s", badge("queue", state, colour),
+		badge("waiting", strconv.Itoa(waiting), "informational"),
+		badge("testing", fmt.Sprintf("%d %s", len(r.state.Batches), plural(len(r.state.Batches), "batch", "batches")), "informational"),
+		badge("landed this week", strconv.Itoa(analytics.Landed), "2ea44f"),
+		badge("median wait", median, "informational"))
+	if len(r.snapshot.Freezes) > 0 {
+		d.line("")
+		d.line("> [!WARNING]")
+		d.line("> %s", FreezeNote(r.snapshot.Freezes))
+	}
+	d.line("")
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+func (d *dashboard) controls() {
+	d.line("### Controls")
+	d.line("")
+	d.line("- [ ] Reconcile now %s", boxMarker(BoxReconcile, 0))
+	if freezes := d.r.snapshot.Freezes; len(freezes) > 0 {
+		issues := make([]string, len(freezes))
+		for i, freeze := range freezes {
+			issues[i] = freeze.Issue.String()
+		}
+		d.line("- [ ] Unfreeze the queue (frozen by %s) %s", strings.Join(issues, ", "), boxMarker(BoxUnfreeze, 0))
+	} else {
+		d.line("- [ ] Freeze the queue: keep testing, land nothing %s", boxMarker(BoxFreeze, 0))
+	}
+	d.line("")
+}
+
+// checkEmoji is a check's state at a glance.
+func checkEmoji(state CheckState) string {
+	switch state {
+	case CheckPassed:
+		return "✅"
+	case CheckFailed:
+		return "❌"
+	case CheckCancelled:
+		return "⏹️"
+	}
+	return "⏳"
+}
+
+// batchDurations are how long the most recently landed batches took, from
+// formed to landed, newest first.
+func batchDurations(state *State) []time.Duration {
+	seen := map[BatchID]bool{}
+	var durations []time.Duration
+	for i := len(state.History) - 1; i >= 0 && len(durations) < 20; i-- {
+		exit := state.History[i]
+		if exit.Kind != ExitLanded || exit.TestedSince == "" || seen[exit.Batch] {
+			continue
+		}
+		seen[exit.Batch] = true
+		formed, errFormed := time.Parse(time.RFC3339, exit.TestedSince)
+		landed, errLanded := time.Parse(time.RFC3339, exit.At)
+		if errFormed == nil && errLanded == nil && landed.After(formed) {
+			durations = append(durations, landed.Sub(formed))
+		}
+	}
+	return durations
+}
+
+func median(durations []time.Duration) time.Duration {
+	if len(durations) == 0 {
+		return 0
+	}
+	sorted := slices.Clone(durations)
+	slices.Sort(sorted)
+	return sorted[len(sorted)/2]
+}
+
+func (d *dashboard) batches() {
+	r := d.r
+	d.line("### Testing now")
+	d.line("")
+	if len(r.state.Batches) == 0 {
+		d.line("No batch is testing.")
+		d.line("")
+		return
+	}
+	typical := median(batchDurations(r.state))
+	d.line("| Batch | Pull requests | Checks | Elapsed | ETA |")
+	d.line("|---|---|---|---|---|")
+	for _, batch := range r.state.Batches {
+		name := fmt.Sprintf("**%d**", batch.ID)
+		if number := r.snapshot.BatchPullRequests[batch.Branch]; number != 0 && r.snapshot.Repository != "" {
+			name = fmt.Sprintf("[**%d**](https://github.com/%s/pull/%d)", batch.ID, r.snapshot.Repository, int(number))
+		}
+		entries := make([]string, len(batch.Entries))
+		for i, number := range batch.Entries {
+			entries[i] = d.link(number)
+		}
+		members := strings.Join(entries, ", ")
+		if lane := r.settings.LaneOf(r.snapshot.PullRequests[batch.Entries[0]]); lane != "" {
+			members += fmt.Sprintf("<br><sub>lane %s</sub>", string(lane))
+		}
+		d.line("| %s | %s | %s | %s | %s |", name, members, d.checks(batch), d.since(batch.CreatedAt), d.eta(batch, typical))
+	}
+	d.line("")
+}
+
+// checks is a batch's required checks, each with its state and a link to
+// its run, and how many passed.
+func (d *dashboard) checks(batch *Batch) string {
+	verdict, judged := d.r.snapshot.BatchVerdicts[batch.ID]
+	required := d.r.snapshot.Requirements
+	if !judged || len(required) == 0 {
+		return "starting"
+	}
+	passed := 0
+	var each []string
+	for _, requirement := range required {
+		check, reported := verdict.Newest[requirement.Name]
+		state := CheckRunning
+		if reported {
+			state = check.State
+		}
+		if state == CheckPassed {
+			passed++
+		}
+		label := fmt.Sprintf("%s %s", checkEmoji(state), requirement.Name)
+		if reported && check.Link != "" {
+			label = fmt.Sprintf("[%s](%s)", label, check.Link)
+		}
+		each = append(each, label)
+	}
+	return fmt.Sprintf("**%d/%d**<br>%s", passed, len(required), strings.Join(each, "<br>"))
+}
+
+// eta is when a batch should land, from how long recent batches took.
+func (d *dashboard) eta(batch *Batch, typical time.Duration) string {
+	formed, err := time.Parse(time.RFC3339, batch.CreatedAt)
+	if !d.volatile || err != nil || typical == 0 {
+		if !d.volatile {
+			return ""
+		}
+		return "-"
+	}
+	left := typical - d.now.Sub(formed)
+	if left <= time.Minute {
+		return "any minute"
+	}
+	return "~" + humanDuration(left)
+}
+
+func (d *dashboard) queue() {
+	r := d.r
+	order := servingOrder(r.state, r.ordering)
+	var waiting []PullRequestNumber
+	for _, number := range order {
+		if r.state.BatchHolding(number) == nil {
+			waiting = append(waiting, number)
+		}
+	}
+	d.line("### Queue")
+	d.line("")
+	if len(waiting) == 0 {
+		d.line("Nothing waits for a batch.")
+	} else {
+		lanes := r.settings.lanesOn()
+		stacked := slices.ContainsFunc(waiting, func(number PullRequestNumber) bool {
+			return r.stackedOn(r.snapshot.PullRequests[number]) != 0
+		})
+		header, rule := "| # | Pull request |", "|--:|---|"
+		if lanes {
+			header, rule = header+" Lane |", rule+"---|"
+		}
+		header, rule = header+" Priority |", rule+"---|"
+		if stacked {
+			header, rule = header+" Stacked on |", rule+"---|"
+		}
+		d.line("%s Waiting |", header)
+		d.line("%s--:|", rule)
+		for _, number := range waiting {
+			entry := r.state.Entries[number]
+			pullRequest := r.snapshot.PullRequests[number]
+			row := fmt.Sprintf("| %d | %s |", slices.Index(order, number)+1, d.describe(number, pullRequest))
+			if lanes {
+				row += fmt.Sprintf(" %s |", string(r.settings.LaneOf(pullRequest)))
+			}
+			row += fmt.Sprintf(" %s |", d.priority(entry))
+			if stacked {
+				parent := ""
+				if on := r.stackedOn(pullRequest); on != 0 {
+					parent = d.link(on)
+				}
+				row += fmt.Sprintf(" %s |", parent)
+			}
+			if pullRequest != nil && pullRequest.OwnVerdict.Outcome != Passed {
+				row += fmt.Sprintf(" %s, own checks %s |", d.since(entry.QueuedAt), pullRequest.OwnVerdict.Describe())
+			} else {
+				row += fmt.Sprintf(" %s |", d.since(entry.QueuedAt))
+			}
+			d.line("%s", row)
+		}
+	}
+	d.line("")
+	if len(order) == 0 {
+		return
+	}
+	d.line("<details><summary>Act on a queued pull request</summary>")
+	d.line("")
+	for _, number := range order {
+		name := number.String()
+		if pullRequest := r.snapshot.PullRequests[number]; pullRequest != nil && pullRequest.Title != "" {
+			name += " (" + escapeCell(pullRequest.Title) + ")"
+		}
+		d.line("- [ ] Remove %s from the queue %s", name, boxMarker(BoxDequeue, number))
+		if r.state.Entries[number].Priority != UrgentPriority {
+			d.line("- [ ] Make %s a hotfix %s", name, boxMarker(BoxHotfix, number))
+		}
+	}
+	d.line("")
+	d.line("</details>")
+	d.line("")
+}
+
+// describe is a pull request's link, title and author.
+func (d *dashboard) describe(number PullRequestNumber, pullRequest *PullRequest) string {
+	if pullRequest == nil {
+		return d.link(number)
+	}
+	return d.titled(number, pullRequest.Title, pullRequest.Author)
+}
+
+func (d *dashboard) titled(number PullRequestNumber, title, author string) string {
+	text := d.link(number)
+	if title != "" {
+		text += " " + escapeCell(title)
+	}
+	if author != "" {
+		text += fmt.Sprintf("<br><sub>@%s</sub>", author)
+	}
+	return text
+}
+
+// escapeCell keeps text from breaking a table row or rendering as markup.
+func escapeCell(text string) string {
+	return strings.NewReplacer("|", "\\|", "<", "&lt;", ">", "&gt;", "\n", " ").Replace(text)
+}
+
+// priority names an entry's priority: hotfix, a level's name, or its number.
+func (d *dashboard) priority(entry *Entry) string {
+	if entry.Priority == UrgentPriority {
+		return "🔥 hotfix"
+	}
+	for _, name := range sortedKeys(d.r.settings.PriorityLevels) {
+		if d.r.settings.PriorityLevels[name] == entry.Priority {
+			return name
+		}
+	}
+	if entry.Priority == 0 {
+		return "normal"
+	}
+	return strconv.Itoa(entry.Priority)
+}
+
+// recent are the history's exits of a kind in the analytics window, newest
+// first, at most n.
+func (d *dashboard) recent(kind string, n int, keep func(Exit) bool) []Exit {
+	var found []Exit
+	for i := len(d.r.state.History) - 1; i >= 0 && len(found) < n; i-- {
+		exit := d.r.state.History[i]
+		at, err := time.Parse(time.RFC3339, exit.At)
+		if exit.Kind == kind && err == nil && d.now.Sub(at) <= AnalyticsWindow && keep(exit) {
+			found = append(found, exit)
+		}
+	}
+	return found
+}
+
+func (d *dashboard) landed() {
+	landed := d.recent(ExitLanded, 10, func(Exit) bool { return true })
+	if len(landed) == 0 {
+		return
+	}
+	d.line("<details><summary><b>Recently landed</b> (%d)</summary>", len(landed))
+	d.line("")
+	d.line("| Pull request | Batch | In the queue | Landed |")
+	d.line("|---|--:|--:|--:|")
+	for _, exit := range landed {
+		inQueue := ""
+		queued, errQueued := time.Parse(time.RFC3339, exit.QueuedAt)
+		at, errAt := time.Parse(time.RFC3339, exit.At)
+		if errQueued == nil && errAt == nil {
+			inQueue = humanDuration(at.Sub(queued))
+		}
+		ago := d.since(exit.At)
+		if ago != "" {
+			ago += " ago"
+		}
+		d.line("| %s | %d | %s | %s |", d.titled(exit.PullRequest, exit.Title, exit.Author), exit.Batch, inQueue, ago)
+	}
+	d.line("")
+	d.line("</details>")
+	d.line("")
+}
+
+func (d *dashboard) evicted() {
+	evicted := d.recent(ExitEvicted, 10, func(exit Exit) bool {
+		return d.r.state.Entries[exit.PullRequest] == nil
+	})
+	if len(evicted) == 0 {
+		return
+	}
+	d.line("### Evicted")
+	d.line("")
+	shown := map[PullRequestNumber]bool{}
+	for _, exit := range evicted {
+		if shown[exit.PullRequest] {
+			continue
+		}
+		shown[exit.PullRequest] = true
+		title := ""
+		if exit.Title != "" {
+			title = " " + escapeCell(exit.Title)
+		}
+		ago := d.since(exit.At)
+		if ago != "" {
+			ago = ", " + ago + " ago"
+		}
+		d.line("- [ ] Requeue %s%s: %s%s %s", d.link(exit.PullRequest), title, exit.Reason, ago, boxMarker(BoxRequeue, exit.PullRequest))
+	}
+	d.line("")
+}
+
+func (d *dashboard) flakes() {
+	type seen struct {
+		count int
+		last  BatchID
+	}
+	byCheck := map[CheckName]*seen{}
+	for _, flake := range d.r.state.Flakes {
+		at, err := time.Parse(time.RFC3339, flake.At)
+		if err != nil || d.now.Sub(at) > AnalyticsWindow {
+			continue
+		}
+		if byCheck[flake.Check] == nil {
+			byCheck[flake.Check] = &seen{}
+		}
+		byCheck[flake.Check].count++
+		byCheck[flake.Check].last = flake.Batch
+	}
+	if len(byCheck) == 0 {
+		return
+	}
+	d.line("<details><summary><b>Flaky checks this week</b> (%d)</summary>", len(byCheck))
+	d.line("")
+	d.line("Failed on a batch, then passed when the queue retried them.")
+	d.line("")
+	d.line("| Check | Flakes | Last on batch |")
+	d.line("|---|--:|--:|")
+	for _, check := range sortedKeys(byCheck) {
+		d.line("| %s | %d | %d |", check, byCheck[check].count, byCheck[check].last)
+	}
+	d.line("")
+	d.line("</details>")
+	d.line("")
+}
+
+// charts are the last ChartDays days' landings and median waits, as
+// GitHub renders mermaid.
+func (d *dashboard) charts() {
+	day := func(at string) (int, bool) {
+		when, err := time.Parse(time.RFC3339, at)
+		if err != nil {
+			return 0, false
+		}
+		today := d.now.UTC().Truncate(24 * time.Hour)
+		index := ChartDays - 1 - int(today.Sub(when.UTC().Truncate(24*time.Hour))/(24*time.Hour))
+		return index, index >= 0 && index < ChartDays
+	}
+	landings := make([]int, ChartDays)
+	waits := make([][]time.Duration, ChartDays)
+	landed := false
+	for _, exit := range d.r.state.History {
+		index, inside := day(exit.At)
+		if exit.Kind != ExitLanded || !inside {
+			continue
+		}
+		landed = true
+		landings[index]++
+		queued, errQueued := time.Parse(time.RFC3339, exit.QueuedAt)
+		at, errAt := time.Parse(time.RFC3339, exit.At)
+		if errQueued == nil && errAt == nil {
+			waits[index] = append(waits[index], at.Sub(queued))
+		}
+	}
+	if !landed {
+		return
+	}
+	labels := make([]string, ChartDays)
+	counts := make([]string, ChartDays)
+	minutes := make([]string, ChartDays)
+	most, longest := 1, 1
+	for i := range ChartDays {
+		date := d.now.UTC().Truncate(24*time.Hour).AddDate(0, 0, i-ChartDays+1)
+		labels[i] = `"` + date.Format("01-02") + `"`
+		counts[i] = strconv.Itoa(landings[i])
+		most = max(most, landings[i])
+		wait := int(median(waits[i]) / time.Minute)
+		minutes[i] = strconv.Itoa(wait)
+		longest = max(longest, wait)
+	}
+	d.line("<details><summary><b>The last %d days</b></summary>", ChartDays)
+	d.line("")
+	d.line("```mermaid")
+	d.line("xychart-beta")
+	d.line(`    title "Pull requests landed per day"`)
+	d.line("    x-axis [%s]", strings.Join(labels, ", "))
+	d.line(`    y-axis "Landed" 0 --> %d`, most)
+	d.line("    bar [%s]", strings.Join(counts, ", "))
+	d.line("```")
+	d.line("")
+	d.line("```mermaid")
+	d.line("xychart-beta")
+	d.line(`    title "Median wait per day (minutes)"`)
+	d.line("    x-axis [%s]", strings.Join(labels, ", "))
+	d.line(`    y-axis "Minutes" 0 --> %d`, longest)
+	d.line("    line [%s]", strings.Join(minutes, ", "))
+	d.line("```")
+	d.line("")
+	d.b.WriteString(Analyze(d.r.state, d.now, AnalyticsWindow).Markdown())
+	d.line("")
+	d.line("</details>")
+	d.line("")
+}
+
+func (d *dashboard) footer() {
+	d.line("---")
+	d.line("<sub>Queue a pull request with the `%s` label (`%s` puts it first) or `/queue` in a comment. "+
+		"Tick a box above and the queue acts on it within a minute, then unticks it; only people who can write "+
+		"to the repository can tick boxes that act. Do not edit the rest: the queue rewrites this issue.</sub>",
+		d.r.settings.QueueLabel, d.r.settings.HotfixLabel)
+}
+
+// writeDashboard rewrites the dashboard issue when it changed: at once when
+// anything but the times did, and at most every few minutes for the times.
+func (r *Reconciliation) writeDashboard() {
+	if !r.settings.Dashboard {
+		return
+	}
+	now, err := time.Parse(time.RFC3339, r.snapshot.Now)
+	if err != nil {
+		return
+	}
+	stable := StatusDigest(r.renderDashboard(now, false))
+	body := r.renderDashboard(now, true)
+	_, rest, _ := strings.Cut(body, "\n\n")
+	full := StatusDigest(rest)
+	written, err := time.Parse(time.RFC3339, r.state.DashboardWrittenAt)
+	timesDue := err != nil || now.Sub(written) >= dashboardRefresh
+	if stable == r.state.DashboardDigest && (full == r.state.DashboardTimesDigest || !timesDue) {
+		return
+	}
+	r.state.DashboardDigest, r.state.DashboardTimesDigest, r.state.DashboardWrittenAt = stable, full, r.snapshot.Now
+	r.act(WriteDashboard{Label: r.settings.DashboardLabel, Body: body})
 }

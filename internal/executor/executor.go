@@ -80,6 +80,7 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 	snapshot := &domain.Snapshot{
 		Repository: e.GitHub.Repository(), BatchVerdicts: map[domain.BatchID]domain.Verdict{},
 		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: e.now(),
+		BatchPullRequests: map[domain.BranchName]domain.PullRequestNumber{},
 	}
 	var err error
 	labels := append(append(settings.QueueLabels(), settings.FreezeLabel), settings.PriorityLabels()...)
@@ -148,8 +149,13 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 	// before writing the state may have opened the pull request of a batch
 	// this one rebuilds under the same BatchID.
 	for _, branch := range snapshot.BatchBranches {
-		if snapshot.OpenBatchPullRequests[branch], err = e.GitHub.HasOpenPullRequestFrom(ctx, branch); err != nil {
+		number, err := e.GitHub.OpenPullRequestFrom(ctx, branch)
+		if err != nil {
 			return nil, err
+		}
+		if number != 0 {
+			snapshot.OpenBatchPullRequests[branch] = true
+			snapshot.BatchPullRequests[branch] = number
 		}
 	}
 	if snapshot.Capacity, snapshot.CapacityReason, err = e.GitHub.Capacity(ctx); err != nil {

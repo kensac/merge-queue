@@ -11,8 +11,9 @@ inputs:
   mode:
     description: >-
       `reconcile` runs the queue, in a job in the queue's concurrency group.
-      `command` applies the /queue comment command of an issue_comment event
-      and nothing else, in a job outside that group: GitHub keeps one pending
+      `command` applies the /queue comment command of an issue_comment event,
+      or the boxes ticked on the dashboard issue in an issues event, and
+      nothing else, in a job outside that group: GitHub keeps one pending
       run per group and cancels the others, and a command's intent is lost if
       its run is cancelled before it becomes a label.
     default: reconcile
@@ -37,6 +38,12 @@ inputs:
   dry-run:
     description: Log every write instead of making it.
     default: 'false'
+  reconcile-workflow:
+    description: >-
+      With `mode: command`, the workflow file to dispatch for a reconcile once
+      a command changed something. Empty: the calling workflow, which is right
+      when one workflow both reconciles and applies commands.
+    default: ''
 
 runs:
   using: composite
@@ -104,7 +111,9 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         CONFIG: ${{ inputs.config }}
         DRY_RUN: ${{ inputs.dry-run }}
+        RECONCILE_WORKFLOW: ${{ inputs.reconcile-workflow }}
       run: |
         args=(command --config "$CONFIG")
         if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+        if [ -n "$RECONCILE_WORKFLOW" ]; then args+=(--reconcile-workflow "$RECONCILE_WORKFLOW"); fi
         "$BIN" "${args[@]}"

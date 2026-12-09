@@ -16,9 +16,14 @@ type Exit struct {
 	Reason   string `json:"reason,omitempty"`
 	QueuedAt string `json:"queued_at"`
 	At       string `json:"at"`
-	// Batch and BatchSize are the batch it landed in.
-	Batch     BatchID `json:"batch,omitempty"`
-	BatchSize int     `json:"batch_size,omitempty"`
+	// Batch and BatchSize are the batch it landed in, and TestedSince when
+	// that batch was formed.
+	Batch       BatchID `json:"batch,omitempty"`
+	BatchSize   int     `json:"batch_size,omitempty"`
+	TestedSince string  `json:"tested_since,omitempty"`
+	// Title and Author are the pull request's, for the dashboard.
+	Title  string `json:"title,omitempty"`
+	Author string `json:"author,omitempty"`
 }
 
 // The kinds of Exit.
@@ -33,6 +38,9 @@ const MaxHistory = 500
 
 func (r *Reconciliation) remember(outcome Exit) {
 	outcome.At = r.snapshot.Now
+	if pullRequest := r.snapshot.PullRequests[outcome.PullRequest]; pullRequest != nil {
+		outcome.Title, outcome.Author = pullRequest.Title, pullRequest.Author
+	}
 	r.state.History = append(r.state.History, outcome)
 	if excess := len(r.state.History) - MaxHistory; excess > 0 {
 		r.state.History = slices.Delete(r.state.History, 0, excess)
@@ -145,6 +153,8 @@ func humanDuration(d time.Duration) string {
 		return "-"
 	case d >= 48*time.Hour:
 		return fmt.Sprintf("%d days", int(d/(24*time.Hour)))
+	case d >= 24*time.Hour:
+		return "1 day"
 	case d >= time.Hour:
 		return fmt.Sprintf("%dh %dm", int(d/time.Hour), int(d%time.Hour/time.Minute))
 	}

@@ -148,3 +148,44 @@ func TestTheCallingWorkflowIsReadFromTheWorkflowRef(t *testing.T) {
 		t.Fatalf("calling workflow off Actions = %q", got)
 	}
 }
+
+func TestTheDashboardNeedsAWorkflowThatActsOnItsEdits(t *testing.T) {
+	t.Parallel()
+	c := parse(t, "[checks]\nworkflows = [\"ci.yml\"]\n[dashboard]\nissue = true\n")
+	without := strings.Replace(caller(t), "  issues:\n    types: [edited]\n", "", 1)
+	dir := repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": without})
+	found := setupcheck.Problems(dir, c, filepath.Join(dir, ".github/workflows/merge-queue.yml"))
+	if len(found) != 1 || !strings.Contains(found[0], "[dashboard] issue is on") {
+		t.Fatalf("problems = %v", found)
+	}
+	off := parse(t, "[checks]\nworkflows = [\"ci.yml\"]\n")
+	if found := setupcheck.Problems(dir, off, filepath.Join(dir, ".github/workflows/merge-queue.yml")); len(found) != 0 {
+		t.Fatalf("without the dashboard, problems = %v", found)
+	}
+	// A workflow of its own does, as where an Actions policy limits the
+	// queue's workflow's events.
+	dir = repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": without,
+		"dashboard.yml": "on:\n  issues:\n    types:\n      - edited\njobs:\n  boxes:\n    steps:\n      - uses: kensac/merge-queue@x\n        with:\n          mode: command\n"})
+	if found := setupcheck.Problems(dir, c, filepath.Join(dir, ".github/workflows/merge-queue.yml")); len(found) != 0 {
+		t.Fatalf("with a dashboard workflow, problems = %v", found)
+	}
+}
+
+func TestAnIssuesTriggerIsReadFromTheOnBlockOnly(t *testing.T) {
+	t.Parallel()
+	mode := "\njobs:\n  a:\n    steps:\n      - with:\n          mode: command\n"
+	for text, acts := range map[string]bool{
+		"on:\n  issues:\n    types: [edited]" + mode:                      true,
+		"on:\n  issues:\n    types: [opened]" + mode:                      false,
+		"on:\n  issues:" + mode:                                           true,
+		"on:\n  issues: {}" + mode:                                        true,
+		"on: [issues, issue_comment]" + mode:                              true,
+		"on: issue_comment" + mode:                                        false,
+		"on:\n  issue_comment:\npermissions:\n  issues: write" + mode:     false,
+		"on:\n  issues:\n    types: [edited]\njobs:\n  a:\n    steps: []": false,
+	} {
+		if got := setupcheck.ActsOnDashboardEdits(text); got != acts {
+			t.Errorf("%q: acts = %v, want %v", text, got, acts)
+		}
+	}
+}

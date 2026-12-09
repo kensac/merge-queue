@@ -1,0 +1,20 @@
+<!-- merge-queue-dashboard -->
+<sub>Updated 2026-01-14 12:00 UTC. The queue keeps this issue up to date: tick a box below to act on it.</sub>
+
+![queue: open](https://img.shields.io/badge/queue-open-2ea44f) ![waiting: 0](https://img.shields.io/badge/waiting-0-informational) ![testing: 0 batches](https://img.shields.io/badge/testing-0%20batches-informational) ![landed this week: 0](https://img.shields.io/badge/landed%20this%20week-0-2ea44f) ![median wait: -](https://img.shields.io/badge/median%20wait----informational)
+
+### Controls
+
+- [ ] Reconcile now <!-- mq:action=reconcile -->
+- [ ] Freeze the queue: keep testing, land nothing <!-- mq:action=freeze -->
+
+### Testing now
+
+No batch is testing.
+
+### Queue
+
+Nothing waits for a batch.
+
+---
+<sub>Queue a pull request with the `ready-to-merge` label (`ready-to-merge:hotfix` puts it first) or `/queue` in a comment. Tick a box above and the queue acts on it within a minute, then unticks it; only people who can write to the repository can tick boxes that act. Do not edit the rest: the queue rewrites this issue.</sub>

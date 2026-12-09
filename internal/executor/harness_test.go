@@ -37,6 +37,8 @@ type world struct {
 	assumeLabelled map[domain.PullRequestNumber]bool
 	// notifier is the executor's [notify], when a test sets one.
 	notifier executor.Notifier
+	// dispatched: the last tick of the dashboard dispatched a reconcile.
+	dispatched bool
 }
 
 const ci = "check"

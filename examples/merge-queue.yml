@@ -13,6 +13,10 @@ on:
     types: [labeled, unlabeled, synchronize, closed, converted_to_draft, ready_for_review, edited]
   issue_comment:
     types: [created]
+  # A box ticked on the dashboard issue ([dashboard] issue). Edits of any
+  # other issue are filtered out by the command job's if:, before a runner.
+  issues:
+    types: [edited]
   # A batch's checks finishing is what lets it land; a pull request's own CI
   # finishing is what makes a queued entry ready. Name the workflows that
   # produce the required checks, as in [checks] workflows.
@@ -47,10 +51,15 @@ jobs:
     # the others, and the comment's intent is only in its event until it is
     # a label. Labels need no serialising. The change then dispatches a
     # reconcile, since a label the workflow token sets starts no workflow.
-    # Comments on issues count too: `/queue freeze` works on any issue.
+    # Comments on issues count too: `/queue freeze` works on any issue. So
+    # does a box ticked on the dashboard issue, which is an edit of it.
     if: >-
-      github.event_name == 'issue_comment' &&
-      startsWith(github.event.comment.body, '/queue')
+      (github.event_name == 'issue_comment' &&
+        startsWith(github.event.comment.body, '/queue')) ||
+      (github.event_name == 'issues' &&
+        contains(github.event.issue.labels.*.name, 'merge-queue:dashboard') &&
+        contains(github.event.issue.body, '- [x]') &&
+        contains(github.event.issue.body, 'mq:action='))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
