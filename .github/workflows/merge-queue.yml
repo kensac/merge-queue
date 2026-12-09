@@ -72,7 +72,7 @@ jobs:
           # Only the configuration is read.
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: .github
-      - uses: kensac/merge-queue@89801ab8fd72e500096ad5436bd7b75ef194bc69 # v2.0.0-rc.1
+      - uses: kensac/merge-queue@655c9f727f509204ccbaaa84d9f49322d0af3ee8 # v2.0.1
         with:
           mode: command
 
@@ -114,7 +114,7 @@ jobs:
           # token only opens their pull requests and cannot write contents.
           token: ${{ github.token }}
       # Pin by commit, with the release in a comment.
-      - uses: kensac/merge-queue@89801ab8fd72e500096ad5436bd7b75ef194bc69 # v2.0.0-rc.1
+      - uses: kensac/merge-queue@655c9f727f509204ccbaaa84d9f49322d0af3ee8 # v2.0.1
         with:
           pull-request-token: ${{ secrets.MERGE_QUEUE_TOKEN }}
           dry-run: ${{ inputs.dry_run || false }}
