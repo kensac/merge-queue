@@ -43,7 +43,8 @@ const usage = `usage: merge-queue <action> [flags]
 actions:
   run          reconcile once
   event        reconcile for an Actions event
-  command      apply the /queue command in an issue_comment event
+  command      apply the /queue command in an issue_comment event, or the
+               boxes ticked on the dashboard issue in an issues event
   check-setup  check the calling repository's wiring
   version      print the version
 
@@ -56,6 +57,9 @@ type options struct {
 	config         string
 	assumeLabelled string
 	watchMinutes   float64
+	// reconcileWorkflow is the workflow a command dispatches; "" is the
+	// calling one.
+	reconcileWorkflow string
 }
 
 func parse(args []string, stderr io.Writer) (options, error) {
@@ -66,6 +70,8 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	flags.StringVar(&o.config, "config", config.DefaultPath, "the configuration, relative to the checkout")
 	flags.StringVar(&o.assumeLabelled, "assume-labelled", "",
 		"with --dry-run: plan as if these pull requests (N,N) carried the queue label")
+	flags.StringVar(&o.reconcileWorkflow, "reconcile-workflow", "",
+		"with command: the workflow file to dispatch to reconcile (default: the calling workflow)")
 	flags.Float64Var(&o.watchMinutes, "watch-minutes", 0,
 		"keep reconciling while a batch is in flight, for up to this long")
 	flags.Usage = func() {
@@ -131,7 +137,11 @@ func Main(ctx context.Context, args []string, env Env) int {
 	}
 	eventName := env.Getenv("GITHUB_EVENT_NAME")
 	if o.action == "command" {
-		return command(ctx, built, env, eventName)
+		workflow := o.reconcileWorkflow
+		if workflow == "" {
+			workflow = workflowName(env)
+		}
+		return command(ctx, built, env, eventName, workflow)
 	}
 	if o.action == "event" && eventName == "issue_comment" {
 		slog.Warn("comment commands are applied by `command` in a job outside the queue's " +
@@ -203,9 +213,9 @@ func summaryWriter(env Env) (io.Writer, func()) {
 	return file, func() { _ = file.Close() }
 }
 
-func command(ctx context.Context, built *built, env Env, eventName string) int {
-	if eventName != "issue_comment" {
-		slog.Error("command handles issue_comment events", "event", eventName)
+func command(ctx context.Context, built *built, env Env, eventName, workflow string) int {
+	if eventName != "issue_comment" && eventName != "issues" {
+		slog.Error("command handles issue_comment and issues events", "event", eventName)
 		return 1
 	}
 	data, err := os.ReadFile(env.Getenv("GITHUB_EVENT_PATH"))
@@ -213,12 +223,24 @@ func command(ctx context.Context, built *built, env Env, eventName string) int {
 		slog.Error("reading the event", "error", err)
 		return 1
 	}
+	if eventName == "issues" {
+		var event executor.IssueEvent
+		if err := json.Unmarshal(data, &event); err != nil {
+			slog.Error("reading the event", "error", err)
+			return 1
+		}
+		if err := built.executor.ApplyDashboardEdit(ctx, event, workflow); err != nil {
+			slog.Error("acting on the dashboard", "error", err)
+			return 1
+		}
+		return 0
+	}
 	var event executor.CommentEvent
 	if err := json.Unmarshal(data, &event); err != nil {
 		slog.Error("reading the event", "error", err)
 		return 1
 	}
-	err = built.executor.ApplyCommentCommand(ctx, event, built.config.CommandAssociations, workflowName(env))
+	err = built.executor.ApplyCommentCommand(ctx, event, built.config.CommandAssociations, workflow)
 	if err != nil {
 		slog.Error("applying the command", "error", err)
 		return 1

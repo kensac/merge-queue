@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 )
 
 // Planner decides reconciles. It is pure: everything it knows comes from the
@@ -417,7 +416,7 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 			delete(r.state.Entries, number)
 			r.rememberLanded(number, head)
 			r.remember(Exit{PullRequest: number, Kind: ExitLanded, QueuedAt: entry.QueuedAt,
-				Batch: batch.ID, BatchSize: len(batch.Entries)})
+				Batch: batch.ID, BatchSize: len(batch.Entries), TestedSince: batch.CreatedAt})
 		}
 		landed := LandedComment(batch, number, repository)
 		if r.settings.landingStyle() == MergeLanding {
@@ -601,24 +600,6 @@ func (r *Reconciliation) startSecondStages() {
 		for _, workflow := range r.settings.SecondStageWorkflows {
 			r.act(DispatchWorkflow{Workflow: workflow, Ref: batch.Branch})
 		}
-	}
-}
-
-// writeDashboard rewrites the dashboard issue when its text changed.
-func (r *Reconciliation) writeDashboard() {
-	if !r.settings.Dashboard {
-		return
-	}
-	now, err := time.Parse(time.RFC3339, r.snapshot.Now)
-	if err != nil {
-		return
-	}
-	body := Dashboard(r.state, r.snapshot, r.ordering, now)
-	// The time it was written alone does not make it worth rewriting.
-	_, rest, _ := strings.Cut(body, "\n\n")
-	if digest := StatusDigest(rest); digest != r.state.DashboardDigest {
-		r.state.DashboardDigest = digest
-		r.act(WriteDashboard{Label: r.settings.DashboardLabel, Body: body})
 	}
 }
 

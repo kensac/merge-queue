@@ -1,0 +1,36 @@
+<!-- merge-queue-dashboard -->
+<sub>Updated 2026-01-14 12:00 UTC. The queue keeps this issue up to date: tick a box below to act on it.</sub>
+
+![queue: open](https://img.shields.io/badge/queue-open-2ea44f) ![waiting: 2](https://img.shields.io/badge/waiting-2-informational) ![testing: 1 batch](https://img.shields.io/badge/testing-1%20batch-informational) ![landed this week: 0](https://img.shields.io/badge/landed%20this%20week-0-2ea44f) ![median wait: -](https://img.shields.io/badge/median%20wait----informational)
+
+### Controls
+
+- [ ] Reconcile now <!-- mq:action=reconcile -->
+- [ ] Freeze the queue: keep testing, land nothing <!-- mq:action=freeze -->
+
+### Testing now
+
+| Batch | Pull requests | Checks | Elapsed | ETA |
+|---|---|---|---|---|
+| [**4**](https://github.com/o/r/pull/104) | [#1](https://github.com/o/r/pull/1)<br><sub>lane web</sub> | **2/3**<br>[✅ build](https://github.com/o/r/actions/runs/7/job/0)<br>[✅ lint](https://github.com/o/r/actions/runs/7/job/1)<br>⏳ test | 6m | - |
+
+### Queue
+
+| # | Pull request | Lane | Priority | Stacked on | Waiting |
+|--:|---|---|---|---|--:|
+| 2 | [#2](https://github.com/o/r/pull/2) Change 2<br><sub>@alice</sub> | api | high |  | 50m |
+| 3 | [#3](https://github.com/o/r/pull/3) Change 3<br><sub>@alice</sub> | api | normal | [#2](https://github.com/o/r/pull/2) | 10m |
+
+<details><summary>Act on a queued pull request</summary>
+
+- [ ] Remove #1 (Change 1) from the queue <!-- mq:action=dequeue pr=1 -->
+- [ ] Make #1 (Change 1) a hotfix <!-- mq:action=hotfix pr=1 -->
+- [ ] Remove #2 (Change 2) from the queue <!-- mq:action=dequeue pr=2 -->
+- [ ] Make #2 (Change 2) a hotfix <!-- mq:action=hotfix pr=2 -->
+- [ ] Remove #3 (Change 3) from the queue <!-- mq:action=dequeue pr=3 -->
+- [ ] Make #3 (Change 3) a hotfix <!-- mq:action=hotfix pr=3 -->
+
+</details>
+
+---
+<sub>Queue a pull request with the `ready-to-merge` label (`ready-to-merge:hotfix` puts it first) or `/queue` in a comment. Tick a box above and the queue acts on it within a minute, then unticks it; only people who can write to the repository can tick boxes that act. Do not edit the rest: the queue rewrites this issue.</sub>

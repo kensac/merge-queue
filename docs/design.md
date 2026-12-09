@@ -236,8 +236,20 @@ race for the state tells no one; best effort, so a failure is a warning.
 at most 500): landed (with the batch and its size), evicted (with the
 reason) or withdrawn, with when each was queued and left. Analytics sum up
 a week of it with the flakes; they go in every job summary and, with
-`[dashboard] issue`, in the dashboard issue, which the queue rewrites only
-when its text, apart from the time, changed.
+`[dashboard] issue`, in the dashboard issue. The queue rewrites it at once
+when anything but its times changed, and at most every five minutes when
+only those did (elapsed, waiting, ETAs), so a watched batch does not edit
+the issue every reconcile.
+
+**Dashboard boxes.** Each box carries a hidden marker,
+`<!-- mq:action=requeue pr=9 -->`. Ticking one is an edit of the issue, an
+`issues` event the command job handles outside the concurrency group, like a
+`/queue` comment: the editor's permission must be write, maintain or admin
+(an edit has no author association), each box becomes the label change its
+comment command would make (freeze labels the dashboard issue; unfreeze
+takes the label off every freezing issue), and a reconcile is dispatched.
+The body is then read again and written with every box unticked, whoever
+ticked them; edits the workflow token makes start no workflow.
 
 ### What a reconcile works with
 

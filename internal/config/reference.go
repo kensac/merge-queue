@@ -60,7 +60,7 @@ var Reference = []Key{
 	{"lanes", "paths", "none", "Lanes by glob, like `{ web = [\"web/**\"] }`. A batch only holds one lane's pull requests.", false},
 	{"lanes", "command", "none", "A command, run with `sh` in the base's checkout, reading the changed files on standard input and printing the lanes. Not with `paths`.", false},
 
-	{"dashboard", "issue", "false", "Keep an issue up to date with the queue, the batches testing and a week's analytics.", false},
+	{"dashboard", "issue", "false", "Keep an issue up to date with the queue, the batches testing, what landed and was evicted, and charts, with boxes to tick that act on the queue (the trigger they need: README).", false},
 	{"dashboard", "label", `"merge-queue:dashboard"`, "The dashboard issue's label.", false},
 
 	{"notify", "slack", "none", "The environment variable holding a Slack incoming-webhook URL.", false},

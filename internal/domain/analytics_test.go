@@ -32,21 +32,3 @@ func TestAnalyticsSumUpTheWindow(t *testing.T) {
 	}
 	golden(t, "analytics", a.Markdown())
 }
-
-func TestTheDashboardShowsTheQueueAndItsAnalytics(t *testing.T) {
-	t.Parallel()
-	state := history()
-	state.Entries[8] = &domain.Entry{PullRequest: 8, QueuedAt: "2026-01-01T02:00:00Z"}
-	state.Batches = []*domain.Batch{{ID: 3, Entries: []domain.PullRequestNumber{8}, Branch: "merge-queue/batch-3",
-		Why: "the only ready entry"}}
-	snapshot := &domain.Snapshot{
-		PullRequests: map[domain.PullRequestNumber]*domain.PullRequest{7: {Number: 7, Title: "Add a thing"}},
-		BatchVerdicts: map[domain.BatchID]domain.Verdict{3: {
-			Outcome: domain.Pending, Pending: []domain.CheckName{"ci"},
-			Links: map[domain.CheckName]string{"ci": "https://github.com/o/r/actions/runs/1"},
-		}},
-		Freezes: []domain.Freeze{{Issue: 40, Title: "Release"}},
-	}
-	golden(t, "dashboard", domain.Dashboard(state, snapshot, domain.PriorityThenFIFO{},
-		time.Date(2026, 1, 1, 3, 0, 0, 0, time.UTC)))
-}

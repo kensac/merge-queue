@@ -721,7 +721,7 @@ func TestTheDashboardIssueFollowsTheQueue(t *testing.T) {
 		}
 		return found
 	}
-	if body := dashboard().Body; !strings.Contains(body, "- Batch 1: #1, #2, starting checks (both ready entries)") {
+	if body := dashboard().Body; !strings.Contains(body, "[#1](https://github.com/o/r/pull/1), [#2](https://github.com/o/r/pull/2) | starting |") {
 		t.Fatalf("dashboard:\n%s", body)
 	}
 	w.reconcileOK()
@@ -734,7 +734,8 @@ func TestTheDashboardIssueFollowsTheQueue(t *testing.T) {
 	}
 	w.ci()
 	w.settle(3)
-	if body := dashboard().Body; !strings.Contains(body, "Nothing waits for a batch.") || !strings.Contains(body, "| 0 | 0 | 2 | 0 | 0 | 1 | 2.0 |") {
+	if body := dashboard().Body; !strings.Contains(body, "Nothing waits for a batch.") || !strings.Contains(body, "| 0 | 0 | 2 | 0 | 0 | 1 | 2.0 |") ||
+		!strings.Contains(body, "<summary><b>Recently landed</b> (2)</summary>") {
 		t.Fatalf("dashboard after landing:\n%s", body)
 	}
 }

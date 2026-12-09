@@ -78,8 +78,19 @@ has every key.
   ones passed.
 - **Freezes:** `/queue freeze` on any issue stops landing (testing goes on)
   until `/queue unfreeze` there or the issue is closed.
-- **Analytics:** every job summary sums up the last week; a dashboard issue
-  can show the queue and the same numbers.
+- **Analytics:** every job summary sums up the last week.
+- **Dashboard:** with `[dashboard] issue = true`, one issue shows the queue
+  at a glance: badges for its state, the batches testing with each check
+  and an ETA, the queue, what landed, what was evicted, flaky checks and two
+  weeks of charts. Its boxes act: reconcile now, freeze or unfreeze, and
+  remove, hotfix or requeue a pull request. Ticking one is an edit of the
+  issue, so the workflow needs `issues: types: [edited]` and its command job
+  must accept the event (see examples/merge-queue.yml); `check-setup` says
+  so when it is missing. Only people who can write to the repository are
+  obeyed, and every box is unticked once acted on. Where an Actions policy
+  limits the queue's workflow's events, a workflow of its own can run the
+  action with `mode: command` on `issues` and `reconcile-workflow:` set to
+  the queue's workflow file.
 - **Notifications:** Slack, Discord, ntfy, or a webhook taking signed JSON.
 - **No branch protection:** list the required checks yourself (see
   [Without branch protection](#without-branch-protection)).

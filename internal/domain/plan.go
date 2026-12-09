@@ -25,6 +25,8 @@ type Snapshot struct {
 	// OpenBatchPullRequests names the batch branches that have an open
 	// batch pull request.
 	OpenBatchPullRequests map[BranchName]bool
+	// BatchPullRequests numbers those pull requests, for links.
+	BatchPullRequests map[BranchName]PullRequestNumber
 	// BatchBranches is every branch named like a batch branch.
 	BatchBranches []BranchName
 	// MissingLabels are the queue's labels the repository does not have.

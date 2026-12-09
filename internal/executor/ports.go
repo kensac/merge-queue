@@ -30,11 +30,18 @@ type GitHub interface {
 	// Contains reports whether descendant contains ancestor.
 	Contains(ctx context.Context, ancestor, descendant domain.CommitSHA) (bool, error)
 	ChecksOn(ctx context.Context, commit domain.CommitSHA) ([]domain.Check, error)
-	HasOpenPullRequestFrom(ctx context.Context, branch domain.BranchName) (bool, error)
+	// OpenPullRequestFrom is the open pull request from branch; 0 if none.
+	OpenPullRequestFrom(ctx context.Context, branch domain.BranchName) (domain.PullRequestNumber, error)
 	HasOpenPullRequestInto(ctx context.Context, branch domain.BranchName) (bool, error)
 	BatchBranches(ctx context.Context) ([]domain.BranchName, error)
 	// Freezes are the open issues and pull requests carrying the label.
 	Freezes(ctx context.Context, label domain.LabelName) ([]domain.Freeze, error)
+	// Permission is a user's permission on the repository: admin, maintain,
+	// write, triage, read or none.
+	Permission(ctx context.Context, user string) (string, error)
+	// IssueBody and SetIssueBody read and write an issue's body.
+	IssueBody(ctx context.Context, issue domain.PullRequestNumber) (string, error)
+	SetIssueBody(ctx context.Context, issue domain.PullRequestNumber, body string) error
 	MissingLabels(ctx context.Context, labels []domain.LabelName) ([]domain.LabelName, error)
 	// Capacity is how many batches may test at once, and why.
 	Capacity(ctx context.Context) (int, string, error)

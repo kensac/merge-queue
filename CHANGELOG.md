@@ -7,6 +7,24 @@ top and become the release's notes.
 
 ## Unreleased
 
+- The dashboard issue is rebuilt: badges for the queue's state, depth,
+  landings this week and median wait; batches testing as a table with each
+  required check's state and run, how many passed, elapsed time and an ETA
+  from recent batches; the queue as a table with lane, priority, stack
+  parent and wait; the last ten landings with time in the queue; evicted
+  pull requests; flaky checks; and 14-day charts of landings and median
+  wait. Long sections fold away.
+- The dashboard's boxes act: reconcile now, freeze or unfreeze the queue,
+  and remove, hotfix or requeue a pull request. This needs an
+  `issues: types: [edited]` trigger and the command job's `if:` to accept
+  it (see examples/merge-queue.yml); `check-setup` reports a dashboard
+  without it. Only editors with write, maintain or admin permission are
+  obeyed; every box is unticked afterwards.
+- New `reconcile-workflow` action input (`--reconcile-workflow`): the
+  workflow a command dispatches, for a dashboard workflow of its own.
+- The dashboard is rewritten at once when its content changes, and at most
+  every five minutes when only its times do.
+
 ## v2.0.1 (2026-12-07)
 
 Install with `go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.0.1`;

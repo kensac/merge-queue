@@ -118,6 +118,9 @@ type Fake struct {
 	Comments     []*Comment
 	Labels       map[string]bool
 	Reactions    []string
+	// Permissions are collaborators' permissions on the repository, by login;
+	// anyone else is not a collaborator.
+	Permissions map[string]string
 	// Dispatches lists the workflows dispatched, as "file@ref".
 	Dispatches []string
 	// Reruns lists the workflow runs whose failed jobs were rerun.
@@ -162,6 +165,7 @@ func New(t testing.TB, bare string) *Fake {
 		t:                  t,
 		Bare:               bare,
 		PullRequests:       map[int]*PullRequest{},
+		Permissions:        map[string]string{},
 		Checks:             map[string][]*CheckRun{},
 		Statuses:           map[string][]*Status{},
 		Labels:             map[string]bool{},
@@ -493,6 +497,8 @@ var routes = []route{
 	r("GET", `/issues`, (*Fake).listIssues),
 	r("POST", `/issues`, (*Fake).createIssue),
 	r("PATCH", `/issues/(\d+)`, (*Fake).updateIssue),
+	r("GET", `/issues/(\d+)`, (*Fake).getIssue),
+	r("GET", `/collaborators/([^/]+)/permission`, (*Fake).getPermission),
 	r("POST", `/issues/(\d+)/comments`, (*Fake).createComment),
 	r("PATCH", `/issues/comments/(\d+)`, (*Fake).editComment),
 	r("POST", `/issues/comments/(\d+)/reactions`, (*Fake).react),
@@ -964,6 +970,26 @@ func (f *Fake) createIssue(_ []string, _ url.Values, body []byte) answer {
 	f.PullRequests[number] = &PullRequest{Number: number, State: "OPEN", Title: request.Title, Body: request.Body,
 		Labels: request.Labels, Issue: true}
 	return created(map[string]any{"number": number})
+}
+
+func (f *Fake) getIssue(match []string, _ url.Values, _ []byte) answer {
+	issue := f.PullRequests[atoi(match[1])]
+	if issue == nil {
+		return fail(404)
+	}
+	return ok(map[string]any{"number": issue.Number, "body": issue.Body})
+}
+
+func (f *Fake) getPermission(match []string, _ url.Values, _ []byte) answer {
+	permission, found := f.Permissions[match[1]]
+	if !found {
+		return fail(404)
+	}
+	role := permission
+	if permission == "maintain" {
+		permission = "write"
+	}
+	return ok(map[string]any{"permission": permission, "role_name": role})
 }
 
 func (f *Fake) updateIssue(match []string, _ url.Values, body []byte) answer {
