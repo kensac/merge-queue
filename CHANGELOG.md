@@ -7,6 +7,14 @@ top and become the release's notes.
 
 ## Unreleased
 
+## v2.2.0 (2026-12-10)
+
+Install with `go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.2.0`,
+or pin the action by this release's commit. Nothing to change to upgrade:
+`[batching] own_checks` defaults to `"await"`, as before. With
+`"supersede"`, the workflow token needs `actions: write` to cancel runs, as
+the example workflow already grants.
+
 ### Added
 
 - `[batching] own_checks`: `"concurrent"` batches a pull request without
