@@ -30,6 +30,9 @@ type Settings struct {
 	// has waited this long, so more entries share one CI run ([batching]
 	// wait). A hotfix is never held.
 	BatchWait time.Duration
+	// OwnChecks is what a pull request's own checks have to do with its
+	// entry being batched ([batching] own_checks); OwnChecksAwait when unset.
+	OwnChecks OwnChecksPolicy
 	// AdaptiveBatchSize halves the batch size bound after a failed batch
 	// and grows it by one after each landing ([batching] adaptive).
 	AdaptiveBatchSize bool
@@ -76,6 +79,30 @@ type Settings struct {
 	// workflows itself, so nothing is dispatched after a landing.
 	LandingStartsWorkflows bool
 }
+
+// OwnChecksPolicy is what a pull request's own checks have to do with its
+// entry being batched.
+type OwnChecksPolicy string
+
+const (
+	// OwnChecksAwait makes an entry ready once its own checks passed.
+	OwnChecksAwait OwnChecksPolicy = "await"
+	// OwnChecksConcurrent makes an entry ready unless its own checks failed,
+	// so its batch tests alongside them. They still evict it if they fail.
+	OwnChecksConcurrent OwnChecksPolicy = "concurrent"
+	// OwnChecksSupersede is OwnChecksConcurrent, and once the entry is in a
+	// batch its own checks' workflow runs still going on its queued head are
+	// cancelled: the batch tests what would land, and they would only hold
+	// the runners its CI waits for.
+	OwnChecksSupersede OwnChecksPolicy = "supersede"
+)
+
+// OwnChecksPolicies are the valid values of [batching] own_checks.
+var OwnChecksPolicies = []OwnChecksPolicy{OwnChecksAwait, OwnChecksConcurrent, OwnChecksSupersede}
+
+// awaitsOwnChecks: an entry waits for its own checks to pass before it is
+// batched.
+func (s Settings) awaitsOwnChecks() bool { return s.OwnChecks == "" || s.OwnChecks == OwnChecksAwait }
 
 // landingStyle is the configured landing style, squash when unset.
 func (s Settings) landingStyle() LandingStyle {

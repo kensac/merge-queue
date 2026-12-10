@@ -70,6 +70,7 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"type":                 {checksSection + "[queue]\nbase = 1\n", "[queue] base must be a string"},
 		"list type":            {"[checks]\nworkflows = \"ci.yml\"\n", "must be a list of strings"},
 		"bool":                 {checksSection + "[queue]\nhotfix_preempts = \"yes\"\n", "true or false"},
+		"own checks":           {checksSection + "[batching]\nown_checks = \"skip\"\n", "[batching] own_checks: \"skip\" is not one of"},
 		"toml":                 {"[checks\n", "not valid TOML"},
 		"state branch":         {checksSection + "[queue]\nstate_branch = \"merge-queue/batch-state\"\n", "batch branch"},
 		"not a table":          {"queue = 1\n" + checksSection, "[queue] must be a table"},
@@ -128,6 +129,7 @@ landing = "merge"
 wait = "3m"
 wait_reason = "CI takes 20 minutes; three more minutes often doubles a batch"
 adaptive = true
+own_checks = "supersede"
 isolate_label = "merge-queue:isolate"
 isolate_paths = ["db/migrations/**"]
 `)
@@ -135,6 +137,7 @@ isolate_paths = ["db/migrations/**"]
 		t.Fatal(err)
 	}
 	if c.LandingStyle != domain.MergeLanding || c.BatchWait != 3*time.Minute || !c.AdaptiveBatchSize ||
+		c.OwnChecks != domain.OwnChecksSupersede ||
 		c.IsolateLabel != "merge-queue:isolate" || !slices.Equal(c.IsolatePaths, []string{"db/migrations/**"}) {
 		t.Fatalf("settings = %+v", c.Settings)
 	}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 
@@ -52,6 +53,10 @@ type Repository struct {
 	PullRequestClient *Client
 	Settings          RepositorySettings
 }
+
+// RateLimit is the rate limit GitHub last reported to the client making
+// every request but one.
+func (r *Repository) RateLimit() (remaining, limit int) { return r.Client.RateLimit() }
 
 // Repository implements the port.
 func (r *Repository) Repository() string { return r.Client.Repository }
@@ -925,6 +930,52 @@ func (r *Repository) RerunFailedJobs(ctx context.Context, workflowRun domain.Wor
 		return nil
 	}
 	return err
+}
+
+// CancelOwnChecks implements the port: it cancels the pull request's
+// workflow runs of the check workflows on its head that have not finished.
+// One that finished meanwhile is refused with 409, and left as it is.
+func (r *Repository) CancelOwnChecks(ctx context.Context, entry domain.PullRequestNumber, head domain.CommitSHA) error {
+	var going []int64
+	err := Paginate(ctx, r.Client, r.path("/actions/runs?event=pull_request&head_sha="+url.QueryEscape(string(head))),
+		"workflow_runs", func(run struct {
+			ID           int64  `json:"id"`
+			Path         string `json:"path"`
+			Status       string `json:"status"`
+			PullRequests []struct {
+				Number int `json:"number"`
+			} `json:"pull_requests"`
+		},
+		) error {
+			workflow := path.Base(strings.SplitN(run.Path, "@", 2)[0])
+			if run.Status == "completed" || !slices.Contains(r.Settings.CheckWorkflows, workflow) {
+				return nil
+			}
+			// A run listing no pull request is one GitHub could not tie to
+			// it (a fork's); the head is the entry's either way.
+			ours := len(run.PullRequests) == 0
+			for _, pullRequest := range run.PullRequests {
+				ours = ours || domain.PullRequestNumber(pullRequest.Number) == entry
+			}
+			if !ours {
+				return nil
+			}
+			going = append(going, run.ID)
+			return nil
+		})
+	if err != nil {
+		return fmt.Errorf("listing %s's workflow runs on %s: %w", entry, head.Short(), err)
+	}
+	for _, id := range going {
+		err := r.Client.Post(ctx, r.path(fmt.Sprintf("/actions/runs/%d/cancel", id)), map[string]any{}, nil)
+		if StatusOf(err) == 409 {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("cancelling workflow run %d: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // DispatchWorkflow implements the port.

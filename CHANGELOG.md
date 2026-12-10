@@ -7,6 +7,25 @@ top and become the release's notes.
 
 ## Unreleased
 
+### Added
+
+- `[batching] own_checks`: `"concurrent"` batches a pull request without
+  waiting for its own checks to pass (they still evict it if they fail), and
+  `"supersede"` also cancels its own runs of `[checks] workflows` once it is
+  batched, so a pull request labelled right after a push costs one CI run
+  before it lands, not two in a row. The default, `"await"`, is as before.
+  An entry whose own checks were superseded records it in the state
+  (`own_checks_superseded`), and their result no longer evicts it.
+
+### Changed
+
+- The watch polls the first batch's checks every 5 seconds instead of 30,
+  asking by ETag so that unchanged answers cost nothing against the rate
+  limit (every 30 seconds again with under a quarter of it left): a batch
+  lands within seconds of its last check.
+- A reconcile reads its snapshot's independent parts at once, taking about
+  a second instead of three or four before it lands or builds anything.
+
 ## v2.1.0 (2026-12-09)
 
 Install with `go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.1.0`,

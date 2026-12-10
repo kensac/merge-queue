@@ -758,3 +758,64 @@ func TestWithoutProtectionTheListedChecksDecide(t *testing.T) {
 	}
 	w.expectComment(2, "failed again when tested on its own")
 }
+
+// Labelled the moment it is pushed, a pull request's own CI is still running.
+// With own_checks = "supersede" it is batched at once, its own CI is
+// cancelled to free the runners for the batch's, and it lands on the batch's
+// verdict alone, whatever its cancelled own CI reports afterwards; a broken
+// one is found by the batch and evicted.
+func TestSupersededOwnChecksDoNotHoldAPullRequestBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[batching]\nown_checks = \"supersede\"\n")
+	for n, content := range map[int]map[string]string{1: file("f1.txt"), 2: {"f2.txt": Broken}} {
+		head := w.remote.PullRequest(n, w.gh.Ref("main"), content)
+		w.gh.SetCheck(head, ci, "pending")
+		w.gh.AddPullRequest(&fakegithub.PullRequest{Number: n, Head: head, Labels: []string{label}})
+	}
+	w.reconcileOK()
+	if batches := w.state().Batches; len(batches) != 1 || len(batches[0].Entries) != 2 {
+		t.Fatalf("batches = %+v, want one of both pull requests", batches)
+	}
+	if len(w.gh.Cancelled) != 2 {
+		t.Fatalf("cancelled workflow runs = %v, want each pull request's own", w.gh.Cancelled)
+	}
+	for _, n := range []int{1, 2} {
+		checks := w.gh.Checks[w.gh.PullRequests[n].Head]
+		if got := checks[len(checks)-1].Conclusion; got != "cancelled" {
+			t.Fatalf("#%d's own check is %s, want cancelled", n, got)
+		}
+		// An `if: always()` job still runs in a cancelled workflow run, and
+		// fails on the jobs cancelled before it: superseded, it says nothing.
+		w.gh.SetCheck(w.gh.PullRequests[n].Head, ci, "failure")
+	}
+	w.ci()
+	w.settle(6)
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("landed = %v", got)
+	}
+	w.expectComment(2, "removed from the queue: "+string(domain.EvictedFailedAlone))
+}
+
+// With own_checks = "concurrent" the own checks run on beside the batch, and
+// one that fails takes its pull request out and abandons the batch.
+func TestConcurrentOwnChecksThatFailEvictTheirBatchedEntry(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[batching]\nown_checks = \"concurrent\"\n")
+	head := w.remote.PullRequest(1, w.gh.Ref("main"), file("f1.txt"))
+	w.gh.SetCheck(head, ci, "pending")
+	w.gh.AddPullRequest(&fakegithub.PullRequest{Number: 1, Head: head, Labels: []string{label}})
+	w.reconcileOK()
+	if batches := w.state().Batches; len(batches) != 1 {
+		t.Fatalf("batches = %+v, want #1 batched", batches)
+	}
+	if len(w.gh.Cancelled) != 0 {
+		t.Fatalf("cancelled %v; concurrent own checks run on", w.gh.Cancelled)
+	}
+	w.gh.Complete(head, ci, "failure")
+	w.reconcileOK()
+	w.invariants()
+	if state := w.state(); len(state.Entries) != 0 || len(state.Batches) != 0 {
+		t.Fatalf("state = %+v, want #1 evicted and its batch abandoned", state)
+	}
+	w.expectComment(1, "removed from the queue: "+string(domain.EvictedOwnChecksFailed))
+}

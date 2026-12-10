@@ -145,6 +145,13 @@ type (
 		Attempt     int
 		WorkflowRun WorkflowRunID
 	}
+	// CancelOwnChecks cancels the workflow runs of the check workflows
+	// still going on a batched entry's queued head, for its pull request
+	// ([batching] own_checks = "supersede").
+	CancelOwnChecks struct {
+		Entry PullRequestNumber
+		Head  CommitSHA
+	}
 	// DispatchWorkflow starts a workflow on a branch.
 	DispatchWorkflow struct {
 		Workflow string
@@ -214,6 +221,11 @@ func (a DisableAutoMerge) Describe() string { return "turn off auto-merge on " +
 // Describe implements Action.
 func (a RerunFailedJobs) Describe() string {
 	return fmt.Sprintf("rerun workflow run %d for batch %d (attempt %d)", a.WorkflowRun, a.Batch, a.Attempt)
+}
+
+// Describe implements Action.
+func (a CancelOwnChecks) Describe() string {
+	return fmt.Sprintf("cancel %s's own checks on %s: its batch tests what would land", a.Entry, a.Head.Short())
 }
 
 // Describe implements Action.

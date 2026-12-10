@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -61,7 +63,56 @@ type Client struct {
 	// Sleep waits between attempts; tests replace it.
 	Sleep func(time.Duration)
 	// Calls counts requests made, for the reconcile's summary.
-	Calls int
+	Calls atomic.Int64
+
+	// cached keeps each GET's last answer by its ETag. Asking again with
+	// If-None-Match costs nothing against the rate limit when GitHub answers
+	// 304, which is what lets the watch poll every few seconds.
+	mu     sync.Mutex
+	cached map[string]cachedAnswer
+	// remaining and limit are the rate limit GitHub last reported.
+	remaining, limit int
+}
+
+type cachedAnswer struct {
+	etag    string
+	headers http.Header
+	body    []byte
+}
+
+// RateLimit is the primary rate limit GitHub last reported: requests left
+// and the hourly limit, both 0 before any answer said.
+func (c *Client) RateLimit() (remaining, limit int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.remaining, c.limit
+}
+
+func (c *Client) noteRateLimit(headers http.Header) {
+	remaining, err1 := strconv.Atoi(headers.Get("X-RateLimit-Remaining"))
+	limit, err2 := strconv.Atoi(headers.Get("X-RateLimit-Limit"))
+	if err1 != nil || err2 != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.remaining, c.limit = remaining, limit
+}
+
+func (c *Client) cachedFor(target string) (cachedAnswer, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	answer, ok := c.cached[target]
+	return answer, ok
+}
+
+func (c *Client) cache(target string, answer cachedAnswer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cached == nil {
+		c.cached = map[string]cachedAnswer{}
+	}
+	c.cached[target] = answer
 }
 
 // New is a client for one repository.
@@ -115,7 +166,13 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 		if payload != nil {
 			request.Header.Set("Content-Type", "application/json")
 		}
-		c.Calls++
+		cached, haveCached := cachedAnswer{}, false
+		if method == http.MethodGet {
+			if cached, haveCached = c.cachedFor(target); haveCached {
+				request.Header.Set("If-None-Match", cached.etag)
+			}
+		}
+		c.Calls.Add(1)
 		response, err := c.HTTP.Do(request)
 		if err != nil {
 			if attempt < c.Attempts && ctx.Err() == nil {
@@ -130,7 +187,14 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: reading the response: %w", method, path, err)
 		}
-		if response.StatusCode >= 300 {
+		c.noteRateLimit(response.Header)
+		notModified := response.StatusCode == http.StatusNotModified && haveCached
+		if notModified {
+			raw, response.Header = cached.body, cached.headers
+		} else if etag := response.Header.Get("ETag"); method == http.MethodGet && response.StatusCode == http.StatusOK && etag != "" {
+			c.cache(target, cachedAnswer{etag: etag, headers: response.Header, body: raw})
+		}
+		if response.StatusCode >= 300 && !notModified {
 			retryAfter := response.Header.Get("Retry-After")
 			retryable := response.StatusCode >= 500 ||
 				((response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests) &&

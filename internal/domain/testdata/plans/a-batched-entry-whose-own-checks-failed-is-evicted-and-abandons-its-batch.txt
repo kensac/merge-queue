@@ -1,0 +1,10 @@
+events:
+  - abandoned batch 1: #1 left the queue
+  - evicted #1: a required check failed on the pull request's own head (failed: [check](https://github.com/o/r/actions/runs/40/job/41))
+actions:
+  - delete branch merge-queue/batch-1 (batch 1 was abandoned)
+  - write the status comment on #1: **Merge queue:** removed from the queue: a required check failed on the pull request's own head (failed: [check](https://github.com/o/r/actions/runs/40/job/41)).
+  - remove labels ready-to-merge from #1
+  - set merge-queue status failure on h1: Removed: a required check failed on the pull request's own head
+state:
+  next batch: 2

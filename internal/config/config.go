@@ -73,6 +73,7 @@ func Default() Config {
 			HotfixLabel:         "ready-to-merge:hotfix",
 			BatchBranchPrefix:   "merge-queue/batch-",
 			LandingStyle:        domain.SquashLanding,
+			OwnChecks:           domain.OwnChecksAwait,
 			Ordering:            "priority-fifo",
 			Formation:           "greedy",
 			DeleteHeadBranch:    true,
@@ -108,7 +109,7 @@ var known = map[string][]string{
 		"second_stage_workflows", "second_stage_checks",
 	},
 	"admission": {"reject_patterns"},
-	"batching":  {"wait", "wait_reason", "adaptive", "isolate_label", "isolate_paths"},
+	"batching":  {"wait", "wait_reason", "own_checks", "adaptive", "isolate_label", "isolate_paths"},
 	"priority":  {"levels", "label_prefix"},
 	"lanes":     {"paths", "command"},
 	"dashboard": {"issue", "label"},
@@ -402,6 +403,13 @@ func parseBatching(batching table, c *Config) error {
 		default:
 			c.BatchWait = duration
 		}
+	}
+	ownChecks := string(c.OwnChecks)
+	collect(batching.str("own_checks", &ownChecks))
+	if !slices.Contains(domain.OwnChecksPolicies, domain.OwnChecksPolicy(ownChecks)) {
+		collect(errorf("[batching] own_checks: %q is not one of \"await\", \"concurrent\" or \"supersede\"", ownChecks))
+	} else {
+		c.OwnChecks = domain.OwnChecksPolicy(ownChecks)
 	}
 	collect(batching.boolean("adaptive", &c.AdaptiveBatchSize))
 	isolateLabel := string(c.IsolateLabel)

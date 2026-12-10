@@ -21,7 +21,7 @@ in seconds with nothing to install.
 ```mermaid
 flowchart LR
     labelled([pull request labelled]) --> queued[queued]
-    queued -->|its own checks passed| batch[in a batch]
+    queued -->|its own checks passed, or at once| batch[in a batch]
     batch -->|batch checks passed| landed([landed: base fast-forwarded])
     batch -->|batch failed| bisected[bisected into halves]
     bisected --> batch
@@ -65,6 +65,10 @@ has every key.
 
 - **Batching:** wait for more entries, size batches adaptively, and test
   risky pull requests (by label or path) alone.
+- **No waiting on a pull request's own CI:** `[batching] own_checks =
+  "supersede"` batches a pull request as soon as it is labelled and cancels
+  its own CI runs, so labelling right after a push costs one CI run, not
+  two in a row.
 - **Priorities:** named levels, each a label (`priority:high`), set with
   `/queue priority high`; a hotfix goes first.
 - **Stacks:** a pull request targeting another's head branch queues behind
@@ -237,11 +241,14 @@ CI. With the example workflow:
 - **The watch.** With `watch-minutes: 50` one job keeps reconciling while a
   batch is in flight, so busy hours cost their wall-clock time. Other
   triggers meanwhile wait in the concurrency group or are cancelled before
-  they start, which costs nothing. `watch-minutes: 0` costs about a minute
-  per event instead, and lands a batch at the next event after its checks
-  finish rather than at once.
+  they start, which costs nothing. The watch polls the first batch's checks
+  every five seconds by ETag, which GitHub does not count against the rate
+  limit while nothing changed, so it lands within seconds of the last check.
+  `watch-minutes: 0` costs about a minute per event instead, and lands a
+  batch at the next event after its checks finish rather than at once.
 - **Batches.** Each batch runs every `[checks] workflows` workflow once, on
-  top of each pull request's own CI: 1/b runs per pull request in batches of
+  top of each pull request's own CI (cut short with `own_checks =
+  "supersede"` when the pull request is batched before it finishes): 1/b runs per pull request in batches of
   b. A failed batch of n is bisected, up to about 2 log2(n) more runs to find
   the culprit; batches built on it are abandoned and their runs lost, unless
   `optimistic` or `pending_failure_depth` lets them stand. `retries` reruns

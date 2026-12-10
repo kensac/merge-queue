@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kensac/merge-queue/v2/internal/cli"
+	"github.com/kensac/merge-queue/v2/internal/executor"
 )
 
 // clock is time that passes only when the queue sleeps, running CI as it
@@ -75,7 +76,7 @@ func TestAWatchLandsTheBatchItBuiltWithoutWaitingForTheSchedule(t *testing.T) {
 	if got := w.landed(); !slices.Equal(got, []int{1}) {
 		t.Fatalf("landed = %v:\n%s", got, out)
 	}
-	if len(w.gh.Dispatches) != 0 || c.slept != 30*time.Second {
+	if len(w.gh.Dispatches) != 0 || c.slept != executor.PollInterval {
 		t.Fatalf("dispatches = %v, slept %v", w.gh.Dispatches, c.slept)
 	}
 	if !strings.Contains(out, "## Merge queue") || !strings.Contains(out, "landed batch 1 (#1)") {
