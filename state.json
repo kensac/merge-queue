@@ -1,34 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "987e2fe14ade48797f4a1a8db36d21aba141d6ce",
-      "branch": "merge-queue/batch-22",
-      "commits": {
-        "66": "b571804dfa1e0fdf87d00b0666d51092b43ab958"
-      },
-      "created_at": "2026-12-10T07:46:53+00:00",
-      "head": "b571804dfa1e0fdf87d00b0666d51092b43ab958",
-      "id": 22,
-      "prs": [
-        66
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "693481ce2dd3f38e",
-  "dashboard_times_digest": "ed8c9308815004bd",
-  "dashboard_written_at": "2026-12-10T07:46:53+00:00",
-  "entries": {
-    "66": {
-      "batch_limit": null,
-      "comment_id": 7579073911,
-      "enqueued_at": "2026-12-10T07:46:53+00:00",
-      "head": "03e566fb9cc370610a2667db05cdcd4f04ceb2c6",
-      "pr": 66,
-      "priority": 0,
-      "status_digest": "422790a7375e8a39"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "0a1ae2f0d2907a1f",
+  "dashboard_times_digest": "0ccc3b80fa0b72f8",
+  "dashboard_written_at": "2026-12-10T07:52:11+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -56,6 +31,17 @@
       "queued_at": "2026-12-10T07:35:33+00:00",
       "tested_since": "2026-12-10T07:35:33+00:00",
       "title": "Batch without waiting for a pull request's own CI, and land within seconds of the last check"
+    },
+    {
+      "at": "2026-12-10T07:52:11+00:00",
+      "author": "kensac",
+      "batch": 22,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 66,
+      "queued_at": "2026-12-10T07:46:53+00:00",
+      "tested_since": "2026-12-10T07:46:53+00:00",
+      "title": "Release v2.2.0"
     }
   ],
   "landed": [
@@ -70,6 +56,10 @@
     {
       "head": "8e2ab313140306ac72caad410746b46a263393e6",
       "pr": 64
+    },
+    {
+      "head": "03e566fb9cc370610a2667db05cdcd4f04ceb2c6",
+      "pr": 66
     }
   ],
   "next_batch": 23,
