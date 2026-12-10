@@ -1,34 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "7b67869ee01c66c90b1ab7a022c756c01298b76c",
-      "branch": "merge-queue/batch-21",
-      "commits": {
-        "64": "987e2fe14ade48797f4a1a8db36d21aba141d6ce"
-      },
-      "created_at": "2026-12-10T07:35:33+00:00",
-      "head": "987e2fe14ade48797f4a1a8db36d21aba141d6ce",
-      "id": 21,
-      "prs": [
-        64
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "ad6fdb149a991d07",
-  "dashboard_times_digest": "9710a168cb78a473",
-  "dashboard_written_at": "2026-12-10T07:35:33+00:00",
-  "entries": {
-    "64": {
-      "batch_limit": null,
-      "comment_id": 7578816266,
-      "enqueued_at": "2026-12-10T07:35:33+00:00",
-      "head": "8e2ab313140306ac72caad410746b46a263393e6",
-      "pr": 64,
-      "priority": 0,
-      "status_digest": "94dff6faa0969606"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "83e997abda6a4508",
+  "dashboard_times_digest": "1012d5423f53a3cc",
+  "dashboard_written_at": "2026-12-10T07:39:18+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -45,6 +20,17 @@
       "kind": "landed",
       "pr": 61,
       "queued_at": "2026-12-09T02:47:12+00:00"
+    },
+    {
+      "at": "2026-12-10T07:39:18+00:00",
+      "author": "kensac",
+      "batch": 21,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 64,
+      "queued_at": "2026-12-10T07:35:33+00:00",
+      "tested_since": "2026-12-10T07:35:33+00:00",
+      "title": "Batch without waiting for a pull request's own CI, and land within seconds of the last check"
     }
   ],
   "landed": [
@@ -55,6 +41,10 @@
     {
       "head": "f381ae39bf8033291e760f538260c8a63377e97d",
       "pr": 61
+    },
+    {
+      "head": "8e2ab313140306ac72caad410746b46a263393e6",
+      "pr": 64
     }
   ],
   "next_batch": 22,
