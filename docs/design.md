@@ -13,7 +13,7 @@ and are built in later releases.
 ```mermaid
 flowchart LR
     PR[Pull request] -- queue label --> E[Entry<br/>queued]
-    E -- own checks passed,<br/>capacity free --> B[Batch<br/>building]
+    E -- ready,<br/>capacity free --> B[Batch<br/>building]
     B -- batch branch pushed,<br/>batch pull request opened --> T[Batch<br/>testing]
     T -- every CheckRequirement passed --> L[Landing:<br/>base fast-forwards<br/>to the candidate commit]
     T -- a CheckRequirement failed --> S[Bisection:<br/>entries requeued<br/>with a size limit]
@@ -79,6 +79,31 @@ know keeps its base branch (which is then not deleted) until it is queued,
 when it is retargeted and the branch deleted. If the one below leaves the
 queue, the entries stacked on it are withdrawn with it. **Landed** keeps the
 last 100 entries to land, and their heads, for this.
+
+**Own checks.** The required checks on a pull request's own head (its
+pull request workflow runs), judged like a batch's but without the second
+stage. They never decide a landing, which only a candidate's verdict does
+(invariant 1); they decide when an entry is **ready** to be batched, as
+`[batching] own_checks` says:
+
+- `await` (the default): once its own checks passed.
+- `concurrent`: unless they failed, so a pull request labelled as soon as it
+  is pushed is tested in a batch alongside its own CI rather than after it.
+  Own checks that then fail evict it, abandoning its batch.
+- `supersede`: as `concurrent`, and once the entry is in a batch the queue
+  cancels its own runs of `[checks] workflows` still going on its queued
+  head (**superseding** them): the batch tests what would land, on top of
+  the base as it is now, and on a runner-bound plan its own runs would only
+  hold the runners the batch's CI waits for. A batch that fails is bisected
+  as ever, so a broken pull request is found by its batches instead. Its
+  own checks on that head are ignored from then on (`if: always()` jobs
+  still run in a cancelled workflow run, and fail), until a push makes a
+  new head and withdraws the entry.
+
+Readiness is a matter of cost, never of correctness: batching before the own
+checks passed risks a batch failing for one entry's sake, which bisection
+already bounds. The queue label is what authorises the queue to test a pull
+request's change in a batch, whatever its own checks say.
 
 **Size limit.** The largest batch an entry may be tested in. Bisection sets
 it; it is otherwise unlimited (or `[capacity] max_batch_size`).
@@ -273,8 +298,8 @@ list of actions and the next state. The core that makes it is pure.
 **Action.** One write to GitHub or git: build a batch and push its branch,
 open a batch pull request, fast-forward the base branch, delete a branch,
 write a status comment, set a commit status, remove labels, close a pull
-request, turn off auto-merge, rerun a workflow run's failed jobs, dispatch a
-workflow.
+request, turn off auto-merge, rerun a workflow run's failed jobs, cancel an
+entry's superseded own checks, dispatch a workflow.
 
 **Status comment.** The one comment the queue keeps on each pull request it
 holds, marked `<!-- merge-queue-status -->`: position, batch, CI link, or why
@@ -285,9 +310,11 @@ entry's queued head: pending while queued, success when landed, failure when
 it departs.
 
 **Watch.** A reconcile that, while a batch is testing, polls the first
-batch's verdict and reconciles again when it settles, for up to
-`watch-minutes`, then **hands over** to a fresh reconcile by dispatching its
-own workflow.
+batch's verdict every five seconds and reconciles again when it settles, for
+up to `watch-minutes`, then **hands over** to a fresh reconcile by
+dispatching its own workflow. Polls ask by ETag, so GitHub answers an
+unchanged verdict with a 304 that costs nothing against the rate limit; with
+less than a quarter of the limit left they slow to every thirty seconds.
 
 ## Lifecycles
 
@@ -413,7 +440,8 @@ flowchart TB
 
 ### A reconcile, step by step
 
-1. Read the State and the Snapshot.
+1. Read the State and the Snapshot, the Snapshot's independent reads at
+   once.
 2. **Admit and withdraw:** reconcile entries with what the pull requests now
    say. Enqueue newly labelled ones, withdraw or evict the ones that changed,
    abandon any batch a departing entry was in.
@@ -423,7 +451,9 @@ flowchart TB
    attempt, abandon a chain whose batch base the base head moved away from.
 4. **Form batches:** while there is capacity and an entry is ready, choose
    the next batch (a step: the executor builds it with git, pushes it and
-   reports which entries applied).
+   reports which entries applied). With `own_checks = "supersede"`, cancel
+   the superseded own checks of its entries, before its pull request opens
+   and its CI asks for runners.
 5. **Report:** write each status comment and commit status whose text
    changed, open missing batch pull requests, turn off auto-merge on queued
    pull requests, delete orphan batch branches.

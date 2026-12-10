@@ -105,6 +105,11 @@ workflows = ["ci.yml"]
 # waited this long, so more share one CI run. A hotfix never waits.
 # wait = "5m"
 # wait_reason = "..."
+# When a pull request's own CI decides it is ready: "await" its own checks
+# passing (the default); "concurrent" batches it unless they failed, testing
+# its batch alongside them; "supersede" does too and cancels its own CI runs
+# once it is batched, freeing their runners for the batch's.
+# own_checks = "supersede"
 # Halve the batch size bound after a failed batch; grow it by one per landing.
 # adaptive = true
 # Test these pull requests in a batch of their own: those carrying the label,

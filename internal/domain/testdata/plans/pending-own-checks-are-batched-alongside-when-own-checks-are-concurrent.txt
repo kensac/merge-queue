@@ -1,0 +1,12 @@
+events:
+  - queued #1
+  - formed batch 1 on base as b1: #1 (the only ready entry)
+actions:
+  - build batch 1 on base from #1 and push it to merge-queue/batch-1 -> applied #1
+  - open the pull request for merge-queue/batch-1
+  - write the status comment on #1: **Merge queue:** Testing in batch 1 (starting checks).
+  - set merge-queue status pending on h1: Testing in batch 1 (starting checks)
+state:
+  next batch: 2
+  entry #1: queued head h1, priority 0, in batch 1
+  batch 1: #1 on base, candidate b1

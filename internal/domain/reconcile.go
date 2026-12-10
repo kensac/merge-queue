@@ -122,8 +122,10 @@ func (r *Reconciliation) Actions() []Action { return r.actions }
 
 // --- 1. admit and withdraw ---------------------------------------------------
 
-// ineligibility is why a pull request may not be an entry, or nil.
-func (r *Reconciliation) ineligibility(pullRequest *PullRequest) (DepartureReason, string) {
+// ineligibility is why a pull request may not be an entry, or nil. The own
+// checks of an entry that superseded them are not asked: cancelling a
+// workflow run still runs its `if: always()` jobs, which then fail.
+func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (DepartureReason, string) {
 	if pullRequest.Draft {
 		return WithdrawnDraft, ""
 	}
@@ -137,7 +139,7 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest) (DepartureReaso
 			return WithdrawnRetargeted, "it targets " + string(pullRequest.BaseBranch)
 		}
 	}
-	if pullRequest.OwnVerdict.Outcome == Failed {
+	if pullRequest.OwnVerdict.Outcome == Failed && (entry == nil || !entry.OwnChecksSuperseded) {
 		return EvictedOwnChecksFailed, pullRequest.OwnVerdict.DescribeFailure()
 	}
 	if broken := r.settings.BrokenAdmissionRule(pullRequest); broken != "" {
@@ -168,7 +170,7 @@ func (r *Reconciliation) AdmitAndWithdraw() {
 			reason = WithdrawnNewPush
 			detail = fmt.Sprintf("queued at %s, now at %s", entry.QueuedHead.Short(), pullRequest.Head.Short())
 		default:
-			reason, detail = r.ineligibility(pullRequest)
+			reason, detail = r.ineligibility(pullRequest, entry)
 		}
 		if reason == nil {
 			entry.Priority = r.settings.PriorityOf(pullRequest)
@@ -184,7 +186,7 @@ func (r *Reconciliation) AdmitAndWithdraw() {
 		if pullRequest.State != PullRequestOpen || !pullRequest.HasLabel(labels...) {
 			continue
 		}
-		if reason, detail := r.ineligibility(pullRequest); reason != nil {
+		if reason, detail := r.ineligibility(pullRequest, nil); reason != nil {
 			r.departed[number] = true
 			r.record(EntryDeparted{Entry: number, Reason: reason, Detail: detail})
 			r.announceDeparture(number, pullRequest.Head, nil, reason, detail)
@@ -606,12 +608,13 @@ func (r *Reconciliation) startSecondStages() {
 // --- 3. form batches ---------------------------------------------------------
 
 // readyEntries are the queued entries not in a batch whose own checks
-// passed, in serving order.
+// passed (or, unless [batching] own_checks awaits them, have not failed), in
+// serving order.
 func (r *Reconciliation) readyEntries() []*Entry {
 	var ready []*Entry
 	for _, entry := range r.ordering.Order(r.unbatchedEntries()) {
 		if pullRequest := r.snapshot.PullRequests[entry.PullRequest]; pullRequest != nil &&
-			pullRequest.OwnVerdict.Outcome == Passed {
+			(pullRequest.OwnVerdict.Outcome == Passed || !r.settings.awaitsOwnChecks()) {
 			ready = append(ready, entry)
 		}
 	}
@@ -781,6 +784,15 @@ func (r *Reconciliation) RecordBatchBuilt(outcome BuildOutcome) {
 	}
 	r.state.Batches = append(r.state.Batches, batch)
 	r.record(BatchFormed{Batch: batch})
+	if r.settings.OwnChecks == OwnChecksSupersede {
+		for _, number := range batch.Entries {
+			entry := r.state.Entries[number]
+			if r.snapshot.PullRequests[number].OwnVerdict.Outcome != Passed && !entry.OwnChecksSuperseded {
+				r.act(CancelOwnChecks{Entry: number, Head: entry.QueuedHead})
+			}
+			entry.OwnChecksSuperseded = true
+		}
+	}
 }
 
 // RecordBuildFailed records that the build NextBatch asked for could not be
@@ -816,7 +828,9 @@ func servingOrder(state *State, ordering Ordering) []PullRequestNumber {
 }
 
 // viewOf is where one entry stands.
-func viewOf(state *State, snapshot *Snapshot, order []PullRequestNumber, number PullRequestNumber) EntryView {
+func viewOf(settings Settings, state *State, snapshot *Snapshot, order []PullRequestNumber,
+	number PullRequestNumber,
+) EntryView {
 	view := EntryView{Position: slices.Index(order, number) + 1, Total: len(order), Freezes: snapshot.Freezes}
 	if batch := state.BatchHolding(number); batch != nil {
 		progress := "starting checks"
@@ -829,7 +843,7 @@ func viewOf(state *State, snapshot *Snapshot, order []PullRequestNumber, number 
 		return view
 	}
 	own := snapshot.PullRequests[number].OwnVerdict
-	if own.Outcome == Passed {
+	if own.Outcome == Passed || !settings.awaitsOwnChecks() {
 		view.Summary = fmt.Sprintf("Queued, position %d of %d", view.Position, view.Total)
 		return view
 	}
@@ -847,7 +861,7 @@ func (p *Planner) ViewEntry(state *State, snapshot *Snapshot, number PullRequest
 	if !slices.Contains(order, number) || snapshot.PullRequests[number] == nil {
 		return EntryView{}, false
 	}
-	return viewOf(state, snapshot, order, number), true
+	return viewOf(p.settings, state, snapshot, order, number), true
 }
 
 // Finish plans the reporting that follows: batch pull requests to open,
@@ -883,7 +897,7 @@ func (r *Reconciliation) Finish() Plan {
 	order := servingOrder(r.state, r.ordering)
 	for _, number := range r.state.QueuedEntries() {
 		entry := r.state.Entries[number]
-		view := viewOf(r.state, r.snapshot, order, number)
+		view := viewOf(r.settings, r.state, r.snapshot, order, number)
 		body := QueuedComment(view, r.snapshot.Repository, r.settings.QueueLabel)
 		digest := StatusDigest(body)
 		if digest == entry.StatusDigest {

@@ -50,6 +50,7 @@ var Reference = []Key{
 	{"admission", "reject_patterns", "none", "Refuse a pull request whose title or body (its commit message on the base) matches one of these RE2 patterns.", false},
 
 	{"batching", "wait", "none", "Hold a batch smaller than the bound this long for more entries, as a Go duration (`10m`).", true},
+	{"batching", "own_checks", `"await"`, "`await` batches a pull request once its own required checks passed; `concurrent` batches it unless they failed, testing its batch alongside them; `supersede` does too, and cancels its own runs of `[checks] workflows` once it is batched, freeing their runners for the batch.", false},
 	{"batching", "adaptive", "false", "Halve the batch size bound after a failed batch; grow it by one per landing.", false},
 	{"batching", "isolate_label", "none", "A pull request carrying it is tested in a batch of its own.", false},
 	{"batching", "isolate_paths", "none", "A pull request changing a path matching one of these globs (`**` spans directories) is tested alone.", false},

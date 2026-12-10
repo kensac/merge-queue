@@ -249,6 +249,9 @@ func transcript(plan domain.Plan, outcomes map[int]string) string {
 		if entry.StackedOnHead != "" {
 			fmt.Fprintf(&b, ", stacked on %s", entry.StackedOnHead)
 		}
+		if entry.OwnChecksSuperseded {
+			b.WriteString(", own checks superseded")
+		}
 		if batch := state.BatchHolding(number); batch != nil {
 			fmt.Fprintf(&b, ", in batch %d", batch.ID)
 		}
@@ -332,6 +335,29 @@ var scenarios = map[string]func(f *fixture){
 	},
 	"pending own checks queue but are not batched": func(f *fixture) {
 		f.pullRequest(1, func(p *domain.PullRequest) { p.OwnVerdict = pending })
+	},
+	"pending own checks are batched alongside when own checks are concurrent": func(f *fixture) {
+		f.settings.OwnChecks = domain.OwnChecksConcurrent
+		f.pullRequest(1, func(p *domain.PullRequest) { p.OwnVerdict = pending })
+	},
+	"a batched entry whose own checks failed is evicted and abandons its batch": func(f *fixture) {
+		f.settings.OwnChecks = domain.OwnChecksConcurrent
+		f.queued(1)
+		f.batch(&pending, 1)
+		f.snapshot.PullRequests[1].OwnVerdict = failed
+	},
+	"superseded own checks that then fail do not evict their entry": func(f *fixture) {
+		f.settings.OwnChecks = domain.OwnChecksSupersede
+		f.queued(1)
+		f.state.Entries[1].OwnChecksSuperseded = true
+		f.batch(&pending, 1)
+		f.snapshot.PullRequests[1].OwnVerdict = failed
+	},
+	"superseded own checks still going are cancelled once batched": func(f *fixture) {
+		f.settings.OwnChecks = domain.OwnChecksSupersede
+		f.snapshot.Capacity = 2
+		f.pullRequest(1, func(p *domain.PullRequest) { p.OwnVerdict = pending })
+		f.pullRequest(2)
 	},
 	"an entry whose pull request is gone is withdrawn as closed": func(f *fixture) {
 		f.queued(1)

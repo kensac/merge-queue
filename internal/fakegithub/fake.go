@@ -125,6 +125,8 @@ type Fake struct {
 	Dispatches []string
 	// Reruns lists the workflow runs whose failed jobs were rerun.
 	Reruns []int64
+	// Cancelled lists the workflow runs cancelled.
+	Cancelled []int64
 	// Protection lists the required checks classic branch protection
 	// reports for the base, or nil for an unprotected base.
 	Protection []string
@@ -510,6 +512,8 @@ var routes = []route{
 	r("GET", `/actions/workflows/([^/]+)/runs`, (*Fake).workflowRuns),
 	r("GET", `/actions/runs/(\d+)/jobs`, (*Fake).jobs),
 	r("POST", `/actions/runs/(\d+)/rerun-failed-jobs`, (*Fake).rerunFailedJobs),
+	r("GET", `/actions/runs`, (*Fake).workflowRunsOn),
+	r("POST", `/actions/runs/(\d+)/cancel`, (*Fake).cancelWorkflowRun),
 }
 
 func (f *Fake) route(request *http.Request, body []byte) answer {
@@ -1177,6 +1181,51 @@ func (f *Fake) jobs(match []string, query url.Values, _ []byte) answer {
 	a := f.paginate("/repos/"+Repository+"/actions/runs/"+match[1]+"/jobs", query, items)
 	a.body = map[string]any{"jobs": a.body}
 	return a
+}
+
+// workflowRunsOn lists the workflow runs of the check runs on a commit
+// (?head_sha=), each a pull_request run of ci.yml, in progress until all of
+// its check runs completed.
+func (f *Fake) workflowRunsOn(_ []string, query url.Values, _ []byte) answer {
+	status := map[int64]string{}
+	var order []int64
+	for _, checkRun := range f.Checks[query.Get("head_sha")] {
+		if _, seen := status[checkRun.WorkflowRun]; !seen {
+			order = append(order, checkRun.WorkflowRun)
+			status[checkRun.WorkflowRun] = "completed"
+		}
+		if checkRun.Status != "completed" {
+			status[checkRun.WorkflowRun] = "in_progress"
+		}
+	}
+	items := []any{}
+	for _, id := range order {
+		items = append(items, map[string]any{
+			"id": id, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": status[id],
+			"pull_requests": []any{},
+		})
+	}
+	return ok(map[string]any{"workflow_runs": items})
+}
+
+// cancelWorkflowRun cancels every check run of a workflow run still going;
+// GitHub refuses a run that already finished with 409.
+func (f *Fake) cancelWorkflowRun(match []string, _ url.Values, _ []byte) answer {
+	id := int64(atoi(match[1]))
+	cancelled := false
+	for _, runs := range f.Checks {
+		for _, checkRun := range runs {
+			if checkRun.WorkflowRun == id && checkRun.Status != "completed" {
+				checkRun.Status, checkRun.Conclusion, checkRun.CompletedAt = "completed", "cancelled", f.tick()
+				cancelled = true
+			}
+		}
+	}
+	if !cancelled {
+		return failed(409, "Cannot cancel a workflow run that is completed.")
+	}
+	f.Cancelled = append(f.Cancelled, id)
+	return answer{status: 202, body: map[string]any{}}
 }
 
 // rerunFailedJobs starts a new attempt, pending, of each failed or cancelled

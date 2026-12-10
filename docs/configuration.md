@@ -57,6 +57,7 @@ Every key of `.github/merge-queue.toml`. A number marked *needs a reason* is ref
 | key | default | |
 |---|---|---|
 | `wait` | none | Hold a batch smaller than the bound this long for more entries, as a Go duration (`10m`). *Needs a reason.* |
+| `own_checks` | `"await"` | `await` batches a pull request once its own required checks passed; `concurrent` batches it unless they failed, testing its batch alongside them; `supersede` does too, and cancels its own runs of `[checks] workflows` once it is batched, freeing their runners for the batch. |
 | `adaptive` | `false` | Halve the batch size bound after a failed batch; grow it by one per landing. |
 | `isolate_label` | none | A pull request carrying it is tested in a batch of its own. |
 | `isolate_paths` | none | A pull request changing a path matching one of these globs (`**` spans directories) is tested alone. |

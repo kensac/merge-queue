@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
@@ -74,7 +75,11 @@ func (e *Executor) now() string {
 	return e.Clock.Now().UTC().Format("2006-01-02T15:04:05+00:00")
 }
 
-// ReadSnapshot reads what a reconcile of the state works with.
+// ReadSnapshot reads what a reconcile of the state works with. The reads
+// are independent but for the pull requests, judged against the required
+// checks, and the landed batches, found from the base head, so they are
+// made at once: every second here is a second between a check finishing and
+// the batch landing.
 func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*domain.Snapshot, error) {
 	settings := e.settings()
 	snapshot := &domain.Snapshot{
@@ -82,25 +87,70 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: e.now(),
 		BatchPullRequests: map[domain.BranchName]domain.PullRequestNumber{},
 	}
-	var err error
 	labels := append(append(settings.QueueLabels(), settings.FreezeLabel), settings.PriorityLabels()...)
 	if settings.Dashboard {
 		labels = append(labels, settings.DashboardLabel)
 	}
-	if snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx, labels); err != nil {
-		return nil, err
-	}
-	if snapshot.Requirements, err = e.GitHub.CheckRequirements(ctx); err != nil {
-		return nil, err
-	}
-	slog.Info("check requirements", "base", settings.Base, "checks", domain.RequirementNames(snapshot.Requirements))
 	named := state.QueuedEntries()
 	for _, batch := range state.Batches {
 		named = append(named, batch.Entries...)
 	}
-	if snapshot.PullRequests, err = e.GitHub.PullRequests(ctx, named, settings.OwnRequirements(snapshot.Requirements)); err != nil {
+	batchChecks := make([][]domain.Check, len(state.Batches))
+	var reads reads
+	reads.do(func() (err error) {
+		snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx, labels)
+		return err
+	})
+	reads.do(func() (err error) {
+		if snapshot.Requirements, err = e.GitHub.CheckRequirements(ctx); err != nil {
+			return err
+		}
+		slog.Info("check requirements", "base", settings.Base, "checks", domain.RequirementNames(snapshot.Requirements))
+		snapshot.PullRequests, err = e.GitHub.PullRequests(ctx, named, settings.OwnRequirements(snapshot.Requirements))
+		return err
+	})
+	reads.do(func() (err error) {
+		snapshot.BaseHead, err = e.GitHub.BranchHead(ctx, settings.Base)
+		return err
+	})
+	reads.do(func() (err error) {
+		snapshot.Freezes, err = e.GitHub.Freezes(ctx, settings.FreezeLabel)
+		return err
+	})
+	for i, batch := range state.Batches {
+		reads.do(func() (err error) {
+			batchChecks[i], err = e.GitHub.ChecksOn(ctx, batch.Candidate)
+			return err
+		})
+	}
+	// Every batch branch, not only the state's: a reconcile that stopped
+	// before writing the state may have opened the pull request of a batch
+	// this one rebuilds under the same BatchID.
+	reads.do(func() (err error) {
+		if snapshot.BatchBranches, err = e.GitHub.BatchBranches(ctx); err != nil {
+			return err
+		}
+		for _, branch := range snapshot.BatchBranches {
+			number, err := e.GitHub.OpenPullRequestFrom(ctx, branch)
+			if err != nil {
+				return err
+			}
+			if number != 0 {
+				snapshot.OpenBatchPullRequests[branch] = true
+				snapshot.BatchPullRequests[branch] = number
+			}
+		}
+		return nil
+	})
+	reads.do(func() (err error) {
+		snapshot.Capacity, snapshot.CapacityReason, err = e.GitHub.Capacity(ctx)
+		return err
+	})
+	if err := reads.wait(); err != nil {
 		return nil, err
 	}
+	slog.Info("capacity", "batches", snapshot.Capacity, "reason", snapshot.CapacityReason)
+	var err error
 	if settings.LaneCommand != "" && e.Lanes != nil {
 		for _, pullRequest := range snapshot.PullRequests {
 			if pullRequest.State != domain.PullRequestOpen {
@@ -111,18 +161,8 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 			}
 		}
 	}
-	if snapshot.BaseHead, err = e.GitHub.BranchHead(ctx, settings.Base); err != nil {
-		return nil, err
-	}
-	if snapshot.Freezes, err = e.GitHub.Freezes(ctx, settings.FreezeLabel); err != nil {
-		return nil, err
-	}
-	for _, batch := range state.Batches {
-		checks, err := e.GitHub.ChecksOn(ctx, batch.Candidate)
-		if err != nil {
-			return nil, err
-		}
-		if snapshot.BatchVerdicts[batch.ID], err = domain.Judge(checks, snapshot.Requirements); err != nil {
+	for i, batch := range state.Batches {
+		if snapshot.BatchVerdicts[batch.ID], err = domain.Judge(batchChecks[i], snapshot.Requirements); err != nil {
 			return nil, err
 		}
 	}
@@ -142,27 +182,32 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 			snapshot.LandedBatches[batch.ID] = true
 		}
 	}
-	if snapshot.BatchBranches, err = e.GitHub.BatchBranches(ctx); err != nil {
-		return nil, err
-	}
-	// Every batch branch, not only the state's: a reconcile that stopped
-	// before writing the state may have opened the pull request of a batch
-	// this one rebuilds under the same BatchID.
-	for _, branch := range snapshot.BatchBranches {
-		number, err := e.GitHub.OpenPullRequestFrom(ctx, branch)
-		if err != nil {
-			return nil, err
-		}
-		if number != 0 {
-			snapshot.OpenBatchPullRequests[branch] = true
-			snapshot.BatchPullRequests[branch] = number
-		}
-	}
-	if snapshot.Capacity, snapshot.CapacityReason, err = e.GitHub.Capacity(ctx); err != nil {
-		return nil, err
-	}
-	slog.Info("capacity", "batches", snapshot.Capacity, "reason", snapshot.CapacityReason)
 	return snapshot, nil
+}
+
+// reads runs a snapshot's independent reads at once and keeps the first
+// error.
+type reads struct {
+	group sync.WaitGroup
+	mu    sync.Mutex
+	err   error
+}
+
+func (r *reads) do(read func() error) {
+	r.group.Go(func() {
+		if err := read(); err != nil {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.err == nil {
+				r.err = err
+			}
+		}
+	})
+}
+
+func (r *reads) wait() error {
+	r.group.Wait()
+	return r.err
 }
 
 // Reconcile is one reconcile: read, plan, apply, write the State.
@@ -298,6 +343,8 @@ func logAttributes(action domain.Action) []any {
 		attributes = append(attributes, "entry", int(act.Entry), "landed", int(act.Landed))
 	case domain.DisableAutoMerge:
 		attributes = append(attributes, "entry", int(act.Entry))
+	case domain.CancelOwnChecks:
+		attributes = append(attributes, "entry", int(act.Entry), "commit", act.Head.Short())
 	case domain.DeleteHeadBranch:
 		attributes = append(attributes, "entry", int(act.Entry))
 	}
@@ -375,6 +422,8 @@ func (a *applier) apply(ctx context.Context, action domain.Action, state *domain
 		return write(func() error { return gh.DisableAutoMerge(ctx, act.NodeID) })
 	case domain.RerunFailedJobs:
 		return write(func() error { return gh.RerunFailedJobs(ctx, act.WorkflowRun) })
+	case domain.CancelOwnChecks:
+		return write(func() error { return gh.CancelOwnChecks(ctx, act.Entry, act.Head) })
 	case domain.DispatchWorkflow:
 		return write(func() error { return gh.DispatchWorkflow(ctx, act.Workflow, act.Ref) })
 	}
@@ -500,17 +549,38 @@ func (e *Executor) BatchInFlight(ctx context.Context) (bool, error) {
 	return len(state.Batches) > 0, nil
 }
 
-// Polling while a batch is testing. Thirty seconds between polls: each poll
-// is two API calls (the candidate's check runs and statuses), about 240 an
-// hour, well inside the workflow token's 1,000 requests an hour per
-// repository with room for the reconciles. A full reconcile at least every
-// five minutes: events that arrive meanwhile wait behind this one in its
-// concurrency group, and five minutes is the schedule's interval they would
-// otherwise wait for.
+// Polling while a batch is testing. Each poll is two GETs (the candidate's
+// check runs and statuses), asked with the ETags of the last answers: GitHub
+// answers 304 while nothing changed, which costs nothing against the
+// workflow token's 1,000 requests an hour per repository, so the queue can
+// poll every five seconds and land within seconds of the last check. Only
+// polls that see a change count, a few dozen a batch. Should the limit run
+// low anyway (a quarter left), polls fall back to every thirty seconds. A
+// full reconcile at least every five minutes: events that arrive meanwhile
+// wait behind this one in its concurrency group, and five minutes is the
+// schedule's interval they would otherwise wait for.
 const (
-	PollInterval      = 30 * time.Second
+	PollInterval      = 5 * time.Second
+	SlowPollInterval  = 30 * time.Second
 	ReconcileInterval = 5 * time.Minute
 )
+
+// RateLimited reports the primary rate limit GitHub last reported, 0 and 0
+// before it said.
+type RateLimited interface {
+	RateLimit() (remaining, limit int)
+}
+
+// pollInterval is PollInterval, or SlowPollInterval once less than a
+// quarter of the rate limit is left.
+func (e *Executor) pollInterval() time.Duration {
+	if limited, ok := e.GitHub.(RateLimited); ok {
+		if remaining, limit := limited.RateLimit(); limit > 0 && remaining < limit/4 {
+			return SlowPollInterval
+		}
+	}
+	return PollInterval
+}
 
 // WaitForFirstBatchVerdict returns when the first batch's verdict settles,
 // ReconcileInterval passes, or the deadline comes.
@@ -529,7 +599,7 @@ func (e *Executor) WaitForFirstBatchVerdict(ctx context.Context, deadline time.T
 		until = deadline
 	}
 	for e.Clock.Now().Before(until) {
-		if err := e.Clock.Sleep(ctx, PollInterval); err != nil {
+		if err := e.Clock.Sleep(ctx, e.pollInterval()); err != nil {
 			return err
 		}
 		checks, err := e.GitHub.ChecksOn(ctx, first.Candidate)

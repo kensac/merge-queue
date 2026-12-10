@@ -149,3 +149,33 @@ func TestProtectionPayloadsParseWithAndWithoutApps(t *testing.T) {
 		t.Fatalf("rules = %v", got)
 	}
 }
+
+// A GET asked again carries the last answer's ETag, and a 304 (which costs
+// nothing against the rate limit) gives back that answer.
+func TestAnUnchangedAnswerIsAskedForByItsETag(t *testing.T) {
+	t.Parallel()
+	var asked []string
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Header.Get("If-None-Match"))
+		w.Header().Set("X-RateLimit-Limit", "1000")
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(1000-len(asked)))
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = fmt.Fprint(w, `{"n": 7}`)
+	})
+	for range 2 {
+		var out struct{ N int }
+		if err := c.Get(context.Background(), "/x", &out); err != nil || out.N != 7 {
+			t.Fatalf("out = %+v, err = %v", out, err)
+		}
+	}
+	if !slices.Equal(asked, []string{"", `"v1"`}) {
+		t.Fatalf("If-None-Match sent = %q", asked)
+	}
+	if remaining, limit := c.RateLimit(); remaining != 998 || limit != 1000 {
+		t.Fatalf("rate limit = %d of %d", remaining, limit)
+	}
+}

@@ -36,6 +36,10 @@ type Entry struct {
 	// queued: its own change is what it adds to that, even once that entry
 	// has landed squashed.
 	StackedOnHead CommitSHA `json:"stacked_on_head,omitempty"`
+	// OwnChecksSuperseded: the entry was batched under [batching]
+	// own_checks = "supersede", which cancelled its own checks on its queued
+	// head, so they no longer say anything about it; its batches do.
+	OwnChecksSuperseded bool `json:"own_checks_superseded,omitempty"`
 }
 
 // Batch is entries tested together, on a batch branch built on a batch base.
