@@ -1,52 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "200a3e84b26bbffaaf4a58a044e279007a4dd6eb",
-      "branch": "merge-queue/batch-23",
-      "commits": {
-        "71": "d82ed70f0af01511854b1346729412392a3bfc09"
-      },
-      "created_at": "2026-12-26T06:22:28+00:00",
-      "head": "d82ed70f0af01511854b1346729412392a3bfc09",
-      "id": 23,
-      "prs": [
-        71
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "d574dfda9530473e",
-  "dashboard_times_digest": "a729880eda854f82",
-  "dashboard_written_at": "2026-12-26T06:27:37+00:00",
-  "entries": {
-    "71": {
-      "batch_limit": null,
-      "comment_id": 8086480743,
-      "enqueued_at": "2026-12-26T06:22:28+00:00",
-      "head": "b3d1fd6e788bfd45ba5c4d1e8881afc95800fdcf",
-      "pr": 71,
-      "priority": 0,
-      "status_digest": "263d44feed74bc7f"
-    },
-    "72": {
-      "batch_limit": null,
-      "comment_id": 8086569599,
-      "enqueued_at": "2026-12-26T06:27:37+00:00",
-      "head": "1457e7707a6f11dbe43454c76b6018d8f32ee64d",
-      "pr": 72,
-      "priority": 0,
-      "status_digest": "af5d1f98d6c20e10"
-    },
-    "73": {
-      "batch_limit": null,
-      "comment_id": 8086569937,
-      "enqueued_at": "2026-12-26T06:27:37+00:00",
-      "head": "7068008163c5cff1622628b60daf82287ecc0891",
-      "pr": 73,
-      "priority": 0,
-      "status_digest": "b8131f93a0ef5d99"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "88038b020a12f2e3",
+  "dashboard_times_digest": "1caccfbed25e56d2",
+  "dashboard_written_at": "2026-12-26T06:31:40+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -85,6 +42,35 @@
       "queued_at": "2026-12-10T07:46:53+00:00",
       "tested_since": "2026-12-10T07:46:53+00:00",
       "title": "Release v2.2.0"
+    },
+    {
+      "at": "2026-12-26T06:31:40+00:00",
+      "author": "kensac",
+      "batch": 23,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 71,
+      "queued_at": "2026-12-26T06:22:28+00:00",
+      "tested_since": "2026-12-26T06:22:28+00:00",
+      "title": "Show only live evictions and flakes once on the dashboard, and name the base in status comments"
+    },
+    {
+      "at": "2026-12-26T06:31:40+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 72,
+      "queued_at": "2026-12-26T06:27:37+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Write the state file onto a state branch that lacks it, and read changed paths whole"
+    },
+    {
+      "at": "2026-12-26T06:31:40+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 73,
+      "queued_at": "2026-12-26T06:27:37+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Send a creating POST once, and read every page of commit statuses"
     }
   ],
   "landed": [
@@ -103,8 +89,12 @@
     {
       "head": "03e566fb9cc370610a2667db05cdcd4f04ceb2c6",
       "pr": 66
+    },
+    {
+      "head": "b3d1fd6e788bfd45ba5c4d1e8881afc95800fdcf",
+      "pr": 71
     }
   ],
-  "next_batch": 24,
+  "next_batch": 25,
   "version": 1
 }
