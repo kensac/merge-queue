@@ -19,6 +19,9 @@ type Lanes interface {
 type GitHub interface {
 	// Repository is owner/name.
 	Repository() string
+	// RateLimit is the primary rate limit GitHub last reported: requests
+	// left and the hourly limit, 0 and 0 before it said.
+	RateLimit() (remaining, limit int)
 
 	CheckRequirements(ctx context.Context) ([]domain.CheckRequirement, error)
 	// PullRequests is every open pull request carrying a queue label, plus
@@ -55,8 +58,9 @@ type GitHub interface {
 	FastForward(ctx context.Context, branch domain.BranchName, commit domain.CommitSHA) error
 	DeleteBranch(ctx context.Context, branch domain.BranchName) error
 	OpenPullRequest(ctx context.Context, head, base domain.BranchName, title, body string) error
-	// WriteStatusComment edits comment, or the comment carrying the status
-	// marker, or creates one; it returns the comment's id.
+	// WriteStatusComment edits comment, or (when it is nil or gone) the
+	// comment carrying the status marker, or creates one; it returns the id
+	// of the comment written.
 	WriteStatusComment(ctx context.Context, entry domain.PullRequestNumber, comment *domain.CommentID,
 		body string) (domain.CommentID, error)
 	ReplyToComment(ctx context.Context, entry domain.PullRequestNumber, body string) error
@@ -64,7 +68,9 @@ type GitHub interface {
 	SetCommitStatus(ctx context.Context, commit domain.CommitSHA, state domain.CommitStatusState,
 		description string) error
 	AddLabels(ctx context.Context, entry domain.PullRequestNumber, labels []domain.LabelName) error
-	RemoveLabel(ctx context.Context, entry domain.PullRequestNumber, label domain.LabelName) error
+	// RemoveLabel removes a label, reporting whether the pull request
+	// carried it; one it does not carry is no error.
+	RemoveLabel(ctx context.Context, entry domain.PullRequestNumber, label domain.LabelName) (bool, error)
 	ClosePullRequest(ctx context.Context, entry domain.PullRequestNumber) error
 	RetargetPullRequest(ctx context.Context, number domain.PullRequestNumber, base domain.BranchName) error
 	DisableAutoMerge(ctx context.Context, nodeID string) error

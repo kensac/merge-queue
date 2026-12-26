@@ -47,6 +47,17 @@ top and become the release's notes.
   still bisected at once, instead of both waiting for the freeze to end.
 - A batch abandoned because the base moved outside the queue names the
   base branch, not `main`.
+- A watch over a first batch that passed but cannot land (the queue is
+  frozen, or protection refuses it), or that failed while
+  `pending_failure_depth` waits, reconciles every 5 minutes instead of
+  every 5 seconds, which ran out the workflow token's rate limit within
+  minutes.
+- A status comment someone deleted is written again instead of failing
+  every reconcile from then on.
+- `/queue dequeue` and `/queue priority` remove their labels even when the
+  comment's event predates them, as when `/queue` was commented just before.
+- A landing protection refuses is a warning in the run's output and job
+  summary, and is no longer listed among the actions applied.
 
 ## v2.2.0 (2026-12-10)
 

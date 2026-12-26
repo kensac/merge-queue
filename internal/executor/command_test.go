@@ -60,24 +60,38 @@ func TestAQueueCommandBecomesItsLabelAndDispatchesAReconcile(t *testing.T) {
 	}
 }
 
-func TestDequeueRemovesOnlyTheLabelsPresentAndDispatches(t *testing.T) {
+// The event's labels are those of when the comment was made: here a /queue
+// just before added the queue label after it. The dequeue removes it all
+// the same, and dispatches because the pull request carried it.
+func TestDequeueRemovesTheQueueLabelsTheEventDidNotSeeAndDispatches(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"}, "ready-to-merge", "bug")
-	event := commentEvent(7, "/queue dequeue", "MEMBER", "ready-to-merge", "bug")
+	event := commentEvent(7, "/queue dequeue", "MEMBER", "bug")
 	if err := w.command(w.executor(false), event, "q.yml"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{
-		"DELETE /repos/o/r/issues/7/labels/ready-to-merge",
-		"POST /repos/o/r/issues/comments/99/reactions",
-		"POST /repos/o/r/actions/workflows/q.yml/dispatches",
-	}
-	if got := w.gh.Writes(); !slices.Equal(got, want) {
-		t.Fatalf("writes = %v", got)
-	}
 	if !slices.Equal(w.gh.PullRequests[7].Labels, []string{"bug"}) {
 		t.Fatalf("labels = %v", w.gh.PullRequests[7].Labels)
+	}
+	if got := w.gh.Writes(); !slices.Contains(got, "DELETE /repos/o/r/issues/7/labels/ready-to-merge") ||
+		!slices.Equal(w.gh.Reactions, []string{"99:+1"}) || !slices.Equal(w.gh.Dispatches, []string{"q.yml@main"}) {
+		t.Fatalf("writes = %v, reactions = %v, dispatches = %v", got, w.gh.Reactions, w.gh.Dispatches)
+	}
+}
+
+// /queue priority high just after /queue priority low: the event has not
+// seen priority:low, which the pull request carries by now.
+func TestAPriorityChangeRemovesTheLevelTheEventDidNotSee(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[priority]\nlevels = { high = 10, low = -10 }\n")
+	w.openPullRequest(2, file("b.txt"), "ready-to-merge", "priority:low")
+	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER", "ready-to-merge"), "q.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labels := w.gh.PullRequests[2].Labels; !slices.Equal(labels, []string{"ready-to-merge", "priority:high"}) {
+		t.Fatalf("labels = %v", labels)
 	}
 }
 

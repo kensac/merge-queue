@@ -48,6 +48,13 @@ type Executor struct {
 	// CanOpenPullRequests: batch pull requests can be opened with a token
 	// whose events start workflows (MERGE_QUEUE_TOKEN, or a person's token).
 	CanOpenPullRequests bool
+
+	// judged is the outcome the last reconcile judged each batch's
+	// candidate commit to have, for the watch to wait for a change from.
+	// It is valid only on the executor that just reconciled: the watch reads
+	// it from the same executor, and nil (a reconcile that failed before
+	// judging, or none run) makes it wait for a change from pending.
+	judged map[domain.CommitSHA]domain.Outcome
 }
 
 // Report is what one reconcile did, for the log and the job summary.
@@ -260,6 +267,10 @@ func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
 	}
 	report.Requirements = domain.RequirementNames(snapshot.Requirements)
 	report.Capacity, report.CapacityReason = snapshot.Capacity, snapshot.CapacityReason
+	e.judged = map[domain.CommitSHA]domain.Outcome{}
+	for _, batch := range state.Batches {
+		e.judged[batch.Candidate] = snapshot.BatchVerdicts[batch.ID].Outcome
+	}
 
 	reconciliation := e.Planner.Begin(state, snapshot)
 	applier := &applier{executor: e, report: report}
@@ -324,15 +335,19 @@ type applier struct {
 	applied  int
 }
 
+// write makes one write, listing it in the report once it is made.
 func (a *applier) write(action domain.Action, write func() error) error {
 	description := action.Describe()
-	a.report.Writes = append(a.report.Writes, description)
 	if a.executor.DryRun {
 		slog.Info("dry run: would "+description, logAttributes(action)...)
-		return nil
+	} else {
+		slog.Info(description, logAttributes(action)...)
+		if err := write(); err != nil {
+			return err
+		}
 	}
-	slog.Info(description, logAttributes(action)...)
-	return write()
+	a.report.Writes = append(a.report.Writes, description)
+	return nil
 }
 
 // eventAttributes are an event's structured log keys.
@@ -445,7 +460,7 @@ func (a *applier) apply(ctx context.Context, action domain.Action, state *domain
 		labels := slices.Sorted(slices.Values(act.Labels))
 		return write(func() error {
 			for _, label := range labels {
-				if err := gh.RemoveLabel(ctx, act.Entry, label); err != nil {
+				if _, err := gh.RemoveLabel(ctx, act.Entry, label); err != nil {
 					return err
 				}
 			}
@@ -467,7 +482,10 @@ func (a *applier) apply(ctx context.Context, action domain.Action, state *domain
 	return fmt.Errorf("unknown action %T", action)
 }
 
-// fastForwardBase lands a batch, reporting whether the base moved.
+// fastForwardBase lands a batch, reporting whether the base moved. A
+// landing that fails (protection refusing it, until a rule the queue's
+// checks do not cover is met) is a warning: the batch stays, and the next
+// reconcile tries again.
 func (a *applier) fastForwardBase(ctx context.Context, landing domain.FastForwardBase) bool {
 	if !a.executor.MayLand {
 		slog.Info(landing.Describe()+": left to the reconcile on Actions", "batch", int(landing.Batch))
@@ -481,7 +499,8 @@ func (a *applier) fastForwardBase(ctx context.Context, landing domain.FastForwar
 		return a.executor.GitHub.FastForward(ctx, a.executor.settings().Base, landing.Candidate)
 	})
 	if err != nil {
-		slog.Error("landing was refused", "batch", int(landing.Batch), "error", err)
+		slog.Warn("landing was refused", "batch", int(landing.Batch), "error", err)
+		a.report.Warnings = append(a.report.Warnings, fmt.Sprintf("landing batch %d: %v", landing.Batch, err))
 		return false
 	}
 	return true
@@ -593,40 +612,41 @@ func (e *Executor) BatchInFlight(ctx context.Context) (bool, error) {
 // poll every five seconds and land within seconds of the last check. Only
 // polls that see a change count, a few dozen a batch. Should the limit run
 // low anyway (a quarter left), polls fall back to every thirty seconds. A
-// full reconcile at least every five minutes: events that arrive meanwhile
-// wait behind this one in its concurrency group, and five minutes is the
-// schedule's interval they would otherwise wait for.
+// full reconcile when the first batch's verdict changes, and otherwise at
+// least every five minutes: a first batch whose verdict is settled but that
+// stays (passed while frozen or refused by protection, failed while
+// pending_failure_depth waits) is reconciled that often, not every poll.
+// Events that arrive meanwhile wait behind this one in its concurrency
+// group, and five minutes is the schedule's interval they would otherwise
+// wait for.
 const (
 	PollInterval      = 5 * time.Second
 	SlowPollInterval  = 30 * time.Second
 	ReconcileInterval = 5 * time.Minute
 )
 
-// RateLimited reports the primary rate limit GitHub last reported, 0 and 0
-// before it said.
-type RateLimited interface {
-	RateLimit() (remaining, limit int)
-}
-
 // pollInterval is PollInterval, or SlowPollInterval once less than a
 // quarter of the rate limit is left.
 func (e *Executor) pollInterval() time.Duration {
-	if limited, ok := e.GitHub.(RateLimited); ok {
-		if remaining, limit := limited.RateLimit(); limit > 0 && remaining < limit/4 {
-			return SlowPollInterval
-		}
+	if remaining, limit := e.GitHub.RateLimit(); limit > 0 && remaining < limit/4 {
+		return SlowPollInterval
 	}
 	return PollInterval
 }
 
-// WaitForFirstBatchVerdict returns when the first batch's verdict settles,
-// ReconcileInterval passes, or the deadline comes.
+// WaitForFirstBatchVerdict returns when the first batch's verdict changes
+// from the one the last reconcile judged (pending, for a batch it did not
+// judge), ReconcileInterval passes, or the deadline comes.
 func (e *Executor) WaitForFirstBatchVerdict(ctx context.Context, deadline time.Time) error {
 	state, _, err := e.Store.Load(ctx)
 	if err != nil || len(state.Batches) == 0 {
 		return err
 	}
 	first := state.Batches[0]
+	judged, ok := e.judged[first.Candidate]
+	if !ok {
+		judged = domain.Pending
+	}
 	requirements, err := e.GitHub.CheckRequirements(ctx)
 	if err != nil {
 		return err
@@ -647,8 +667,8 @@ func (e *Executor) WaitForFirstBatchVerdict(ctx context.Context, deadline time.T
 		if err != nil {
 			return err
 		}
-		if verdict.Outcome != domain.Pending {
-			slog.Info("first batch's verdict settled", "batch", int(first.ID), "outcome", verdict.Outcome)
+		if verdict.Outcome != judged {
+			slog.Info("first batch's verdict changed", "batch", int(first.ID), "from", judged, "outcome", verdict.Outcome)
 			return nil
 		}
 	}
