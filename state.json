@@ -1,8 +1,8 @@
 {
   "batches": [],
-  "dashboard_digest": "2dc366004d748d16",
-  "dashboard_times_digest": "c7ba7283ed4f9d52",
-  "dashboard_written_at": "2026-12-26T06:45:31+00:00",
+  "dashboard_digest": "ef00900fabe38ffa",
+  "dashboard_times_digest": "317c9fb2827cab8b",
+  "dashboard_written_at": "2026-12-26T06:46:17+00:00",
   "entries": {},
   "history": [
     {
@@ -100,6 +100,15 @@
       "queued_at": "2026-12-26T06:40:58+00:00",
       "tested_since": "2026-12-26T06:40:58+00:00",
       "title": "Write the state file onto a state branch that lacks it, and read changed paths whole"
+    },
+    {
+      "at": "2026-12-26T06:46:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 77,
+      "queued_at": "2026-12-26T06:46:17+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Reconcile a frozen watch every five minutes, not every poll, and never send a configured webhook unsigned"
     }
   ],
   "landed": [
@@ -128,6 +137,6 @@
       "pr": 72
     }
   ],
-  "next_batch": 27,
+  "next_batch": 28,
   "version": 1
 }
