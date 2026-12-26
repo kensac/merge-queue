@@ -1,34 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "d82ed70f0af01511854b1346729412392a3bfc09",
-      "branch": "merge-queue/batch-26",
-      "commits": {
-        "72": "6a18b7acf496d8d46c03ec97796f1c1f0b6cbb6b"
-      },
-      "created_at": "2026-12-26T06:40:58+00:00",
-      "head": "6a18b7acf496d8d46c03ec97796f1c1f0b6cbb6b",
-      "id": 26,
-      "prs": [
-        72
-      ],
-      "why": "both ready entries"
-    }
-  ],
-  "dashboard_digest": "e1a44ac012545d18",
-  "dashboard_times_digest": "0205271506589012",
-  "dashboard_written_at": "2026-12-26T06:40:58+00:00",
-  "entries": {
-    "72": {
-      "batch_limit": null,
-      "comment_id": 8086569599,
-      "enqueued_at": "2026-12-26T06:40:58+00:00",
-      "head": "62ef8cfe31e68e61f2ed8e0f75a319b5d59ca86e",
-      "pr": 72,
-      "priority": 0,
-      "status_digest": "db619a4ee4a51a62"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "2dc366004d748d16",
+  "dashboard_times_digest": "c7ba7283ed4f9d52",
+  "dashboard_written_at": "2026-12-26T06:45:31+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -114,6 +89,17 @@
       "queued_at": "2026-12-26T06:40:58+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Watch for a change in the first batch, keep going past a deleted status comment, and report a refused landing"
+    },
+    {
+      "at": "2026-12-26T06:45:31+00:00",
+      "author": "kensac",
+      "batch": 26,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 72,
+      "queued_at": "2026-12-26T06:40:58+00:00",
+      "tested_since": "2026-12-26T06:40:58+00:00",
+      "title": "Write the state file onto a state branch that lacks it, and read changed paths whole"
     }
   ],
   "landed": [
@@ -136,6 +122,10 @@
     {
       "head": "b3d1fd6e788bfd45ba5c4d1e8881afc95800fdcf",
       "pr": 71
+    },
+    {
+      "head": "62ef8cfe31e68e61f2ed8e0f75a319b5d59ca86e",
+      "pr": 72
     }
   ],
   "next_batch": 27,
