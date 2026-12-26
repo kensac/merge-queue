@@ -1,38 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "cafde045232bd9bff64bbe41dafb025a349858d9",
-      "branch": "merge-queue/batch-41",
-      "commits": {
-        "75": "c534bf21553edeeb41b127378034e237a342e5a2"
-      },
-      "created_at": "2026-12-26T09:22:14+00:00",
-      "head": "c534bf21553edeeb41b127378034e237a342e5a2",
-      "id": 41,
-      "prs": [
-        75
-      ],
-      "reruns": [
-        160549121575,
-        160554272557
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "a2f780ce3b6ead5a",
-  "dashboard_times_digest": "25ba787ccf54fcbd",
-  "dashboard_written_at": "2026-12-26T09:57:58+00:00",
-  "entries": {
-    "75": {
-      "batch_limit": null,
-      "comment_id": 8086964302,
-      "enqueued_at": "2026-12-26T09:22:14+00:00",
-      "head": "ce9a6198b8ce3612dc24665e19cfd82ffca2fde0",
-      "pr": 75,
-      "priority": 0,
-      "status_digest": "733c7e483526d60c"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "12413a802107078c",
+  "dashboard_times_digest": "b5335f736f5aa9b0",
+  "dashboard_written_at": "2026-12-26T09:59:14+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -348,6 +319,17 @@
       "queued_at": "2026-12-26T08:43:32+00:00",
       "tested_since": "2026-12-26T08:43:32+00:00",
       "title": "Keep a stack in order past a held lane, delete a stack's branches after it lands together, and judge links from the newest checks"
+    },
+    {
+      "at": "2026-12-26T09:59:14+00:00",
+      "author": "kensac",
+      "batch": 41,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 75,
+      "queued_at": "2026-12-26T09:22:14+00:00",
+      "tested_since": "2026-12-26T09:22:14+00:00",
+      "title": "Pin the documented setup to the current release, and make the docs agree with the code"
     }
   ],
   "landed": [
@@ -398,6 +380,10 @@
     {
       "head": "e7df7d7bdc0781baf728b1f847fea5b71c8f0a41",
       "pr": 79
+    },
+    {
+      "head": "ce9a6198b8ce3612dc24665e19cfd82ffca2fde0",
+      "pr": 75
     }
   ],
   "next_batch": 42,
