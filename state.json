@@ -1,34 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "857281438484e1e9614b20a42f343782a2198580",
-      "branch": "merge-queue/batch-39",
-      "commits": {
-        "77": "77b707d379f8fedc5b216fb818f15d9c036c4d96"
-      },
-      "created_at": "2026-12-26T08:24:34+00:00",
-      "head": "77b707d379f8fedc5b216fb818f15d9c036c4d96",
-      "id": 39,
-      "prs": [
-        77
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "7cfa437549d33adf",
-  "dashboard_times_digest": "e3b85e85ae47cad3",
-  "dashboard_written_at": "2026-12-26T08:29:43+00:00",
-  "entries": {
-    "77": {
-      "batch_limit": null,
-      "comment_id": 8086900469,
-      "enqueued_at": "2026-12-26T08:24:34+00:00",
-      "head": "e57fa72342e4d392b3bd424eece6bd1e8f1f72a0",
-      "pr": 77,
-      "priority": 0,
-      "status_digest": "90edeff4dbf16b01"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "ea1becb6fad115ca",
+  "dashboard_times_digest": "214834d41974e988",
+  "dashboard_written_at": "2026-12-26T08:31:05+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -322,6 +297,17 @@
       "queued_at": "2026-12-26T07:44:39+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Keep a stack in order past a held lane, delete a stack's branches after it lands together, and judge links from the newest checks"
+    },
+    {
+      "at": "2026-12-26T08:31:05+00:00",
+      "author": "kensac",
+      "batch": 39,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 77,
+      "queued_at": "2026-12-26T08:24:34+00:00",
+      "tested_since": "2026-12-26T08:24:34+00:00",
+      "title": "Keep the watch's GitHub client across reconciles, and never send a configured webhook unsigned"
     }
   ],
   "landed": [
@@ -364,6 +350,10 @@
     {
       "head": "08042aca904b9e4752b7d1245588a088148104af",
       "pr": 81
+    },
+    {
+      "head": "e57fa72342e4d392b3bd424eece6bd1e8f1f72a0",
+      "pr": 77
     }
   ],
   "next_batch": 40,
