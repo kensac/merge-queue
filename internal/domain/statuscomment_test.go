@@ -92,7 +92,7 @@ func TestTheDefaultSettingsKeepTheQueuedCommentsV1Text(t *testing.T) {
 	snapshot := &domain.Snapshot{
 		PullRequests: map[domain.PullRequestNumber]*domain.PullRequest{3: {Number: 3}, 9: {Number: 9}},
 		BatchVerdicts: map[domain.BatchID]domain.Verdict{4: {Outcome: domain.Pending, Pending: []domain.CheckName{"check"},
-			Links: map[domain.CheckName]string{"check": "https://ci/run/1"}}},
+			Newest: map[domain.CheckName]domain.Check{"check": {Name: "check", State: domain.CheckRunning, Link: "https://ci/run/1"}}}},
 	}
 	view, ok := planner.ViewEntry(state, snapshot, 3)
 	if !ok {

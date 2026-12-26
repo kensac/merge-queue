@@ -90,11 +90,10 @@ type onActions struct {
 // in state: failed, or cancelled (and so pending).
 func endedOnActions(state domain.CheckState, checks ...onActions) domain.Verdict {
 	verdict := domain.Verdict{
-		Outcome: domain.Failed, Links: map[domain.CheckName]string{}, Newest: map[domain.CheckName]domain.Check{},
+		Outcome: domain.Failed, Newest: map[domain.CheckName]domain.Check{},
 	}
 	for _, check := range checks {
 		link := fmt.Sprintf("https://github.com/o/r/actions/runs/%d/job/%d", check.workflowRun, check.checkRun)
-		verdict.Links[check.name] = link
 		verdict.Newest[check.name] = domain.Check{
 			Name: check.name, State: state, Link: link, CheckRun: domain.CheckRunID(check.checkRun),
 		}
