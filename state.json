@@ -1,9 +1,34 @@
 {
-  "batches": [],
-  "dashboard_digest": "6b3337c01abc12cb",
-  "dashboard_times_digest": "fdbe2ac7e0dd1cbb",
-  "dashboard_written_at": "2026-12-26T07:04:46+00:00",
-  "entries": {},
+  "batches": [
+    {
+      "base": "470725c242e5bb0696f78b6099338850c7cfdb92",
+      "branch": "merge-queue/batch-32",
+      "commits": {
+        "76": "1fdb8abcdccfc7bc8322af0fcb0e39b34ad1aaad"
+      },
+      "created_at": "2026-12-26T07:05:20+00:00",
+      "head": "1fdb8abcdccfc7bc8322af0fcb0e39b34ad1aaad",
+      "id": 32,
+      "prs": [
+        76
+      ],
+      "why": "both ready entries"
+    }
+  ],
+  "dashboard_digest": "80383c8353af88d3",
+  "dashboard_times_digest": "62f44d2d6f33f146",
+  "dashboard_written_at": "2026-12-26T07:05:20+00:00",
+  "entries": {
+    "76": {
+      "batch_limit": null,
+      "comment_id": 8086808549,
+      "enqueued_at": "2026-12-26T07:05:20+00:00",
+      "head": "805d4071a4134ea9a09dbb11967713b57a059183",
+      "pr": 76,
+      "priority": 0,
+      "status_digest": "30ffbc27e9e8cfbc"
+    }
+  },
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -174,6 +199,15 @@
       "queued_at": "2026-12-26T06:59:14+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Match labels without regard to case, stop a lane command's children at its timeout, and check second-stage and dashboard wiring"
+    },
+    {
+      "at": "2026-12-26T07:05:20+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 77,
+      "queued_at": "2026-12-26T07:05:20+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Reconcile a frozen watch every five minutes, not every poll, and never send a configured webhook unsigned"
     }
   ],
   "landed": [
@@ -206,6 +240,6 @@
       "pr": 74
     }
   ],
-  "next_batch": 32,
+  "next_batch": 33,
   "version": 1
 }
