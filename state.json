@@ -1,8 +1,8 @@
 {
   "batches": [],
-  "dashboard_digest": "a0cd61efcf6c9d49",
-  "dashboard_times_digest": "01aff5c001333b13",
-  "dashboard_written_at": "2026-12-26T06:47:22+00:00",
+  "dashboard_digest": "8f74e77fa9e2a0f8",
+  "dashboard_times_digest": "2f77868c4aa921e6",
+  "dashboard_written_at": "2026-12-26T06:50:05+00:00",
   "entries": {},
   "history": [
     {
@@ -127,6 +127,15 @@
       "queued_at": "2026-12-26T06:47:22+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Rerun a batch's checks once per attempt, and keep testing while frozen"
+    },
+    {
+      "at": "2026-12-26T06:50:05+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 75,
+      "queued_at": "2026-12-26T06:50:05+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Pin the documented setup to the current release, and make the docs agree with the code"
     }
   ],
   "landed": [
@@ -155,6 +164,6 @@
       "pr": 72
     }
   ],
-  "next_batch": 29,
+  "next_batch": 30,
   "version": 1
 }
