@@ -142,6 +142,14 @@ func TestTheDashboardOfBatchesWithAFailure(t *testing.T) {
 	if strings.Contains(body, "Make #5 (Change 5) a hotfix") {
 		t.Errorf("a hotfix is offered to become one")
 	}
+	if flakes := strings.Count(body, "| test | 1 "); flakes != 1 {
+		t.Errorf("the flaky check is listed %d times", flakes)
+	}
+	_, charts, _ := strings.Cut(body, "<summary><b>The last 14 days</b></summary>")
+	charts, _, _ = strings.Cut(charts, "</details>")
+	if strings.Contains(charts, "7 days") {
+		t.Errorf("the 14 days' charts hold the last 7 days' analytics:\n%s", charts)
+	}
 }
 
 func TestTheDashboardOfLanesAndStacks(t *testing.T) {
@@ -212,4 +220,109 @@ func TestEveryBoxTheDashboardOffersIsOneItReads(t *testing.T) {
 	if len(unknown) != 0 || len(ticked) != 5 {
 		t.Fatalf("ticked %v, unknown %v", ticked, unknown)
 	}
+}
+
+// A pull request is offered for requeueing only while its newest exit is an
+// eviction: once it landed or was withdrawn, there is nothing to requeue.
+func TestTheDashboardOffersToRequeueOnlyAPullRequestWhoseNewestExitIsAnEviction(t *testing.T) {
+	t.Parallel()
+	evicted := func(reason domain.EvictionReason, ago time.Duration) domain.Exit {
+		return domain.Exit{PullRequest: 5, Kind: domain.ExitEvicted, Reason: string(reason),
+			QueuedAt: at(ago + 10*time.Minute), At: at(ago), Title: "Change 5", Author: "alice"}
+	}
+	cases := map[string]struct {
+		history []domain.Exit
+		want    string
+	}{
+		"evicted-then-landed": {history: []domain.Exit{evicted(domain.EvictedConflict, 50*time.Minute),
+			{PullRequest: 5, Kind: domain.ExitLanded, QueuedAt: at(40 * time.Minute), At: at(20 * time.Minute),
+				Batch: 2, BatchSize: 1, TestedSince: at(30 * time.Minute), Title: "Change 5", Author: "alice"}}},
+		"evicted-then-withdrawn": {history: []domain.Exit{evicted(domain.EvictedConflict, 50*time.Minute),
+			{PullRequest: 5, Kind: domain.ExitWithdrawn, Reason: string(domain.WithdrawnClosed),
+				QueuedAt: at(40 * time.Minute), At: at(20 * time.Minute), Title: "Change 5", Author: "alice"}}},
+		"evicted-twice": {history: []domain.Exit{evicted(domain.EvictedConflict, 50*time.Minute),
+			evicted(domain.EvictedFailedAlone, 20*time.Minute)}, want: domain.EvictedFailedAlone.Text()},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newDashboardWorld()
+			w.state.History = tc.history
+			body := domain.Dashboard(w.settings, w.state, w.snapshot, domain.PriorityThenFIFO{}, dashboardNow)
+			if requeues := strings.Count(body, "mq:action=requeue"); requeues != map[bool]int{true: 1, false: 0}[tc.want != ""] {
+				t.Fatalf("%d requeue boxes in:\n%s", requeues, body)
+			}
+			if tc.want != "" && !strings.Contains(body, "Requeue [#5](https://github.com/o/r/pull/5) Change 5: "+tc.want) {
+				t.Fatalf("missing the newest eviction in:\n%s", body)
+			}
+			golden(t, "dashboard-"+name, body)
+		})
+	}
+}
+
+// The dashboard is rewritten at once when anything but its times changed,
+// and at most every five minutes when only they did. Its "Updated" stamp
+// moves on every reconcile, so it counts as neither: an idle queue's
+// dashboard is never rewritten.
+func TestTheDashboardIsRewrittenAtOnceForAChangeAndEveryFewMinutesForItsTimes(t *testing.T) {
+	t.Parallel()
+	reconcileAt := func(f *fixture, now string) bool {
+		t.Helper()
+		f.snapshot.Now = now
+		plan, _ := f.plan()
+		f.state = plan.State
+		return slices.ContainsFunc(plan.Actions, func(action domain.Action) bool {
+			_, ok := action.(domain.WriteDashboard)
+			return ok
+		})
+	}
+	withDashboard := func() *fixture {
+		f := newFixture(t)
+		f.settings.Dashboard, f.settings.DashboardLabel = true, "merge-queue:dashboard"
+		return f
+	}
+
+	t.Run("a queue whose times moved", func(t *testing.T) {
+		t.Parallel()
+		f := withDashboard()
+		f.queued(1)
+		f.batch(&pending, 1)
+		if !reconcileAt(f, "2026-01-01T00:10:00Z") {
+			t.Fatal("the first reconcile does not write the dashboard")
+		}
+		if reconcileAt(f, "2026-01-01T00:11:00Z") {
+			t.Fatal("a minute later, with only the times moved, the dashboard is rewritten")
+		}
+		stable, times := f.state.DashboardDigest, f.state.DashboardTimesDigest
+		if !reconcileAt(f, "2026-01-01T00:15:00Z") {
+			t.Fatal("five minutes later the moved times are not written")
+		}
+		if f.state.DashboardDigest != stable || f.state.DashboardTimesDigest == times {
+			t.Fatalf("digests %s/%s became %s/%s", stable, times, f.state.DashboardDigest, f.state.DashboardTimesDigest)
+		}
+	})
+
+	t.Run("a queue that changed", func(t *testing.T) {
+		t.Parallel()
+		f := withDashboard()
+		f.queued(1)
+		f.batch(&pending, 1)
+		reconcileAt(f, "2026-01-01T00:10:00Z")
+		f.state.Entries[2] = &domain.Entry{PullRequest: 2, QueuedHead: "h2", QueuedAt: "2026-01-01T00:10:30Z"}
+		f.pullRequest(2)
+		if !reconcileAt(f, "2026-01-01T00:11:00Z") {
+			t.Fatal("a newly queued entry is not written at once")
+		}
+	})
+
+	t.Run("an idle queue", func(t *testing.T) {
+		t.Parallel()
+		f := withDashboard()
+		reconcileAt(f, "2026-01-01T00:10:00Z")
+		for _, now := range []string{"2026-01-01T00:20:00Z", "2026-01-01T01:00:00Z"} {
+			if reconcileAt(f, now) {
+				t.Fatalf("an idle queue's dashboard is rewritten at %s", now)
+			}
+		}
+	})
 }

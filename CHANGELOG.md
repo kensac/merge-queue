@@ -7,6 +7,18 @@ top and become the release's notes.
 
 ## Unreleased
 
+### Fixed
+
+- The dashboard no longer offers to requeue a pull request that was evicted
+  and has since landed or been closed: an eviction is listed only while it is
+  the pull request's newest exit.
+- The dashboard lists its flaky checks once, and its 7-day summary is no
+  longer inside the 14-day charts.
+- Status comments name the configured `[queue] base` instead of `main`, and
+  with `landing = "merge"` a queued pull request's comment says it will be
+  shown as merged rather than closed. The default `main` and squash landing
+  write the same text as before.
+
 ## v2.2.0 (2026-12-10)
 
 Install with `go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.2.0`,

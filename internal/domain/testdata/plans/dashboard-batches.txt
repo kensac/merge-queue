@@ -63,6 +63,18 @@ Failed on a batch, then passed when the queue retried them.
 
 </details>
 
+<details><summary><b>The last 7 days</b></summary>
+
+| Queued now | Batches testing | Landed | Evicted | Withdrawn | Landings | Mean batch | Median wait | 90th percentile wait |
+| --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| 5 | 2 | 6 | 1 | 0 | 4 | 1.5 | 20m | 30m |
+
+| Evicted because | Pull requests |
+| --- | --: |
+| it does not apply cleanly; rebase it onto main and label it again | 1 |
+
+</details>
+
 <details><summary><b>The last 14 days</b></summary>
 
 ```mermaid
@@ -80,20 +92,6 @@ xychart-beta
     y-axis "Minutes" 0 --> 30
     line [0, 0, 0, 0, 0, 0, 0, 0, 30, 20, 0, 30, 20, 0]
 ```
-
-### The last 7 days
-
-| Queued now | Batches testing | Landed | Evicted | Withdrawn | Landings | Mean batch | Median wait | 90th percentile wait |
-| --: | --: | --: | --: | --: | --: | --: | --: | --: |
-| 5 | 2 | 6 | 1 | 0 | 4 | 1.5 | 20m | 30m |
-
-| Evicted because | Pull requests |
-| --- | --: |
-| it does not apply cleanly; rebase it onto main and label it again | 1 |
-
-| Flaky check | Flakes |
-| --- | --: |
-| test | 1 |
 
 </details>
 

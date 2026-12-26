@@ -420,7 +420,7 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 			r.remember(Exit{PullRequest: number, Kind: ExitLanded, QueuedAt: entry.QueuedAt,
 				Batch: batch.ID, BatchSize: len(batch.Entries), TestedSince: batch.CreatedAt})
 		}
-		landed := LandedComment(batch, number, repository)
+		landed := LandedComment(batch, number, repository, r.settings.Base)
 		if r.settings.landingStyle() == MergeLanding {
 			landed = MergedComment(batch, number, repository, r.settings.Base)
 		}
@@ -831,7 +831,8 @@ func servingOrder(state *State, ordering Ordering) []PullRequestNumber {
 func viewOf(settings Settings, state *State, snapshot *Snapshot, order []PullRequestNumber,
 	number PullRequestNumber,
 ) EntryView {
-	view := EntryView{Position: slices.Index(order, number) + 1, Total: len(order), Freezes: snapshot.Freezes}
+	view := EntryView{Position: slices.Index(order, number) + 1, Total: len(order), Freezes: snapshot.Freezes,
+		Base: settings.Base, Style: settings.landingStyle()}
 	if batch := state.BatchHolding(number); batch != nil {
 		progress := "starting checks"
 		if verdict, judged := snapshot.BatchVerdicts[batch.ID]; judged {
