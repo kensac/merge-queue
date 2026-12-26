@@ -56,6 +56,10 @@ type PullRequest struct {
 	// Issue marks an issue, which GitHub numbers with the pull requests:
 	// it has labels, comments and a title, and no branches.
 	Issue bool
+	// RollupCommit, when set, is the commit GraphQL reports as the pull
+	// request's last, with that commit's checks: GitHub's GraphQL can lag a
+	// push that has already moved the head.
+	RollupCommit string
 }
 
 // CheckRun is one check run on a commit.
