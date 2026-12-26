@@ -1,8 +1,8 @@
 {
   "batches": [],
-  "dashboard_digest": "7386f4228584ca95",
-  "dashboard_times_digest": "b2911494f8d6c1d5",
-  "dashboard_written_at": "2026-12-26T07:10:54+00:00",
+  "dashboard_digest": "08d23b8044059a0f",
+  "dashboard_times_digest": "ca5e4a2e10b199e6",
+  "dashboard_written_at": "2026-12-26T07:13:54+00:00",
   "entries": {
     "75": {
       "batch_limit": null,
@@ -204,6 +204,15 @@
       "queued_at": "2026-12-26T07:05:20+00:00",
       "tested_since": "2026-12-26T07:05:20+00:00",
       "title": "Watch for a change in the first batch, keep going past a deleted status comment, and report a refused landing"
+    },
+    {
+      "at": "2026-12-26T07:13:54+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 78,
+      "queued_at": "2026-12-26T07:13:54+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Match labels without regard to case, stop a lane command's children at its timeout, and check second-stage and dashboard wiring"
     }
   ],
   "landed": [
@@ -240,6 +249,6 @@
       "pr": 76
     }
   ],
-  "next_batch": 33,
+  "next_batch": 34,
   "version": 1
 }
