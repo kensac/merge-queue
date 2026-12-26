@@ -507,13 +507,15 @@ flowchart TB
   build.
 - **Invariants 9, 10 and 11**: random histories stack a third of new pull
   requests on an open one, half the seeds isolate pull requests by label
-  and by path, and half put files in lanes. After every reconcile the
-  harness checks that no batch holds an entry to isolate with another or
-  entries of two lanes, and that no stacked entry is batched ahead of the
-  one below; at the end, that each landed pull request landed
-  after every landed one its head is built on. Golden plans and
-  `TestAStackLandsInOrderAndOutlivesItsBaseBranch` (both landing styles) and
-  `TestLanesNeverShareABatch` (paths and a command) cover the rest.
+  and by path, and half put files in lanes and hold batches for more
+  entries (`[batching] wait`). After every reconcile the harness checks
+  that no batch holds an entry to isolate with another or entries of two
+  lanes, and that no stacked entry is batched ahead of the one below or
+  while the one below is queued outside every batch; at the end, that each
+  landed pull request landed after every landed one its head is built on.
+  Golden plans and `TestAStackLandsInOrderAndOutlivesItsBaseBranch` (both
+  landing styles) and `TestLanesNeverShareABatch` (paths and a command)
+  cover the rest.
 - **Invariant 7**: batches are built with `git merge --squash` in a throwaway
   worktree (`internal/gitrepo`), which runs no hooks and no code.
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and

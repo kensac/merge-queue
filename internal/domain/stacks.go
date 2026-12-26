@@ -20,19 +20,22 @@ func (r *Reconciliation) stackedOn(pullRequest *PullRequest) PullRequestNumber {
 	return 0
 }
 
-// stackedOnQueued is the pull request one that does not target the base is
-// stacked on, and whether that makes it eligible: it is queued, or it has
-// landed (then landedHead is where).
-func (r *Reconciliation) stackedOnQueued(pullRequest *PullRequest) (parent PullRequestNumber, queued bool) {
+// stackedOnHead is the pull request one that does not target the base is
+// stacked on, and the head its change is added to: the queued head of the
+// one below while it is queued, or its landed head once it landed. The head
+// is empty otherwise, when the pull request may not be queued.
+func (r *Reconciliation) stackedOnHead(pullRequest *PullRequest) (parent PullRequestNumber, head CommitSHA) {
 	parent = r.stackedOn(pullRequest)
 	if parent == 0 {
-		return 0, false
+		return 0, ""
 	}
-	if r.state.Entries[parent] != nil {
-		return parent, true
+	if entry := r.state.Entries[parent]; entry != nil {
+		return parent, entry.QueuedHead
 	}
-	landed := r.snapshot.PullRequests[parent]
-	return parent, landed.State != PullRequestOpen && r.state.LandedHead(parent) != ""
+	if r.snapshot.PullRequests[parent].State == PullRequestOpen {
+		return parent, ""
+	}
+	return parent, r.state.LandedHead(parent)
 }
 
 // inStackOrder orders pull request numbers so that each comes after the one
@@ -66,9 +69,10 @@ func (r *Reconciliation) withdrawStackedOn(number PullRequestNumber) {
 // retargetStackedOn points the pull requests the queue knows are stacked on
 // a landed entry at the base. Under the squash landing, one in the same
 // batch is closed instead; under the merge landing, its base must hold its
-// head for GitHub to mark it merged. One the queue does not know about yet
-// keeps its base (the landed head branch is kept for it) until it is
-// queued.
+// head for GitHub to mark it merged. The landed head branches are deleted
+// after every entry of the batch is closed or retargeted. One the queue
+// does not know about yet keeps its base (the landed head branch is kept for
+// it) until it is queued.
 func (r *Reconciliation) retargetStackedOn(batch *Batch, number PullRequestNumber) {
 	for _, child := range sortedNumbers(r.snapshot.PullRequests) {
 		pullRequest := r.snapshot.PullRequests[child]
@@ -95,15 +99,11 @@ func (r *Reconciliation) rememberLanded(number PullRequestNumber, head CommitSHA
 // retargeted at the base, and the landed head branch deleted when nothing
 // else targets it.
 func (r *Reconciliation) admitStacked(entry *Entry, pullRequest *PullRequest) {
-	parent, queued := r.stackedOnQueued(pullRequest)
-	switch {
-	case !queued:
-		return
-	case r.state.Entries[parent] != nil:
-		entry.StackedOnHead = r.state.Entries[parent].QueuedHead
+	parent, head := r.stackedOnHead(pullRequest)
+	entry.StackedOnHead = head
+	if head == "" || r.state.Entries[parent] != nil {
 		return
 	}
-	entry.StackedOnHead = r.state.LandedHead(parent)
 	r.retargeted[pullRequest.Number] = true
 	r.act(RetargetPullRequest{Entry: pullRequest.Number, Base: r.settings.Base, Landed: parent})
 	if landed := r.snapshot.PullRequests[parent]; r.settings.DeleteHeadBranch && landed.HeadRepository == r.snapshot.Repository {
@@ -139,4 +139,22 @@ func (r *Reconciliation) inStackOrderReady(ordered []*Entry) []*Entry {
 		}
 	}
 	return ready
+}
+
+// keepInStackOrder keeps the ready entries keep accepts, leaving out any
+// stacked on one left out. The ready entries are in stack order, each after
+// the unbatched entry it is stacked on, so whatever leaves out the one below
+// leaves out the stack above it too: no batch tests a stacked entry ahead of
+// the one below.
+func (r *Reconciliation) keepInStackOrder(ready []*Entry, keep func(*Entry) bool) []*Entry {
+	var kept []*Entry
+	left := map[PullRequestNumber]bool{}
+	for _, entry := range ready {
+		if !keep(entry) || left[r.stackedOn(r.snapshot.PullRequests[entry.PullRequest])] {
+			left[entry.PullRequest] = true
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	return kept
 }

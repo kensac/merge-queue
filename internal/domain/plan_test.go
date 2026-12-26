@@ -61,16 +61,19 @@ func newFixture(t *testing.T) *fixture {
 var (
 	passed  = domain.Verdict{Outcome: domain.Passed}
 	pending = domain.Verdict{Outcome: domain.Pending, Pending: []domain.CheckName{"check"}}
-	failed  = domain.Verdict{
+	// failed is a failure the queue cannot rerun: its check ran outside
+	// Actions.
+	failed = domain.Verdict{
 		Outcome: domain.Failed, Failed: []domain.CheckName{"check"},
-		Links: map[domain.CheckName]string{"check": "https://github.com/o/r/actions/runs/40/job/41"},
+		Newest: map[domain.CheckName]domain.Check{"check": {
+			Name: "check", State: domain.CheckFailed, Link: "https://ci.example/check/41",
+		}},
 	}
 )
 
 // failedOnActions is a failure the queue can rerun: its check ran on Actions.
 var failedOnActions = domain.Verdict{
 	Outcome: domain.Failed, Failed: []domain.CheckName{"check"},
-	Links: map[domain.CheckName]string{"check": "https://github.com/o/r/actions/runs/40/job/41"},
 	Newest: map[domain.CheckName]domain.Check{"check": {
 		Name: "check", State: domain.CheckFailed, Link: "https://github.com/o/r/actions/runs/40/job/41", CheckRun: 41,
 	}},
@@ -126,7 +129,7 @@ func cancelledBy(link string) domain.Verdict {
 	check := domain.Check{Name: "check", State: domain.CheckCancelled, Link: link, CheckRun: 41}
 	return domain.Verdict{
 		Outcome: domain.Pending, Pending: []domain.CheckName{"check"}, Cancelled: []domain.CheckName{"check"},
-		Links: map[domain.CheckName]string{"check": link}, Newest: map[domain.CheckName]domain.Check{"check": check},
+		Newest: map[domain.CheckName]domain.Check{"check": check},
 	}
 }
 
@@ -512,6 +515,11 @@ var scenarios = map[string]func(f *fixture){
 		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
 		f.queued(1, 2)
 	},
+	"a pull request stacked on one that landed is retargeted and queued on its landed head": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.State = domain.PullRequestClosed; p.Labels = nil })
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.state.Landed = []domain.LandedEntry{{PullRequest: 1, Head: "h1"}}
+	},
 	"a stack is batched together in order": func(f *fixture) {
 		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
 		f.queued(2, 1)
@@ -526,6 +534,11 @@ var scenarios = map[string]func(f *fixture){
 		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
 		f.queued(1, 2)
 		f.batch(&passed, 1)
+	},
+	"a stack landing together closes both before deleting their branches": func(f *fixture) {
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(1, 2)
+		f.batch(&passed, 1, 2)
 	},
 
 	// Retries, flakes and failing fast.
@@ -756,6 +769,33 @@ var scenarios = map[string]func(f *fixture){
 		f.snapshot.PullRequests[3].ChangedFiles = []string{"web/index.html"}
 		f.settings.MaxBatchSize = 1
 		f.snapshot.Capacity = 1
+	},
+	"a stacked entry waits while the lane below is held": func(f *fixture) {
+		f.settings.LanePaths = map[string][]string{"web": {"web/**"}, "api": {"api/**"}}
+		f.settings.BatchWait = 15 * time.Minute
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(1, 2, 3)
+		f.snapshot.PullRequests[1].ChangedFiles = []string{"api/main.go"}
+		f.snapshot.PullRequests[2].ChangedFiles = []string{"web/app.ts"}
+		f.snapshot.PullRequests[3].ChangedFiles = []string{"web/index.html"}
+		// #1 (api) is served first and held; #3 (web) waited long enough.
+		f.settings.PriorityLevels = map[string]int{"high": 1}
+		f.settings.PriorityLabelPrefix = "priority:"
+		f.snapshot.PullRequests[1].Labels = append(f.snapshot.PullRequests[1].Labels, "priority:high")
+		f.state.Entries[3].QueuedAt = "2025-12-31T23:00:00+00:00"
+		f.snapshot.Capacity = 2
+	},
+	"a stacked hotfix waits while the lane below is held": func(f *fixture) {
+		f.settings.LanePaths = map[string][]string{"web": {"web/**"}, "api": {"api/**"}}
+		f.settings.BatchWait = 15 * time.Minute
+		f.pullRequest(2, func(p *domain.PullRequest) {
+			p.BaseBranch = "branch-1"
+			p.Labels = []domain.LabelName{"ready-to-merge:hotfix"}
+		})
+		f.queued(1, 2)
+		f.snapshot.PullRequests[1].ChangedFiles = []string{"api/main.go"}
+		f.snapshot.PullRequests[2].ChangedFiles = []string{"web/app.ts"}
+		f.snapshot.Capacity = 2
 	},
 
 	// Batching.
@@ -1074,7 +1114,7 @@ func TestBisectionNarrowsToTheEntryThatFailsAlone(t *testing.T) {
 		state = plan.State
 	}
 	if len(departed) != 1 || departed[0].Entry != 3 || departed[0].Reason != domain.EvictedFailedAlone ||
-		!strings.Contains(departed[0].Detail, "actions/runs/40") {
+		!strings.Contains(departed[0].Detail, "https://ci.example/check/41") {
 		t.Fatalf("departed = %+v", departed)
 	}
 	slices.Sort(landed)

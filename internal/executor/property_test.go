@@ -74,13 +74,20 @@ func history(t *testing.T, seed uint64) {
 	}
 	// Every other pair of seeds batches adaptively, isolates labelled pull
 	// requests and changes to d.txt, and has priority levels.
-	batching := ""
-	if seed%4 >= 2 {
-		batching = "[batching]\nadaptive = true\nisolate_label = \"isolate\"\nisolate_paths = [\"d.txt\"]\n" +
-			"[priority]\nlevels = { high = 5, low = -5 }\n"
+	isolating := seed%4 >= 2
+	batching, priority := "[batching]\n", ""
+	if isolating {
+		batching += "adaptive = true\nisolate_label = \"isolate\"\nisolate_paths = [\"d.txt\"]\n"
+		priority = "[priority]\nlevels = { high = 5, low = -5 }\n"
 	}
 	// Seeds 4 to 7 of every 8 put a.txt and b.txt in one lane, c.txt in
-	// another.
+	// another, and hold a batch for more entries: one lane waits while
+	// another forms, with stacks across the two.
+	lanes := ""
+	if seed%8 >= 4 {
+		lanes = "[lanes]\npaths = { ab = [\"a.txt\", \"b.txt\"], c = [\"c.txt\"] }\n"
+		batching += "wait = \"5m\"\nwait_reason = \"share CI runs\"\n"
+	}
 	checks := ""
 	// Seeds 2, 3, 6 and 7 of every 8 retry a failed batch once; some pull
 	// requests are flaky, failing a batch's first run only.
@@ -100,11 +107,7 @@ func history(t *testing.T, seed uint64) {
 	if seed%3 == 2 {
 		checks += "second_stage_workflows = [\"e2e.yml\"]\nsecond_stage_checks = [\"e2e\"]\n"
 	}
-	lanes := ""
-	if seed%8 >= 4 {
-		lanes = "[lanes]\npaths = { ab = [\"a.txt\", \"b.txt\"], c = [\"c.txt\"] }\n"
-	}
-	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n"+batching+lanes+"[checks]\n"+checks)
+	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n"+batching+priority+lanes+"[checks]\n"+checks)
 	next := 1
 	files := []string{"a.txt", "b.txt", "c.txt", "shared.txt", "d.txt"}
 	var queued []*fakegithub.PullRequest
@@ -129,10 +132,10 @@ func history(t *testing.T, seed uint64) {
 		if random.IntN(6) == 0 {
 			labels = []string{"ready-to-merge:hotfix"}
 		}
-		if batching != "" && random.IntN(5) == 0 {
+		if isolating && random.IntN(5) == 0 {
 			labels = append(labels, "isolate")
 		}
-		if batching != "" && random.IntN(3) == 0 {
+		if isolating && random.IntN(3) == 0 {
 			labels = append(labels, []string{"priority:high", "priority:low"}[random.IntN(2)])
 		}
 		if on := pick(); on != nil && on.State == "OPEN" && !on.Batch && random.IntN(3) == 0 {

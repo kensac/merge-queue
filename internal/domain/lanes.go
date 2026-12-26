@@ -54,26 +54,11 @@ func (r *Reconciliation) inLane(ready []*Entry, lane Lane) []*Entry {
 	if !r.settings.lanesOn() {
 		return ready
 	}
-	var kept []*Entry
-	left := map[PullRequestNumber]bool{}
-	for _, entry := range ready {
-		if r.laneOf(entry) != lane || left[r.stackedOn(r.snapshot.PullRequests[entry.PullRequest])] {
-			left[entry.PullRequest] = true
-			continue
-		}
-		kept = append(kept, entry)
-	}
-	return kept
+	return r.keepInStackOrder(ready, func(entry *Entry) bool { return r.laneOf(entry) == lane })
 }
 
 // notHeld leaves out the ready entries of lanes held for more entries in
-// this reconcile.
+// this reconcile, and any stacked on one left out.
 func (r *Reconciliation) notHeld(ready []*Entry) []*Entry {
-	var kept []*Entry
-	for _, entry := range ready {
-		if !r.heldLanes[r.laneOf(entry)] {
-			kept = append(kept, entry)
-		}
-	}
-	return kept
+	return r.keepInStackOrder(ready, func(entry *Entry) bool { return !r.heldLanes[r.laneOf(entry)] })
 }

@@ -706,6 +706,11 @@ func TestAStackLandsInOrderAndOutlivesItsBaseBranch(t *testing.T) {
 			if landed := w.landed(); !slices.Equal(landed, []int{1, 2}) {
 				t.Fatalf("landed %v", landed)
 			}
+			// #1 and #2 landed together, and nothing targets #1's head
+			// branch any more.
+			if len(w.gh.Landings) != 1 || w.gh.Ref("feature-1") != "" {
+				t.Fatalf("%d landings; feature-1 is at %q", len(w.gh.Landings), w.gh.Ref("feature-1"))
+			}
 			// #3 is not queued, so its base branch is kept for it.
 			if third.State != "OPEN" || third.Base != "feature-2" || w.gh.Ref("feature-2") == "" {
 				t.Fatalf("#3 is %s on %s", third.State, third.Base)
