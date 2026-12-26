@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Writes release/ for a version: the source digest, the version, and the
 # checksum of each release binary, built exactly as .goreleaser.yaml builds
-# them. Commit the result in the release pull request, then tag its merge.
+# them. A release that is not a pre-release also becomes the one the
+# documented setup pins (README.md, examples/merge-queue.yml). Commit the
+# result in the release pull request, then tag its merge.
 #
-#   scripts/release-files.sh v2.0.0          write release/
+#   scripts/release-files.sh v2.0.0          write release/, pin the docs to it
 #   scripts/release-files.sh --check         rebuild and compare with release/
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,6 +49,13 @@ case "${1:-}" in
     build "$1" "$out" > release/checksums.txt
     scripts/source-digest.sh > release/source.sha256
     echo "$1" > release/VERSION
+    if [[ $1 != *-* ]]; then
+      for doc in README.md examples/merge-queue.yml; do
+        sed -E -i.bak -e "s|(kensac/merge-queue@[^ ]+ # )v[^ \`]+|\1$1|g" \
+          -e "s|(cmd/merge-queue@)v[^ \`]+|\1$1|g" "$doc"
+        rm "$doc.bak"
+      done
+    fi
     cat release/checksums.txt
     ;;
   *)

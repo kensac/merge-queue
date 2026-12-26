@@ -3,6 +3,7 @@ package setupcheck_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -231,6 +232,74 @@ func TestAnIssuesTriggerIsReadFromTheOnBlockOnly(t *testing.T) {
 	} {
 		if got := setupcheck.ActsOnDashboardEdits(text); got != acts {
 			t.Errorf("%q: acts = %v, want %v", text, got, acts)
+		}
+	}
+}
+
+// releasePin is a release the documented setup names: the comment on a
+// pinned `uses:` line, or the version check-setup is run at.
+var releasePin = regexp.MustCompile("kensac/merge-queue@\\S+ # (v[^\\s`]+)|cmd/merge-queue@(v[^\\s`]+)")
+
+// A user copies the documented setup as it stands, so it must name the
+// release the docs describe: an older one may lack, or reject, what they
+// configure.
+func TestTheDocumentedSetupPinsTheCurrentRelease(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(filepath.Join(root(), "release", "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := strings.TrimSpace(string(data))
+	if strings.Contains(release, "-") {
+		t.Skipf("%s is a pre-release; the docs pin the last release", release)
+	}
+	pins := 0
+	for _, name := range []string{"README.md", filepath.Join("examples", "merge-queue.yml")} {
+		text, err := os.ReadFile(filepath.Join(root(), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range releasePin.FindAllStringSubmatch(string(text), -1) {
+			pins++
+			if pin := match[1] + match[2]; pin != release {
+				t.Errorf("%s names %s in %q, not the current release %s (scripts/release-files.sh %s rewrites it)",
+					name, pin, match[0], release, release)
+			}
+		}
+	}
+	if pins == 0 {
+		t.Fatal("found no release pin in README.md or examples/merge-queue.yml")
+	}
+}
+
+// The README's Actions policy is an allowlist, so an event of the example
+// workflow it leaves out is blocked once a user applies it.
+func TestTheREADMEPolicyAllowsEveryEventOfTheExampleWorkflow(t *testing.T) {
+	t.Parallel()
+	readme, err := os.ReadFile(filepath.Join(root(), "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := regexp.MustCompile(`"allowed_events":\s*\[([^\]]*)\]`).FindSubmatch(readme)
+	if list == nil {
+		t.Fatal("README.md has no allowed_events list")
+	}
+	allowed := regexp.MustCompile(`"([a-z_]+)"`).FindAllSubmatch(list[1], -1)
+	events := map[string]bool{}
+	for _, event := range allowed {
+		events[string(event[1])] = true
+	}
+	inOn := false
+	for _, line := range strings.Split(caller(t), "\n") {
+		switch {
+		case line == "on:":
+			inOn = true
+		case inOn && line != "" && !strings.HasPrefix(line, " "):
+			inOn = false
+		case inOn && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && !strings.HasPrefix(line, "  #"):
+			if event := strings.TrimSuffix(strings.TrimSpace(line), ":"); !events[event] {
+				t.Errorf("the example workflow triggers on %s, which the README's policy does not allow", event)
+			}
 		}
 	}
 }

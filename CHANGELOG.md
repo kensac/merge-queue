@@ -100,6 +100,11 @@ top and become the release's notes.
   now deletes the lower one's head branch too (with `[queue]
   delete_head_branch`). It was kept because the pull request above still
   targeted it when the deletion was asked.
+- The README and examples/merge-queue.yml pin v2.2.0, not v2.0.1 and v1.2.0,
+  which reject or lack `[batching] own_checks` and the dashboard's boxes that
+  they configure; `scripts/release-files.sh` now pins them to each release.
+- The README's Actions policy allows `issues`, without which the dashboard's
+  boxes do nothing, and its Inputs table lists `reconcile-workflow`.
 
 ## v2.2.0 (2026-12-10)
 
