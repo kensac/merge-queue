@@ -79,13 +79,19 @@ func (g *Repository) command(ctx context.Context, dir string, env []string, args
 // Run runs git in dir ("" for the clone) and returns its trimmed output, or
 // a CommandError with its stderr.
 func (g *Repository) Run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	output, err := g.output(ctx, dir, env, args...)
+	return strings.TrimSpace(output), err
+}
+
+// output is Run's output untrimmed, for output whose spaces matter.
+func (g *Repository) output(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cmd := g.command(ctx, dir, env, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		return "", &CommandError{args, strings.TrimSpace(stderr.String() + stdout.String())}
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.String(), nil
 }
 
 // Succeeds reports whether git succeeds.
@@ -216,11 +222,11 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 		}
 		if output, err := g.Run(ctx, worktree, identity(), apply...); err != nil {
 			slog.Info("entry does not apply", "batch", build.Batch, "entry", int(candidate.Entry), "git", output+err.Error())
-			conflicted, _ := g.Run(ctx, worktree, nil, "diff", "--name-only", "--diff-filter=U")
+			conflicted, _ := g.changedPaths(ctx, worktree, "--diff-filter=U")
 			if err := reset(); err != nil {
 				return outcome, err
 			}
-			files := strings.Join(strings.Fields(conflicted), ", ")
+			files := strings.Join(conflicted, ", ")
 			if files == "" {
 				files = "unknown files"
 			}
@@ -236,11 +242,11 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 			}
 			continue
 		}
-		changed, err := g.Run(ctx, worktree, nil, "diff", "--cached", "--name-only")
+		changed, err := g.changedPaths(ctx, worktree, "--cached")
 		if err != nil {
 			return outcome, err
 		}
-		if strings.TrimSpace(changed) == "" {
+		if len(changed) == 0 {
 			if err := reset(); err != nil {
 				return outcome, err
 			}
@@ -248,7 +254,7 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 			continue
 		}
 		var workflows []string
-		for _, path := range strings.Fields(changed) {
+		for _, path := range changed {
 			if strings.HasPrefix(path, WorkflowsDir) {
 				workflows = append(workflows, path)
 			}
@@ -282,6 +288,23 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 		outcome.Candidate = domain.CommitSHA(head)
 	}
 	return outcome, nil
+}
+
+// changedPaths is the paths git diff names in the worktree with args, each
+// exactly as it is in the tree: separated by NULs, git neither quotes a path
+// nor leaves one to be split on its spaces.
+func (g *Repository) changedPaths(ctx context.Context, worktree string, args ...string) ([]string, error) {
+	output, err := g.output(ctx, worktree, nil, append([]string{"diff", "--name-only", "-z"}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for path := range strings.SplitSeq(output, "\x00") {
+		if path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
 }
 
 // stackedChange is a commit holding what a stacked candidate adds to the

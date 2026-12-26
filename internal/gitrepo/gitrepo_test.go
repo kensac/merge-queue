@@ -131,6 +131,34 @@ func TestAWorkflowChangeNeedsATokenThatCanPushIt(t *testing.T) {
 	}
 }
 
+// Git quotes a name with bytes outside printable ASCII, and a space splits
+// a list of names on whitespace: either way the name is read as it is.
+func TestAWorkflowChangeIsFoundWhateverItsFileIsCalled(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{".github/workflows/d\u00e9ploy.yml", ".github/workflows/a b.yml"} {
+		r := testutil.NewRemote(t)
+		heads := map[int]string{1: r.PullRequest(1, r.Base, map[string]string{name: "on: push\n"})}
+		refused := build(t, r, r.Base, false, candidate(1, heads, ""))
+		if want := (skip{Reason: domain.EvictedWorkflowChange, Detail: name}); refused.skipped[1] != want {
+			t.Errorf("%q: refused = %+v", name, refused)
+		}
+	}
+}
+
+func TestAConflictNamesAFileWithASpaceWhole(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	heads := map[int]string{
+		1: r.PullRequest(1, r.Base, map[string]string{"a b.txt": "one\n"}),
+		2: r.PullRequest(2, r.Base, map[string]string{"a b.txt": "two\n"}),
+	}
+	result := build(t, r, r.Base, false, candidate(1, heads, ""), candidate(2, heads, ""))
+	want := skip{Reason: domain.EvictedConflict, Detail: "conflicts with pull requests ahead of it in this batch in a b.txt"}
+	if result.skipped[2] != want {
+		t.Fatalf("skipped = %+v", result.skipped)
+	}
+}
+
 func TestAPullRequestThatMovedSinceItWasQueuedIsLeftOut(t *testing.T) {
 	t.Parallel()
 	r, _ := fixture(t)

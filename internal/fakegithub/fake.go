@@ -830,6 +830,9 @@ func (f *Fake) putContents(match []string, _ url.Values, body []byte) answer {
 		return fail(404)
 	}
 	current, _ := f.git("rev-parse", "--verify", "--quiet", head+":"+match[1])
+	if current != "" && request.SHA == "" {
+		return failed(422, `"sha" wasn't supplied.`)
+	}
 	if current != request.SHA {
 		return failed(409, fmt.Sprintf("%s does not match %s", match[1], request.SHA))
 	}

@@ -3,10 +3,15 @@ package statestore_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/fakegithub"
+	"github.com/kensac/merge-queue/v2/internal/githubapi"
 	"github.com/kensac/merge-queue/v2/internal/statestore"
+	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
 
 func TestTheMemoryStoreRefusesAWriteBasedOnAStaleRead(t *testing.T) {
@@ -33,5 +38,126 @@ func TestTheMemoryStoreRefusesAWriteBasedOnAStaleRead(t *testing.T) {
 	}
 	if _, _, err := statestore.NewMemory(domain.NewState()).Load(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// branchStore is a fake GitHub on a fresh remote, and a store on it whose
+// state branch is branch.
+func branchStore(t *testing.T, branch domain.BranchName) (*testutil.Remote, *fakegithub.Fake, func() *statestore.Branch) {
+	t.Helper()
+	remote := testutil.NewRemote(t)
+	gh := fakegithub.New(t, remote.Bare)
+	store := func() *statestore.Branch {
+		client := githubapi.New("token", fakegithub.Repository, gh.URL())
+		client.Sleep = func(time.Duration) {}
+		return &statestore.Branch{API: client, Branch: branch, Path: "state.json"}
+	}
+	return remote, gh, store
+}
+
+// saveAndReload saves state with NextBatchID next on version and checks it
+// reads back, returning the version saved.
+func saveAndReload(t *testing.T, store *statestore.Branch, version string, next domain.BatchID) string {
+	t.Helper()
+	ctx := context.Background()
+	state := domain.NewState()
+	state.NextBatchID = next
+	saved, err := store.Save(ctx, state, version, "save")
+	if err != nil {
+		t.Fatalf("saving on %q: %v", version, err)
+	}
+	loaded, current, err := store.Load(ctx)
+	if err != nil || current != saved || loaded.NextBatchID != next {
+		t.Fatalf("loaded %+v at %q, err = %v; saved %q", loaded, current, err, saved)
+	}
+	return saved
+}
+
+func TestTheBranchStoreCreatesItsBranchOnTheFirstSave(t *testing.T) {
+	t.Parallel()
+	_, gh, store := branchStore(t, "merge-queue/state")
+	_, version, err := store().Load(context.Background())
+	if err != nil || version != "" {
+		t.Fatalf("version = %q, err = %v", version, err)
+	}
+	version = saveAndReload(t, store(), version, 2)
+	saveAndReload(t, store(), version, 3)
+	if gh.StateFile() == "" {
+		t.Fatal("no state file on the state branch")
+	}
+}
+
+// A state branch made by hand, or one whose file moved to another path,
+// holds no state file: the first save writes it there.
+func TestTheBranchStoreWritesItsFileOnAStateBranchThatHasNone(t *testing.T) {
+	t.Parallel()
+	remote, gh, store := branchStore(t, "merge-queue/state")
+	testutil.Git(t, remote.Bare, "update-ref", "refs/heads/merge-queue/state", remote.Base)
+	_, version, err := store().Load(context.Background())
+	if err != nil || version != "" {
+		t.Fatalf("version = %q, err = %v", version, err)
+	}
+	version = saveAndReload(t, store(), version, 2)
+	saveAndReload(t, store(), version, 3)
+	if gh.StateFile() == "" {
+		t.Fatal("no state file on the state branch")
+	}
+}
+
+// Two reconciles that both found no state race to write the first: the one
+// that loses changes nothing and says so.
+func TestTheBranchStoreRefusesAFirstSaveAnotherReconcileBeat(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, branchExists := range []bool{false, true} {
+		remote, _, store := branchStore(t, "merge-queue/state")
+		if branchExists {
+			testutil.Git(t, remote.Bare, "update-ref", "refs/heads/merge-queue/state", remote.Base)
+		}
+		loser := store()
+		state, version, err := loser.Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The winner saves after the loser has read, and before the loser
+		// writes anything.
+		saveAndReload(t, store(), "", 7)
+		if _, err := loser.Save(ctx, state, version, "lost"); !errors.Is(err, statestore.ErrConflict) {
+			t.Errorf("branch existed: %v: err = %v", branchExists, err)
+		}
+		if loaded, _, _ := store().Load(ctx); loaded.NextBatchID != 7 {
+			t.Errorf("branch existed: %v: the loser overwrote the winner: %+v", branchExists, loaded)
+		}
+	}
+}
+
+// The race the reference cannot settle by itself: the branch appears between
+// the loser's look for it and its creating it.
+func TestTheBranchStoreRefusesABranchCreatedUnderItsFirstSave(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, gh, store := branchStore(t, "merge-queue/state")
+	raced := false
+	gh.OnWrite = func(call fakegithub.Call) {
+		if raced || !strings.HasSuffix(call.Path, "/git/trees") {
+			return
+		}
+		raced = true
+		if _, err := store().Save(ctx, domain.NewState(), "", "won"); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := store().Save(ctx, domain.NewState(), "", "lost"); !errors.Is(err, statestore.ErrConflict) || !raced {
+		t.Fatalf("raced = %v, err = %v", raced, err)
+	}
+}
+
+// GitHub refusing the branch for any other reason is an error, not a race.
+func TestTheBranchStoreReportsAStateBranchGitHubRefuses(t *testing.T) {
+	t.Parallel()
+	_, _, store := branchStore(t, "merge-queue..state")
+	_, err := store().Save(context.Background(), domain.NewState(), "", "first")
+	if err == nil || errors.Is(err, statestore.ErrConflict) || githubapi.StatusOf(err) != 422 {
+		t.Fatalf("err = %v", err)
 	}
 }
