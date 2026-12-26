@@ -90,7 +90,7 @@ Every key of `.github/merge-queue.toml`. A number marked *needs a reason* is ref
 | `slack` | none | The environment variable holding a Slack incoming-webhook URL. |
 | `discord` | none | The environment variable holding a Discord webhook URL. |
 | `ntfy` | none | The environment variable holding an ntfy topic URL. |
-| `ntfy_token` | none | The environment variable holding an ntfy access token. |
+| `ntfy_token` | none | The environment variable holding an ntfy access token. Unset in the action step, ntfy is sent nothing and the reconcile warns. |
 | `webhook` | none | The environment variable holding a URL that receives signed JSON. |
-| `webhook_secret` | none | The environment variable holding the secret signing the webhook's body (`X-Merge-Queue-Signature-256`). |
+| `webhook_secret` | none | The environment variable holding the secret signing the webhook's body (`X-Merge-Queue-Signature-256`). Unset in the action step, the webhook is sent nothing and the reconcile warns. |
 | `events` | all | The events sent: `landed`, `evicted`, `flaky`, `frozen`, `unfrozen`. |

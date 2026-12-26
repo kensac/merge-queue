@@ -19,8 +19,8 @@ func TestNotifySecretsComeFromTheNamedVariables(t *testing.T) {
 	n := notifierOf(&c, Env{Getenv: func(name string) string { return env[name] }}, "o/r")
 	want := []notify.Destination{
 		{Kind: notify.Slack, Variable: "SLACK", URL: "https://slack"},
-		{Kind: notify.Ntfy, Variable: "NTFY", URL: "https://ntfy", Token: "tk"},
-		{Kind: notify.Webhook, Variable: "HOOK", URL: "https://hook", Secret: "shh"},
+		{Kind: notify.Ntfy, Variable: "NTFY", URL: "https://ntfy", TokenVariable: "NTFY_TOKEN", Token: "tk"},
+		{Kind: notify.Webhook, Variable: "HOOK", URL: "https://hook", SecretVariable: "HOOK_SECRET", Secret: "shh"},
 	}
 	if n.Repository != "o/r" || len(n.Events) != 1 || len(n.Destinations) != len(want) {
 		t.Fatalf("notifier = %+v", n)

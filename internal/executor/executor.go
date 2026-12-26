@@ -51,9 +51,9 @@ type Executor struct {
 
 	// judged is the outcome the last reconcile judged each batch's
 	// candidate commit to have, for the watch to wait for a change from.
-	// It is valid only on the executor that just reconciled: the watch reads
-	// it from the same executor, and nil (a reconcile that failed before
-	// judging, or none run) makes it wait for a change from pending.
+	// Each reconcile clears it first, so it is always the last reconcile's:
+	// nil (that reconcile failed before judging, or none ran) makes the
+	// watch wait for a change from pending.
 	judged map[domain.CommitSHA]domain.Outcome
 }
 
@@ -257,6 +257,7 @@ func (r *reads) wait() error {
 // Reconcile is one reconcile: read, plan, apply, write the State.
 func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
 	report := &Report{}
+	e.judged = nil
 	state, version, err := e.Store.Load(ctx)
 	if err != nil {
 		return report, fmt.Errorf("reading the state: %w", err)
