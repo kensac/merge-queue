@@ -125,7 +125,7 @@ func (r *Reconciliation) renderDashboard(now time.Time, analytics Analytics, ren
 	d.landed()
 	d.evicted()
 	d.flakes()
-	d.week()
+	d.windowSummary()
 	d.charts()
 	d.footer()
 	return d.b.String()
@@ -156,7 +156,7 @@ func (d *dashboard) since(at string) string {
 // withinWindow is whether at is in the analytics window before now.
 func (d *dashboard) withinWindow(at string) bool {
 	when, err := time.Parse(time.RFC3339, at)
-	return err == nil && d.now.Sub(when) <= AnalyticsWindow
+	return err == nil && d.now.Sub(when) <= d.analytics.Window
 }
 
 // badge is a static shields.io badge: label, message, colour.
@@ -540,9 +540,10 @@ func (d *dashboard) flakes() {
 	d.line("")
 }
 
-// week sums up the analytics window: the summary table, and the evictions
-// by reason. The flakes have their own section.
-func (d *dashboard) week() {
+// windowSummary sums up the analytics window: the summary table, and the
+// evictions by reason. The flakes have their own section. A window with no
+// exits has nothing to sum up; the header's badges carry the live counts.
+func (d *dashboard) windowSummary() {
 	a := d.analytics
 	if a.Landed+a.Evicted+a.Withdrawn == 0 {
 		return
