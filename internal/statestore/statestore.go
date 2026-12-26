@@ -116,21 +116,46 @@ func (b *Branch) Save(ctx context.Context, state *domain.State, version, message
 		return "", err
 	}
 	if version == "" {
-		if err := b.createBranch(ctx, content, message); err != nil {
-			return "", err
-		}
-		_, saved, err := b.Load(ctx)
-		return saved, err
+		return b.create(ctx, content, message)
+	}
+	return b.put(ctx, content, version, message)
+}
+
+// create writes the first state file: onto the state branch when it is there
+// without one (made by hand, or holding the file at another path), and as a
+// new orphan branch when it is not.
+func (b *Branch) create(ctx context.Context, content []byte, message string) (string, error) {
+	err := b.API.Get(ctx, b.API.Repo("/git/ref/heads/"+githubapi.Quote(string(b.Branch))), nil)
+	if err == nil {
+		// With no blob named, GitHub refuses the write if the file has
+		// appeared since this reconcile read none.
+		return b.put(ctx, content, "", message)
+	}
+	if githubapi.StatusOf(err) != 404 {
+		return "", fmt.Errorf("reading the state branch %s: %w", b.Branch, err)
+	}
+	if err := b.createBranch(ctx, content, message); err != nil {
+		return "", err
+	}
+	_, saved, err := b.Load(ctx)
+	return saved, err
+}
+
+// put writes the state file over the blob version, or as a new file when
+// version is "".
+func (b *Branch) put(ctx context.Context, content []byte, version, message string) (string, error) {
+	request := map[string]any{
+		"message": message,
+		"content": base64.StdEncoding.EncodeToString(content),
+		"branch":  string(b.Branch),
+	}
+	if version != "" {
+		request["sha"] = version
 	}
 	var payload struct {
 		Content contents `json:"content"`
 	}
-	err = b.API.Put(ctx, b.API.Repo("/contents/"+b.Path), map[string]any{
-		"message": message,
-		"content": base64.StdEncoding.EncodeToString(content),
-		"sha":     version,
-		"branch":  string(b.Branch),
-	}, &payload)
+	err := b.API.Put(ctx, b.API.Repo("/contents/"+b.Path), request, &payload)
 	if status := githubapi.StatusOf(err); status == 409 || status == 422 {
 		return "", fmt.Errorf("%w: %w", ErrConflict, err)
 	}
@@ -161,8 +186,16 @@ func (b *Branch) createBranch(ctx context.Context, content []byte, message strin
 	err = b.API.Post(ctx, b.API.Repo("/git/refs"), map[string]string{
 		"ref": "refs/heads/" + string(b.Branch), "sha": commit.SHA,
 	}, nil)
-	if githubapi.StatusOf(err) == 422 {
-		return fmt.Errorf("%w: the state branch was created by another reconcile", ErrConflict)
+	if err == nil {
+		return nil
 	}
-	return err
+	// GitHub refuses a branch that already exists and a name it does not
+	// take alike. Only a state file on the branch now says another
+	// reconcile made it first.
+	if githubapi.StatusOf(err) == 422 {
+		if _, version, loadErr := b.Load(ctx); loadErr == nil && version != "" {
+			return fmt.Errorf("%w: another reconcile created the state branch", ErrConflict)
+		}
+	}
+	return fmt.Errorf("creating the state branch %s: %w", b.Branch, err)
 }

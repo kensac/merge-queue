@@ -15,6 +15,7 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/fakegithub"
 	"github.com/kensac/merge-queue/v2/internal/gitrepo"
 	"github.com/kensac/merge-queue/v2/internal/statestore"
+	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
 
 const label = "ready-to-merge"
@@ -408,6 +409,23 @@ func TestAReconcileThatLostTheStateRaceLeavesItToTheNext(t *testing.T) {
 	w.ci()
 	w.settle(4)
 	if got := w.landed(); !slices.Equal(got, []int{1, 2}) {
+		t.Fatalf("landed = %v", got)
+	}
+}
+
+// A state branch made by hand before the first reconcile holds no state
+// file: the first reconcile writes it there, and the queue goes on from it.
+func TestAStateBranchWithoutTheStateFileGetsOne(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	testutil.Git(t, w.remote.Bare, "update-ref", "refs/heads/"+string(w.config.StateBranch), w.remote.Base)
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	if w.state().Entries[1] == nil {
+		t.Fatalf("the reconcile saved no state:\n%s", w.output)
+	}
+	w.settle(3)
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
 		t.Fatalf("landed = %v", got)
 	}
 }

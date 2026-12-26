@@ -18,6 +18,15 @@ top and become the release's notes.
   with `landing = "merge"` a queued pull request's comment says it will be
   shown as merged rather than closed. The default `main` and squash landing
   write the same text as before.
+- A state branch without the state file (made by hand before the first run,
+  or after `state_path` changed) no longer stops the queue while every run
+  passes: the first reconcile writes the file onto that branch. A state
+  branch GitHub refuses to create now fails the run instead of being taken
+  for a race another reconcile won.
+- A pull request changing a workflow file whose name has a space or a
+  character outside ASCII is left out of its batch as any workflow change
+  is, instead of being batched and refused at the push, which held up the
+  whole batch on every reconcile. Conflicts name such files correctly too.
 
 ## v2.2.0 (2026-12-10)
 
