@@ -54,6 +54,14 @@ func StatusOf(err error) int {
 // retry hint) are retried with backoff. Three attempts: a transient GitHub
 // error clears within seconds, and the next scheduled reconcile is the retry beyond
 // that, so a longer loop would only hold the queue's single runner.
+//
+// A 5xx or a lost answer (a transport error, or the timeout) does not say
+// whether GitHub applied the request, so only a request that applying twice
+// leaves as applying once is sent again after one: every method but POST,
+// a GraphQL query, and PostIdempotent. Any other POST returns the error; the
+// reconcile stops, and the next finds what the POST made by its marker or
+// branch (docs/design.md, invariant 6). The secondary rate limit refuses a
+// request without applying it, so a POST it refused is sent again.
 type Client struct {
 	Token      string
 	Repository string
@@ -138,7 +146,14 @@ func (c *Client) Owner() string { owner, _, _ := strings.Cut(c.Repository, "/");
 
 // Request makes one call, retrying transient failures, and decodes the JSON
 // answer into out (when out is not nil). It returns the response headers.
+// A POST is not sent again once GitHub may have applied it.
 func (c *Client) Request(ctx context.Context, method, path string, body, out any) (http.Header, error) {
+	return c.request(ctx, method, path, body, out, method != http.MethodPost)
+}
+
+// request is Request; idempotent says whether the request may be sent again
+// after an answer that does not say whether GitHub applied it.
+func (c *Client) request(ctx context.Context, method, path string, body, out any, idempotent bool) (http.Header, error) {
 	target := path
 	if !strings.HasPrefix(path, "http") {
 		target = c.API + path
@@ -175,7 +190,7 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 		c.Calls.Add(1)
 		response, err := c.HTTP.Do(request)
 		if err != nil {
-			if attempt < c.Attempts && ctx.Err() == nil {
+			if idempotent && attempt < c.Attempts && ctx.Err() == nil {
 				slog.Warn("request failed; retrying", "method", method, "path", path, "error", err)
 				c.Sleep(backoff(attempt, ""))
 				continue
@@ -196,7 +211,7 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 		}
 		if response.StatusCode >= 300 && !notModified {
 			retryAfter := response.Header.Get("Retry-After")
-			retryable := response.StatusCode >= 500 ||
+			retryable := (response.StatusCode >= 500 && idempotent) ||
 				((response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests) &&
 					(strings.Contains(strings.ToLower(string(raw)), "secondary rate limit") || retryAfter != ""))
 			if retryable && attempt < c.Attempts {
@@ -233,6 +248,15 @@ func (c *Client) Get(ctx context.Context, path string, out any) error {
 // Post sends body and decodes the answer into out (which may be nil).
 func (c *Client) Post(ctx context.Context, path string, body, out any) error {
 	_, err := c.Request(ctx, http.MethodPost, path, body, out)
+	return err
+}
+
+// PostIdempotent is Post for a POST that GitHub applying twice leaves as
+// applying it once (setting a commit status, adding labels, reacting,
+// making a git tree or commit, cancelling a workflow run), so it is sent
+// again after a 5xx or a lost answer.
+func (c *Client) PostIdempotent(ctx context.Context, path string, body, out any) error {
+	_, err := c.request(ctx, http.MethodPost, path, body, out, true)
 	return err
 }
 
@@ -302,13 +326,17 @@ func nextLink(header string) string {
 	return ""
 }
 
-// GraphQL runs a query and decodes its data into out.
+// GraphQL runs a query or a mutation and decodes its data into out. A query
+// reads, so it is sent again after a 5xx like a GET; a mutation is a POST.
 func (c *Client) GraphQL(ctx context.Context, query string, variables map[string]any, out any) error {
 	var payload struct {
 		Data   json.RawMessage `json:"data"`
 		Errors json.RawMessage `json:"errors"`
 	}
-	if err := c.Post(ctx, "/graphql", map[string]any{"query": query, "variables": variables}, &payload); err != nil {
+	mutation := strings.HasPrefix(strings.TrimSpace(query), "mutation")
+	_, err := c.request(ctx, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": variables},
+		&payload, !mutation)
+	if err != nil {
 		return err
 	}
 	if len(payload.Errors) > 0 && string(payload.Errors) != "null" {

@@ -244,6 +244,14 @@ type checkRunPayload struct {
 	} `json:"app"`
 }
 
+type statusPayload struct {
+	ID        int64  `json:"id"`
+	Context   string `json:"context"`
+	State     string `json:"state"`
+	TargetURL string `json:"target_url"`
+	UpdatedAt string `json:"updated_at"`
+}
+
 // ChecksOn implements the port: every check run and commit status on a
 // commit.
 func (r *Repository) ChecksOn(ctx context.Context, commit domain.CommitSHA) ([]domain.Check, error) {
@@ -266,25 +274,20 @@ func (r *Repository) ChecksOn(ctx context.Context, commit domain.CommitSHA) ([]d
 	if err != nil {
 		return nil, fmt.Errorf("reading the check runs on %s: %w", commit.Short(), err)
 	}
-	var combined struct {
-		Statuses []struct {
-			ID        int64  `json:"id"`
-			Context   string `json:"context"`
-			State     string `json:"state"`
-			TargetURL string `json:"target_url"`
-			UpdatedAt string `json:"updated_at"`
-		} `json:"statuses"`
-	}
-	if err := r.Client.Get(ctx, r.path("/commits/"+string(commit)+"/status"), &combined); err != nil {
-		return nil, fmt.Errorf("reading the commit statuses on %s: %w", commit.Short(), err)
-	}
-	for _, item := range combined.Statuses {
-		found = append(found, domain.Check{
-			Name:     domain.CheckName(item.Context),
-			State:    domain.CheckStateOfStatus(item.State),
-			Link:     item.TargetURL,
-			Reported: domain.CheckOrder{Time: item.UpdatedAt, ID: item.ID},
+	// The combined status is the newest status of each context, a page at a
+	// time (30 unless asked for more).
+	err = Paginate(ctx, r.Client, r.path("/commits/"+string(commit)+"/status"), "statuses",
+		func(status statusPayload) error {
+			found = append(found, domain.Check{
+				Name:     domain.CheckName(status.Context),
+				State:    domain.CheckStateOfStatus(status.State),
+				Link:     status.TargetURL,
+				Reported: domain.CheckOrder{Time: status.UpdatedAt, ID: status.ID},
+			})
+			return nil
 		})
+	if err != nil {
+		return nil, fmt.Errorf("reading the commit statuses on %s: %w", commit.Short(), err)
 	}
 	return found, nil
 }
@@ -888,7 +891,7 @@ func (r *Repository) ReplyToComment(ctx context.Context, entry domain.PullReques
 
 // AcknowledgeComment implements the port.
 func (r *Repository) AcknowledgeComment(ctx context.Context, comment domain.CommentID) error {
-	return r.Client.Post(ctx, r.path(fmt.Sprintf("/issues/comments/%d/reactions", comment)),
+	return r.Client.PostIdempotent(ctx, r.path(fmt.Sprintf("/issues/comments/%d/reactions", comment)),
 		map[string]string{"content": "+1"}, nil)
 }
 
@@ -896,14 +899,14 @@ func (r *Repository) AcknowledgeComment(ctx context.Context, comment domain.Comm
 func (r *Repository) SetCommitStatus(ctx context.Context, commit domain.CommitSHA, state domain.CommitStatusState,
 	description string,
 ) error {
-	return r.Client.Post(ctx, r.path("/statuses/"+string(commit)), map[string]string{
+	return r.Client.PostIdempotent(ctx, r.path("/statuses/"+string(commit)), map[string]string{
 		"state": string(state), "context": "merge-queue", "description": description,
 	}, nil)
 }
 
 // AddLabels implements the port.
 func (r *Repository) AddLabels(ctx context.Context, entry domain.PullRequestNumber, labels []domain.LabelName) error {
-	return r.Client.Post(ctx, r.path(fmt.Sprintf("/issues/%d/labels", entry)), map[string]any{"labels": labels}, nil)
+	return r.Client.PostIdempotent(ctx, r.path(fmt.Sprintf("/issues/%d/labels", entry)), map[string]any{"labels": labels}, nil)
 }
 
 // RemoveLabel implements the port; a label already gone answers 404.
@@ -966,7 +969,8 @@ func (r *Repository) WorkflowRunGoing(ctx context.Context, workflowRun domain.Wo
 
 // CancelOwnChecks implements the port: it cancels the pull request's
 // workflow runs of the check workflows on its head that have not finished.
-// One that finished meanwhile is refused with 409, and left as it is.
+// One that finished meanwhile is refused with 409, and left as it is, so a
+// cancel sent twice is as one and is sent again after a 5xx.
 func (r *Repository) CancelOwnChecks(ctx context.Context, entry domain.PullRequestNumber, head domain.CommitSHA) error {
 	var going []int64
 	err := Paginate(ctx, r.Client, r.path("/actions/runs?event=pull_request&head_sha="+url.QueryEscape(string(head))),
@@ -999,7 +1003,7 @@ func (r *Repository) CancelOwnChecks(ctx context.Context, entry domain.PullReque
 		return fmt.Errorf("listing %s's workflow runs on %s: %w", entry, head.Short(), err)
 	}
 	for _, id := range going {
-		err := r.Client.Post(ctx, r.path(fmt.Sprintf("/actions/runs/%d/cancel", id)), map[string]any{}, nil)
+		err := r.Client.PostIdempotent(ctx, r.path(fmt.Sprintf("/actions/runs/%d/cancel", id)), map[string]any{}, nil)
 		if StatusOf(err) == 409 {
 			continue
 		}

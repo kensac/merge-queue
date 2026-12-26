@@ -78,6 +78,14 @@ top and become the release's notes.
   filter them by label still passes.
 - `[batching] wait = ""` needs `wait_reason`, like every other value of a
   key the configuration reference says needs a reason.
+- A status comment, reply, batch pull request or dashboard issue is no
+  longer made twice when GitHub made it but its answer was lost (a 5xx or a
+  timeout): the queue no longer sends such a POST again, and the next
+  reconcile finds what it made. Status comments left behind this way stayed
+  frozen at an old text.
+- A required commit status past the 30th on a commit was never read, so the
+  batch or pull request waited on it for ever. Every page of commit statuses
+  is read now.
 
 ## v2.2.0 (2026-12-10)
 

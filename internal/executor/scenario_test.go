@@ -455,8 +455,10 @@ func TestAStateBranchWithoutTheStateFileGetsOne(t *testing.T) {
 	}
 }
 
-// A reconcile can stop after any write. Whichever write it was, the next
-// reconciles finish the work: everything lands once, and nothing is duplicated.
+// A reconcile can stop after any write, or lose GitHub's answer to it after
+// GitHub applied it. Whichever write it was, the next reconciles finish the
+// work: everything lands once, and nothing is duplicated (invariants checks
+// that no pull request has two status comments).
 func TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite(t *testing.T) {
 	t.Parallel()
 	skipSweepIfShort(t)
@@ -476,32 +478,60 @@ func TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite(t *testing.T) {
 	if writes < 8 {
 		t.Fatalf("the reference reconcile made only %d writes", writes)
 	}
-	for k := range writes {
-		t.Run(fmt.Sprintf("stops after write %d", k), func(t *testing.T) {
-			t.Parallel()
-			w := newWorld(t, "")
-			scenario(w)
-			made := 0
-			w.gh.Fault = func(call fakegithub.Call, _ int) int {
-				if made >= k {
-					return 500
+	faults := map[string]func(k int) func(fakegithub.Call, int) fakegithub.Failure{
+		"stops after write %d":         stopAfterWrite,
+		"loses the answer to write %d": loseTheAnswerToWrite,
+	}
+	for name, fault := range faults {
+		for k := range writes {
+			t.Run(fmt.Sprintf(name, k), func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t, "")
+				scenario(w)
+				w.gh.Fault = fault(k)
+				w.reconcile()
+				w.gh.Fault = nil
+				w.invariants()
+				w.settle(6)
+				if got := w.landed(); !slices.Equal(got, []int{1, 2, 3}) {
+					t.Fatalf("landed = %v", got)
 				}
-				if call.Write() {
-					made++
+				if branches := w.batchBranches(); len(branches) != 0 {
+					t.Fatalf("batch branches left behind: %v", branches)
 				}
-				return 0
-			}
-			w.reconcile()
-			w.gh.Fault = nil
-			w.invariants()
-			w.settle(6)
-			if got := w.landed(); !slices.Equal(got, []int{1, 2, 3}) {
-				t.Fatalf("landed = %v", got)
-			}
-			if branches := w.batchBranches(); len(branches) != 0 {
-				t.Fatalf("batch branches left behind: %v", branches)
-			}
-		})
+			})
+		}
+	}
+}
+
+// stopAfterWrite fails every request after the k-th write, as when a
+// reconcile stops there.
+func stopAfterWrite(k int) func(fakegithub.Call, int) fakegithub.Failure {
+	made := 0
+	return func(call fakegithub.Call, _ int) fakegithub.Failure {
+		if made >= k {
+			return fakegithub.Failure{Status: 500}
+		}
+		if call.Write() {
+			made++
+		}
+		return fakegithub.Failure{}
+	}
+}
+
+// loseTheAnswerToWrite applies the k-th write and answers it 502, as when
+// GitHub applied it and its answer was lost; every other request is served.
+func loseTheAnswerToWrite(k int) func(fakegithub.Call, int) fakegithub.Failure {
+	made := 0
+	return func(call fakegithub.Call, _ int) fakegithub.Failure {
+		if !call.Write() {
+			return fakegithub.Failure{}
+		}
+		made++
+		if made == k+1 {
+			return fakegithub.Failure{Status: 502, Applied: true}
+		}
+		return fakegithub.Failure{}
 	}
 }
 
@@ -514,11 +544,11 @@ func TestARefusedLandingIsReportedAndRetried(t *testing.T) {
 	w.openPullRequest(1, file("a.txt"), label)
 	w.reconcileOK()
 	w.ci()
-	w.gh.Fault = func(call fakegithub.Call, _ int) int {
+	w.gh.Fault = func(call fakegithub.Call, _ int) fakegithub.Failure {
 		if call.Method == http.MethodPatch && call.Path == "/repos/o/r/git/refs/heads/main" {
-			return http.StatusUnprocessableEntity
+			return fakegithub.Failure{Status: http.StatusUnprocessableEntity}
 		}
-		return 0
+		return fakegithub.Failure{}
 	}
 	w.reconcileOK()
 	w.gh.Fault = nil
@@ -692,6 +722,58 @@ func TestAStackLandsInOrderAndOutlivesItsBaseBranch(t *testing.T) {
 				t.Fatalf("#3 is on %s; the landed head branches are not all deleted", third.Base)
 			}
 		})
+	}
+}
+
+// GitHub answers a long list a page at a time, and a status check rollup
+// only up to the page asked for. With pages of two, a pull request's rollup
+// is cut short and its checks are read from the commit instead, and a
+// required commit status on the third page of statuses is still read, on
+// its head and on its batch's candidate: the batch lands.
+func TestChecksPastTheFirstPageAreRead(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.gh.PageSize = 2
+	w.gh.Protection = append(w.gh.Protection, "deploy")
+	report := func(sha string) {
+		w.gh.Pass(sha, "lint", "docs")
+		for _, context := range []string{"build/a", "build/b", "deploy"} {
+			w.gh.SetStatus(sha, context, "success")
+		}
+	}
+	report(w.openPullRequest(1, file("a.txt"), label).Head)
+	w.reconcileOK()
+	if len(w.state().Batches) != 1 {
+		t.Fatalf("#1 was not batched: %s\n%s", w.gh.Comment(1), w.output)
+	}
+	w.ci()
+	report(w.gh.BatchPullRequest(string(w.batch(0).Branch)).Head)
+	w.reconcileOK()
+	if landed := w.landed(); !slices.Equal(landed, []int{1}) {
+		t.Fatalf("landed %v: %s", landed, w.gh.Comment(1))
+	}
+}
+
+// A branch can have had several pull requests. The one a pull request is
+// stacked on is the newest from its base branch, as GitHub lists them first,
+// here #9, which landed, and not #5, closed long ago.
+func TestAPullRequestIsStackedOnTheNewestPullRequestFromItsBaseBranch(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	head := w.remote.PullRequest(5, w.gh.Ref("main"), file("old.txt"))
+	w.gh.AddPullRequest(&fakegithub.PullRequest{Number: 5, Head: head, HeadRef: "feature-x", State: "CLOSED"})
+	head = w.remote.PullRequest(9, w.gh.Ref("main"), file("x.txt"))
+	w.gh.Pass(head, ci)
+	current := w.gh.AddPullRequest(&fakegithub.PullRequest{Number: 9, Head: head, HeadRef: "feature-x", Labels: []string{label}})
+	stacked := w.openStackedPullRequest(10, current, file("y.txt"))
+	w.settle(6)
+	stacked.Labels = []string{label}
+	w.settle(6)
+	if landed := w.landed(); !slices.Equal(landed, []int{9, 10}) {
+		t.Fatalf("landed %v: %s", landed, w.gh.Comment(10))
+	}
+	if stacked.Base != "main" || w.gh.Ref("feature-x") != "" {
+		t.Fatalf("#10 is on %s; feature-x is at %q", stacked.Base, w.gh.Ref("feature-x"))
 	}
 }
 
