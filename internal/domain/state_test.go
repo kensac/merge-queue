@@ -112,10 +112,22 @@ func TestRerunsAreWrittenOnlyWhenThereAreAny(t *testing.T) {
 	if strings.Contains(string(encoded), "reruns") {
 		t.Fatalf("encoded = %s", encoded)
 	}
-	state.Batches[0].RerunChecks = []domain.CheckRunID{5}
+	state.Batches[0].RerunChecks, state.Batches[0].Reruns = []domain.CheckRunID{5}, 1
 	encoded, _ = state.Encode()
 	decoded, err := domain.DecodeState(encoded)
 	if err != nil || decoded.Batches[0].Attempt() != 2 {
 		t.Fatalf("decoded = %+v, err = %v", decoded, err)
+	}
+}
+
+// A state written before batches counted their reruns counts one for each
+// cancelled check run rerun, as the queue that wrote it did, so a batch is
+// never rerun past MaxRerunsPerBatch.
+func TestAStateWithoutRerunAttemptsCountsItsRerunChecks(t *testing.T) {
+	t.Parallel()
+	decoded, err := domain.DecodeState([]byte(`{"version": 1, "next_batch": 2, "entries": {},
+		"batches": [{"id": 1, "prs": [1], "reruns": [41, 43]}]}`))
+	if err != nil || decoded.Batches[0].Reruns != 2 || decoded.Batches[0].Attempt() != 3 {
+		t.Fatalf("decoded = %+v, err = %v", decoded.Batches[0], err)
 	}
 }

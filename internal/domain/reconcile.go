@@ -32,8 +32,8 @@ func NewPlanner(settings Settings) (*Planner, error) {
 func (p *Planner) Settings() Settings { return p.settings }
 
 // MaxRerunsPerBatch bounds how many attempts beyond the first the queue
-// starts for one batch whose checks were cancelled, before it abandons the
-// batch and builds another.
+// starts for one batch whose checks were cancelled (Batch.Reruns), before it
+// abandons the batch and builds another.
 const MaxRerunsPerBatch = 3
 
 // Reconciliation is one reconcile being planned. Two decisions depend on
@@ -68,8 +68,6 @@ type Reconciliation struct {
 	departed map[PullRequestNumber]bool
 	// deleted are the branches this reconcile deletes.
 	deleted map[BranchName]bool
-	// landing is the batch NextLanding asked to land.
-	landing *Batch
 	// advanced: the chain of batches has been walked to where it waits.
 	advanced bool
 	// building is the batch NextBatch asked to build, and why it holds
@@ -85,10 +83,15 @@ type Reconciliation struct {
 	// retargeted are pull requests stacked on an entry that landed in this
 	// reconcile, now pointed at the base.
 	retargeted map[PullRequestNumber]bool
-	// landingThrough are the batches the landing NextLanding asked for
-	// lands: the batch it fast-forwards to and every batch before it.
+	// landingThrough is the landing NextLanding asked for, until
+	// RecordLanding records it: the batch the base fast-forwards to, last,
+	// and every batch before it. Empty when no landing is pending.
 	landingThrough []*Batch
 }
+
+// landingPending: NextLanding asked for a landing RecordLanding has not
+// recorded yet.
+func (r *Reconciliation) landingPending() bool { return len(r.landingThrough) > 0 }
 
 // Begin plans a reconcile of a copy of the state.
 func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
@@ -277,7 +280,7 @@ func (r *Reconciliation) deleteBranch(branch BranchName, why string) {
 // passed first batch is returned to land: the caller fast-forwards the base
 // and says how that went with RecordLanding. Nil when nothing is to land.
 func (r *Reconciliation) NextLanding() *FastForwardBase {
-	if r.landing != nil {
+	if r.landingPending() {
 		panic("NextLanding called before RecordLanding")
 	}
 	for !r.advanced && len(r.state.Batches) > 0 {
@@ -288,7 +291,7 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 			continue
 		}
 		if first.BatchBase != r.baseHead {
-			r.abandonFrom(0, fmt.Sprintf("main moved to %s outside the queue", r.baseHead.Short()))
+			r.abandonFrom(0, fmt.Sprintf("%s moved to %s outside the queue", r.settings.Base, r.baseHead.Short()))
 			break
 		}
 		for index := 1; index < len(r.state.Batches); index++ {
@@ -297,6 +300,9 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 				break
 			}
 		}
+		// landing stays nil when the first batch waits, or when the queue is
+		// frozen: either way the chain is walked as far as it goes.
+		var landing *FastForwardBase
 		verdict, judged := r.snapshot.BatchVerdicts[first.ID]
 		switch {
 		case !judged:
@@ -306,21 +312,26 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 		case verdict.Outcome == Failed:
 			switch stands, through := r.failureStands(0); {
 			case through > 0:
-				return r.landThrough(through, fmt.Sprintf("it failed, but batch %d, built on it, passed",
+				landing = r.landThrough(through, fmt.Sprintf("it failed, but batch %d, built on it, passed",
 					r.state.Batches[through].ID))
 			case stands:
 				r.bisect(first, verdict)
 			}
 		case verdict.Outcome == Passed:
-			return r.landThrough(0, "")
+			landing = r.landThrough(0, "")
 		case r.settings.OptimisticLanding:
 			if through := r.passedBehind(0); through > 0 {
-				return r.landThrough(through, fmt.Sprintf("it is still testing, but batch %d, built on it, passed",
+				landing = r.landThrough(through, fmt.Sprintf("it is still testing, but batch %d, built on it, passed",
 					r.state.Batches[through].ID))
 			}
 		}
+		if landing != nil {
+			return landing
+		}
 		break
 	}
+	// What follows acts on the batches behind the first, which a freeze does
+	// not stop testing.
 	r.failFast()
 	r.startSecondStages()
 	r.advanced = true
@@ -332,7 +343,7 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 // next reconcile, and nothing behind it lands first.
 func (r *Reconciliation) RecordLanding(landed bool) {
 	batches := r.landingThrough
-	r.landing, r.landingThrough = nil, nil
+	r.landingThrough = nil
 	if len(batches) == 0 {
 		panic("RecordLanding called without NextLanding")
 	}
@@ -352,15 +363,14 @@ func (r *Reconciliation) RecordLanding(landed bool) {
 
 // landThrough asks to land the batch at index, and with it every batch
 // before it: its candidate holds theirs. why says why the batches before it
-// land without having passed themselves.
+// land without having passed themselves. Nil while the queue is frozen: the
+// batch waits for the last freeze to end.
 func (r *Reconciliation) landThrough(index int, why string) *FastForwardBase {
 	through := r.state.Batches[index]
 	if len(r.snapshot.Freezes) > 0 {
 		r.record(LandingFrozen{Batch: through, Freezes: r.snapshot.Freezes})
-		r.advanced = true
 		return nil
 	}
-	r.landing = through
 	r.landingThrough = slices.Clone(r.state.Batches[:index+1])
 	if index > 0 {
 		r.record(BatchLandedThrough{Batches: r.landingThrough[:index], Through: through, Why: why})
@@ -476,68 +486,93 @@ func (r *Reconciliation) bisect(batch *Batch, verdict Verdict) {
 	}
 }
 
-// rerunCancelled starts a new attempt of a batch whose required check was
+// rerunCancelled starts a new attempt of a batch whose required checks were
 // cancelled: a cancelled check judged nothing, and nothing else would rerun
 // it, so the batch would wait for ever. A check the queue cannot rerun (not
 // from Actions), or a batch past MaxRerunsPerBatch, is abandoned instead,
-// and its entries batched again.
+// and its entries batched again. Cancelled checks it already reran wait for
+// their rerun: GitHub shows the new attempt's checks a little after it
+// accepts the rerun.
 func (r *Reconciliation) rerunCancelled(batch *Batch, verdict Verdict) {
-	var workflowRuns []WorkflowRunID
-	for _, name := range verdict.Cancelled {
-		check := verdict.Newest[name]
-		workflowRun := WorkflowRunOf(check)
-		if workflowRun == 0 || len(batch.RerunChecks) >= MaxRerunsPerBatch {
-			r.abandonFrom(slices.Index(r.state.Batches, batch),
-				fmt.Sprintf("batch %d: %s was cancelled", batch.ID, joinNames(verdict.Cancelled)))
-			return
-		}
-		if slices.Contains(batch.RerunChecks, check.CheckRun) || slices.Contains(workflowRuns, workflowRun) {
-			continue
-		}
-		batch.RerunChecks = append(batch.RerunChecks, check.CheckRun)
-		workflowRuns = append(workflowRuns, workflowRun)
-	}
-	if len(workflowRuns) == 0 {
+	rerun, fromActions := rerunOf(verdict, verdict.Cancelled, batch.RerunChecks)
+	switch {
+	case !fromActions || len(rerun.checks) > 0 && batch.Reruns >= MaxRerunsPerBatch:
+		r.abandonFrom(slices.Index(r.state.Batches, batch),
+			fmt.Sprintf("batch %d: %s was cancelled", batch.ID, joinNames(verdict.Cancelled)))
+		return
+	case len(rerun.checks) == 0:
 		return
 	}
-	r.record(AttemptStarted{Batch: batch, Attempt: batch.Attempt(), Checks: verdict.Cancelled})
-	for _, workflowRun := range workflowRuns {
-		r.act(RerunFailedJobs{Batch: batch.ID, Attempt: batch.Attempt(), WorkflowRun: workflowRun})
-	}
+	batch.Reruns++
+	batch.RerunChecks = append(batch.RerunChecks, rerun.checkRuns...)
+	r.startAttempt(batch, rerun, false)
 }
 
 // retryFailed reruns a failed batch's failed checks, in case they are
 // flaky, while it has [checks] retries left and they ran on Actions. It
-// reports whether it did; if not, the failure stands.
+// reports whether the batch is being retried: by a retry it starts now, or
+// by one it started before whose checks GitHub has not shown yet, which
+// costs no retry. If not, the failure stands.
 func (r *Reconciliation) retryFailed(batch *Batch, verdict Verdict) bool {
-	if batch.Retries >= r.settings.FailedCheckRetries {
+	rerun, fromActions := rerunOf(verdict, verdict.Failed, batch.RetriedChecks)
+	switch {
+	case !fromActions:
+		return false
+	case len(rerun.checks) == 0:
+		return true
+	case batch.Retries >= r.settings.FailedCheckRetries:
 		return false
 	}
-	var workflowRuns []WorkflowRunID
-	var checks []CheckRunID
-	for _, name := range verdict.Failed {
-		check := verdict.Newest[name]
-		workflowRun := WorkflowRunOf(check)
-		if workflowRun == 0 {
-			return false
-		}
-		checks = append(checks, check.CheckRun)
-		if !slices.Contains(workflowRuns, workflowRun) {
-			workflowRuns = append(workflowRuns, workflowRun)
-		}
-	}
 	batch.Retries++
-	batch.RetriedChecks = append(batch.RetriedChecks, checks...)
-	for _, name := range verdict.Failed {
+	batch.RetriedChecks = append(batch.RetriedChecks, rerun.checkRuns...)
+	for _, name := range rerun.checks {
 		if !slices.Contains(batch.FlakyCandidates, name) {
 			batch.FlakyCandidates = append(batch.FlakyCandidates, name)
 		}
 	}
-	r.record(AttemptStarted{Batch: batch, Attempt: batch.Attempt(), Checks: verdict.Failed, Retry: true})
-	for _, workflowRun := range workflowRuns {
+	r.startAttempt(batch, rerun, true)
+	return true
+}
+
+// rerun is what a new attempt of a batch reruns: the checks, their newest
+// check runs, and the workflow runs those are jobs of, each once.
+type rerun struct {
+	checks       []CheckName
+	checkRuns    []CheckRunID
+	workflowRuns []WorkflowRunID
+}
+
+// rerunOf is the rerun of the named checks of a verdict, leaving out those
+// whose newest check run is among the ones already rerun: a rerun of them
+// was asked for, and its checks have not reported. fromActions is false
+// when one of them did not run on Actions, so the queue cannot rerun it.
+func rerunOf(verdict Verdict, names []CheckName, alreadyRerun []CheckRunID) (rerun, bool) {
+	var out rerun
+	for _, name := range names {
+		check := verdict.Newest[name]
+		workflowRun := WorkflowRunOf(check)
+		if workflowRun == 0 {
+			return rerun{}, false
+		}
+		if slices.Contains(alreadyRerun, check.CheckRun) {
+			continue
+		}
+		out.checks = append(out.checks, name)
+		out.checkRuns = append(out.checkRuns, check.CheckRun)
+		if !slices.Contains(out.workflowRuns, workflowRun) {
+			out.workflowRuns = append(out.workflowRuns, workflowRun)
+		}
+	}
+	return out, true
+}
+
+// startAttempt records the batch's new attempt, already counted, and reruns
+// its workflow runs.
+func (r *Reconciliation) startAttempt(batch *Batch, rerun rerun, retry bool) {
+	r.record(AttemptStarted{Batch: batch, Attempt: batch.Attempt(), Checks: rerun.checks, Retry: retry})
+	for _, workflowRun := range rerun.workflowRuns {
 		r.act(RerunFailedJobs{Batch: batch.ID, Attempt: batch.Attempt(), WorkflowRun: workflowRun})
 	}
-	return true
 }
 
 // recordFlakes records the checks a landed batch retried as flaky: they
@@ -870,7 +905,7 @@ func (p *Planner) ViewEntry(state *State, snapshot *Snapshot, number PullRequest
 // changed, orphan batch branches to delete and workflows to dispatch. It
 // returns the whole plan.
 func (r *Reconciliation) Finish() Plan {
-	if r.landing != nil || r.building != nil {
+	if r.landingPending() || r.building != nil {
 		panic("Finish called with a step unrecorded")
 	}
 	for _, batch := range r.state.Batches {

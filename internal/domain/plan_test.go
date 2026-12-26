@@ -76,6 +76,44 @@ var failedOnActions = domain.Verdict{
 	}},
 }
 
+// onActions is a required check that ran on Actions: check run checkRun, a
+// job of workflow run workflowRun.
+type onActions struct {
+	name                  domain.CheckName
+	workflowRun, checkRun int
+}
+
+// endedOnActions is the verdict on checks that all ran on Actions and ended
+// in state: failed, or cancelled (and so pending).
+func endedOnActions(state domain.CheckState, checks ...onActions) domain.Verdict {
+	verdict := domain.Verdict{
+		Outcome: domain.Failed, Links: map[domain.CheckName]string{}, Newest: map[domain.CheckName]domain.Check{},
+	}
+	for _, check := range checks {
+		link := fmt.Sprintf("https://github.com/o/r/actions/runs/%d/job/%d", check.workflowRun, check.checkRun)
+		verdict.Links[check.name] = link
+		verdict.Newest[check.name] = domain.Check{
+			Name: check.name, State: state, Link: link, CheckRun: domain.CheckRunID(check.checkRun),
+		}
+		if state == domain.CheckCancelled {
+			verdict.Outcome = domain.Pending
+			verdict.Pending = append(verdict.Pending, check.name)
+			verdict.Cancelled = append(verdict.Cancelled, check.name)
+		} else {
+			verdict.Failed = append(verdict.Failed, check.name)
+		}
+	}
+	return verdict
+}
+
+// requiring makes the named checks the required ones.
+func (f *fixture) requiring(names ...domain.CheckName) {
+	f.snapshot.Requirements = nil
+	for _, name := range names {
+		f.snapshot.Requirements = append(f.snapshot.Requirements, domain.CheckRequirement{Name: name})
+	}
+}
+
 func cancelledBy(link string) domain.Verdict {
 	check := domain.Check{Name: "check", State: domain.CheckCancelled, Link: link, CheckRun: 41}
 	return domain.Verdict{
@@ -265,6 +303,12 @@ func transcript(plan domain.Plan, outcomes map[int]string) string {
 		}
 		if batch.Retries > 0 {
 			fmt.Fprintf(&b, ", %d retries of %v", batch.Retries, batch.FlakyCandidates)
+		}
+		if len(batch.RerunChecks) > 0 {
+			fmt.Fprintf(&b, ", reran cancelled check runs %v", batch.RerunChecks)
+		}
+		if len(batch.RetriedChecks) > 0 {
+			fmt.Fprintf(&b, ", retried check runs %v", batch.RetriedChecks)
 		}
 		b.WriteString("\n")
 	}
@@ -478,6 +522,32 @@ var scenarios = map[string]func(f *fixture){
 		f.queued(1, 2)
 		f.batch(&failedOnActions, 1, 2).Retries = 1
 	},
+	"a failed check already retried waits for the retry": func(f *fixture) {
+		f.settings.FailedCheckRetries = 1
+		f.queued(1)
+		batch := f.batch(&failedOnActions, 1)
+		batch.Retries, batch.RetriedChecks, batch.FlakyCandidates = 1, []domain.CheckRunID{41}, []domain.CheckName{"check"}
+	},
+	"a failed check already retried is not retried again": func(f *fixture) {
+		f.settings.FailedCheckRetries = 2
+		f.queued(1)
+		batch := f.batch(&failedOnActions, 1)
+		batch.Retries, batch.RetriedChecks, batch.FlakyCandidates = 1, []domain.CheckRunID{41}, []domain.CheckName{"check"}
+	},
+	"a check failing again after its retry is retried with the retries left": func(f *fixture) {
+		f.settings.FailedCheckRetries = 2
+		f.queued(1)
+		failedAgain := endedOnActions(domain.CheckFailed, onActions{"check", 40, 51})
+		batch := f.batch(&failedAgain, 1)
+		batch.Retries, batch.RetriedChecks, batch.FlakyCandidates = 1, []domain.CheckRunID{41}, []domain.CheckName{"check"}
+	},
+	"two failed checks in one workflow run are retried once": func(f *fixture) {
+		f.settings.FailedCheckRetries = 1
+		f.requiring("lint", "test")
+		f.queued(1)
+		verdict := endedOnActions(domain.CheckFailed, onActions{"lint", 40, 41}, onActions{"test", 40, 42})
+		f.batch(&verdict, 1)
+	},
 	"a failure the queue cannot rerun is not retried": func(f *fixture) {
 		f.settings.FailedCheckRetries = 2
 		f.queued(1, 2)
@@ -523,6 +593,16 @@ var scenarios = map[string]func(f *fixture){
 	"a frozen queue tests but does not land": func(f *fixture) {
 		f.queued(1, 2)
 		f.batch(&passed, 1)
+		f.snapshot.Freezes = []domain.Freeze{{Issue: 9, Title: "Release 2.0 in progress"}}
+	},
+	"a frozen queue still starts second stages and fails fast": func(f *fixture) {
+		f.settings.SecondStageChecks = []domain.CheckName{"e2e"}
+		f.settings.SecondStageWorkflows = []string{"e2e.yml"}
+		f.queued(1, 2, 3, 4)
+		f.batch(&passed, 1)
+		waitingForE2E := domain.Verdict{Outcome: domain.Pending, Pending: []domain.CheckName{"e2e"}}
+		f.batch(&waitingForE2E, 2)
+		f.batch(&failed, 3, 4)
 		f.snapshot.Freezes = []domain.Freeze{{Issue: 9, Title: "Release 2.0 in progress"}}
 	},
 	"a freeze already seen is not announced again": func(f *fixture) {
@@ -698,6 +778,13 @@ var scenarios = map[string]func(f *fixture){
 		f.batch(&passed, 1)
 		f.snapshot.BaseHead = "elsewhere"
 	},
+	"another base moving outside the queue is named": func(f *fixture) {
+		f.settings.Base = "develop"
+		f.pullRequest(1, func(p *domain.PullRequest) { p.BaseBranch = "develop" })
+		f.queued(1)
+		f.batch(&passed, 1)
+		f.snapshot.BaseHead = "elsewhere"
+	},
 	"a landing the last reconcile made but did not record is completed": func(f *fixture) {
 		f.queued(1)
 		f.batch(&passed, 1)
@@ -745,7 +832,35 @@ var scenarios = map[string]func(f *fixture){
 	"a batch cancelled past its reruns is abandoned": func(f *fixture) {
 		f.queued(1)
 		verdict := cancelledBy("https://github.com/o/r/actions/runs/40/job/41")
-		f.batch(&verdict, 1).RerunChecks = []domain.CheckRunID{1, 2, 3}
+		batch := f.batch(&verdict, 1)
+		batch.RerunChecks, batch.Reruns = []domain.CheckRunID{1, 2, 3}, 3
+	},
+	"cancelled checks in several workflows start one attempt": func(f *fixture) {
+		f.requiring("a", "b", "c", "d")
+		f.queued(1)
+		verdict := endedOnActions(domain.CheckCancelled,
+			onActions{"a", 40, 41}, onActions{"b", 42, 43}, onActions{"c", 44, 45}, onActions{"d", 46, 47})
+		f.batch(&verdict, 1)
+	},
+	"two cancelled checks in one workflow run are rerun once": func(f *fixture) {
+		f.requiring("lint", "test")
+		f.queued(1)
+		verdict := endedOnActions(domain.CheckCancelled, onActions{"lint", 40, 41}, onActions{"test", 40, 42})
+		f.batch(&verdict, 1)
+	},
+	"cancelled checks already rerun wait for their rerun": func(f *fixture) {
+		f.requiring("lint", "test")
+		f.queued(1)
+		verdict := endedOnActions(domain.CheckCancelled, onActions{"lint", 40, 41}, onActions{"test", 40, 42})
+		batch := f.batch(&verdict, 1)
+		batch.RerunChecks, batch.Reruns = []domain.CheckRunID{41, 42}, 1
+	},
+	"a batch cancelled again after a rerun starts its next attempt": func(f *fixture) {
+		f.requiring("a", "b", "c")
+		f.queued(1)
+		verdict := endedOnActions(domain.CheckCancelled, onActions{"a", 40, 51}, onActions{"b", 42, 52}, onActions{"c", 44, 53})
+		batch := f.batch(&verdict, 1)
+		batch.RerunChecks, batch.Reruns = []domain.CheckRunID{41, 43, 45}, 1
 	},
 	// Formation.
 	"capacity bounds the batches testing": func(f *fixture) {

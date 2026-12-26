@@ -651,6 +651,30 @@ func TestAFlakyCheckIsRetriedAndRecorded(t *testing.T) {
 	}
 }
 
+// GitHub shows a rerun's checks a little after it accepts the rerun, and the
+// rerun's own events start a reconcile in between. That reconcile still sees
+// the failed check, and waits for the retry it asked for: it neither evicts
+// the pull request nor spends another retry.
+func TestARetryWhoseChecksShowLateIsWaitedOn(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[checks]\nretries = 1\nretries_reason = \"CI has flaky browser tests\"\n")
+	w.gh.LateReruns = true
+	w.openPullRequest(1, map[string]string{"a.txt": Flaky + "\n"}, label)
+	w.reconcileOK()
+	w.ci()
+	w.reconcileOK()
+	w.reconcileOK()
+	if len(w.gh.Reruns) != 1 || w.state().Entries[1] == nil {
+		t.Fatalf("reruns = %v, state = %+v: the retry was not waited on", w.gh.Reruns, w.state())
+	}
+	w.gh.ShowReruns()
+	w.ci()
+	w.settle(3)
+	if landed := w.landed(); !slices.Equal(landed, []int{1}) || len(w.gh.Reruns) != 1 {
+		t.Fatalf("landed %v after reruns %v", landed, w.gh.Reruns)
+	}
+}
+
 // A batch behind the first that passes holds the first's changes, so with
 // optimistic landing the queue lands both at once, without waiting for the
 // first; with a pending-failure depth, a first batch that failed lands the
