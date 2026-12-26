@@ -1,34 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "77b707d379f8fedc5b216fb818f15d9c036c4d96",
-      "branch": "merge-queue/batch-40",
-      "commits": {
-        "79": "cafde045232bd9bff64bbe41dafb025a349858d9"
-      },
-      "created_at": "2026-12-26T08:43:32+00:00",
-      "head": "cafde045232bd9bff64bbe41dafb025a349858d9",
-      "id": 40,
-      "prs": [
-        79
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "7061d3722f341a85",
-  "dashboard_times_digest": "7e3384815c563f31",
-  "dashboard_written_at": "2026-12-26T08:53:50+00:00",
-  "entries": {
-    "79": {
-      "batch_limit": null,
-      "comment_id": 8087408318,
-      "enqueued_at": "2026-12-26T08:43:32+00:00",
-      "head": "e7df7d7bdc0781baf728b1f847fea5b71c8f0a41",
-      "pr": 79,
-      "priority": 0,
-      "status_digest": "fd45c3862fd736e1"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "f509bad6cbbd6c75",
+  "dashboard_times_digest": "c1f5e594b124c46d",
+  "dashboard_written_at": "2026-12-26T08:55:01+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -333,6 +308,17 @@
       "queued_at": "2026-12-26T08:24:34+00:00",
       "tested_since": "2026-12-26T08:24:34+00:00",
       "title": "Keep the watch's GitHub client across reconciles, and never send a configured webhook unsigned"
+    },
+    {
+      "at": "2026-12-26T08:55:01+00:00",
+      "author": "kensac",
+      "batch": 40,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 79,
+      "queued_at": "2026-12-26T08:43:32+00:00",
+      "tested_since": "2026-12-26T08:43:32+00:00",
+      "title": "Keep a stack in order past a held lane, delete a stack's branches after it lands together, and judge links from the newest checks"
     }
   ],
   "landed": [
@@ -379,6 +365,10 @@
     {
       "head": "e57fa72342e4d392b3bd424eece6bd1e8f1f72a0",
       "pr": 77
+    },
+    {
+      "head": "e7df7d7bdc0781baf728b1f847fea5b71c8f0a41",
+      "pr": 79
     }
   ],
   "next_batch": 41,
