@@ -233,6 +233,40 @@ func TestAPriorityCommandMovesAPullRequestUpTheQueue(t *testing.T) {
 	}
 }
 
+// A bare /queue priority names no level: it is answered with the levels and
+// changes no label, least of all the hotfix label.
+func TestAPriorityCommandWithoutALevelOnlyReplies(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[priority]\nlevels = { high = 10 }\n[queue]\nhotfix_preempts = true\n")
+	w.openPullRequest(1, file("a.txt"))
+	if err := w.command(w.executor(false), commentEvent(1, "/queue priority", "OWNER"), "merge-queue.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if labels := w.gh.PullRequests[1].Labels; len(labels) != 0 {
+		t.Fatalf("labels = %v", labels)
+	}
+	if reply := w.gh.Comments[len(w.gh.Comments)-1].Body; !strings.Contains(reply, "needs a level") ||
+		!strings.Contains(reply, "high, none") {
+		t.Fatalf("reply = %q", reply)
+	}
+}
+
+// Labels are matched as GitHub matches them, without regard to case: a level
+// named in any case adds its label as configured, and another level's label
+// carried in another case is removed.
+func TestAPriorityCommandMatchesLevelsAndLabelsWithoutRegardToCase(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[priority]\nlevels = { P0 = 10, low = -10 }\n")
+	w.openPullRequest(1, file("a.txt"), "Priority:LOW")
+	err := w.command(w.executor(false), commentEvent(1, "/queue priority p0", "OWNER", "Priority:LOW"), "merge-queue.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labels := w.gh.PullRequests[1].Labels; !slices.Equal(labels, []string{"ready-to-merge", "priority:P0"}) {
+		t.Fatalf("labels = %v", labels)
+	}
+}
+
 // /queue freeze on an issue freezes the queue: batches still test, nothing
 // lands, and the status comments say why; /queue unfreeze there lands what
 // passed meanwhile.

@@ -55,7 +55,7 @@ var Reference = []Key{
 	{"batching", "isolate_label", "none", "A pull request carrying it is tested in a batch of its own.", false},
 	{"batching", "isolate_paths", "none", "A pull request changing a path matching one of these globs (`**` spans directories) is tested alone.", false},
 
-	{"priority", "levels", "none", "Named priority levels and their numbers, like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`.", false},
+	{"priority", "levels", "none", "Named priority levels and their numbers, like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`. Level names, like labels, are matched without regard to case, so two that differ only in case are refused.", false},
 	{"priority", "label_prefix", `"priority:"`, "A level's label is this and its name.", false},
 
 	{"lanes", "paths", "none", "Lanes by glob, like `{ web = [\"web/**\"] }`. A batch only holds one lane's pull requests.", false},

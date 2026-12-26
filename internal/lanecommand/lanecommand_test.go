@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
 	"github.com/kensac/merge-queue/v2/internal/lanecommand"
@@ -35,5 +36,22 @@ func TestAFailingCommandSaysWhy(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "#1") {
 			t.Errorf("%s: err = %v", script, err)
 		}
+	}
+}
+
+// The timeout bounds the command and everything it starts: a child still
+// holding the output open does not keep the run going past it.
+func TestTheTimeoutStopsTheCommandsChildrenToo(t *testing.T) {
+	t.Parallel()
+	for _, script := range []string{"sleep 30 | cat", "sleep 30; echo x"} {
+		t.Run(script, func(t *testing.T) {
+			t.Parallel()
+			started := time.Now()
+			_, err := lanecommand.Command{Command: script, Dir: t.TempDir()}.LanesWithin(context.Background(),
+				&domain.PullRequest{Number: 1}, 100*time.Millisecond)
+			if took := time.Since(started); err == nil || took > 10*time.Second {
+				t.Fatalf("err = %v after %s", err, took)
+			}
+		})
 	}
 }

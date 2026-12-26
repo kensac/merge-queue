@@ -60,9 +60,10 @@ func TestABoundingNumberWithoutAReasonIsRefused(t *testing.T) {
 func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct{ text, says string }{
-		"typo":        {checksSection + "[queue]\ntypo = 1\n", `unknown keys in [queue]: "typo"`},
-		"section":     {checksSection + "[nonsense]\n", `unknown sections: "nonsense"`},
-		"same labels": {checksSection + "[queue]\nlabel = \"x\"\nhotfix_label = \"x\"\n", "must differ"},
+		"typo":                        {checksSection + "[queue]\ntypo = 1\n", `unknown keys in [queue]: "typo"`},
+		"section":                     {checksSection + "[nonsense]\n", `unknown sections: "nonsense"`},
+		"same labels":                 {checksSection + "[queue]\nlabel = \"x\"\nhotfix_label = \"x\"\n", "must differ"},
+		"same labels in another case": {checksSection + "[queue]\nlabel = \"Ready\"\nhotfix_label = \"ready\"\n", "must differ"},
 		"zero": {checksSection + "[capacity]\nrunner_concurrency = 0\nrunner_concurrency_reason = \"x\"\n",
 			"positive integer"},
 		"pattern":              {checksSection + "[admission]\nreject_patterns = [\"(\"]\n", "bad pattern"},
@@ -81,6 +82,7 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"levels":               {checksSection + "[priority]\nlevels = [\"high\"]\n", "must be a table"},
 		"level":                {checksSection + "[priority]\nlevels = { high = \"2\" }\n", "must be a whole number"},
 		"none level":           {checksSection + "[priority]\nlevels = { none = 2 }\n", "cannot name a level"},
+		"None level":           {checksSection + "[priority]\nlevels = { None = 2 }\n", "cannot name a level"},
 		"lanes both":           {checksSection + "[lanes]\ncommand = \"x\"\npaths = { web = [\"web/**\"] }\n", "both paths and command"},
 		"lane name":            {checksSection + "[lanes]\npaths = { \"a+b\" = [\"x\"] }\n", "cannot name a lane"},
 		"lane globs":           {checksSection + "[lanes]\npaths = { web = \"web/**\" }\n", "list of globs"},
@@ -149,8 +151,50 @@ func TestPriorityLevelsAreConfigured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.PriorityLevels["high"] != 2 || c.PriorityLevels["low"] != -1 || c.PriorityLabel("high") != "p/high" {
+	if len(c.PriorityLevels) != 2 || c.PriorityLevels["High"] != 2 || c.PriorityLevels["low"] != -1 ||
+		c.PriorityLabel("High") != "p/High" {
 		t.Fatalf("levels = %v, prefix %q", c.PriorityLevels, c.PriorityLabelPrefix)
+	}
+}
+
+// Level names are labels, which GitHub matches without regard to case, so
+// two that differ only in case would be one label.
+func TestPriorityLevelsDifferingOnlyInCaseAreRefused(t *testing.T) {
+	t.Parallel()
+	_, err := config.ParseTOML(checksSection + "[priority]\nlevels = { High = 5, high = -5 }\n")
+	var configError *config.Error
+	if !errors.As(err, &configError) || !strings.Contains(err.Error(), `"High" and "high" name the same label`) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Every key the reference marks as needing a reason is refused without one.
+func TestEveryReasonedKeyNeedsItsReason(t *testing.T) {
+	t.Parallel()
+	for _, key := range config.Reference {
+		if !key.Reasoned {
+			continue
+		}
+		t.Run(key.Table+"."+key.Name, func(t *testing.T) {
+			t.Parallel()
+			value := "1"
+			if key.Table == "batching" && key.Name == "wait" {
+				value = `"5m"`
+			}
+			text := checksSection
+			if key.Table != "checks" {
+				text += "[" + key.Table + "]\n"
+			}
+			text += key.Name + " = " + value + "\n"
+			_, err := config.ParseTOML(text)
+			var configError *config.Error
+			if !errors.As(err, &configError) || !strings.Contains(err.Error(), key.Name+"_reason") {
+				t.Fatalf("err = %v, want one asking for %s_reason", err, key.Name)
+			}
+			if _, err := config.ParseTOML(text + key.Name + "_reason = \"why\"\n"); err != nil {
+				t.Fatalf("with a reason, err = %v", err)
+			}
+		})
 	}
 }
 

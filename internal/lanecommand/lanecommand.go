@@ -20,8 +20,13 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
-// Timeout bounds one run of the command.
+// Timeout bounds one run of the command and of everything it starts.
 const Timeout = time.Minute
+
+// waitDelay is how long a run waits, once the command is killed, for the
+// output pipes to close: a descendant that left the command's process group
+// can hold them open, and is not waited for.
+const waitDelay = 5 * time.Second
 
 // Command is [lanes] command, run in Dir.
 type Command struct {
@@ -31,10 +36,16 @@ type Command struct {
 
 // LanesOf implements the executor's port.
 func (c Command) LanesOf(ctx context.Context, pullRequest *domain.PullRequest) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	return c.lanesWithin(ctx, pullRequest, Timeout)
+}
+
+func (c Command) lanesWithin(ctx context.Context, pullRequest *domain.PullRequest, timeout time.Duration) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	run := exec.CommandContext(ctx, "sh", "-c", c.Command)
 	run.Dir = c.Dir
+	killsItsGroup(run)
+	run.WaitDelay = waitDelay
 	run.Env = append(os.Environ(), "MERGE_QUEUE_PULL_REQUEST="+strconv.Itoa(int(pullRequest.Number)))
 	run.Stdin = strings.NewReader(strings.Join(pullRequest.ChangedFiles, "\n") + "\n")
 	var stdout, stderr bytes.Buffer

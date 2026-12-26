@@ -52,7 +52,9 @@ jobs:
     # a label. Labels need no serialising. The change then dispatches a
     # reconcile, since a label the workflow token sets starts no workflow.
     # Comments on issues count too: `/queue freeze` works on any issue. So
-    # does a box ticked on the dashboard issue, which is an edit of it.
+    # does a box ticked on the dashboard issue, which is an edit of it: the
+    # dashboard label matches [dashboard] label, and the action checks that
+    # it does.
     if: >-
       (github.event_name == 'issue_comment' &&
         startsWith(github.event.comment.body, '/queue')) ||

@@ -303,6 +303,31 @@ func TestTheHotfixLabelGoesFirst(t *testing.T) {
 	}
 }
 
+// GitHub matches label names without regard to case, so a pull request
+// labelled in other capitals is queued, and the queue takes that label off
+// when it lands or is evicted.
+func TestTheQueueLabelIsMatchedAndRemovedWithoutRegardToCase(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	landing := w.openPullRequest(1, file("a.txt"), "Ready-To-Merge")
+	evicted := w.openPullRequest(2, file("b.txt"), "READY-TO-MERGE")
+	w.reconcileOK()
+	if w.state().Entries[1] == nil || w.state().Entries[2] == nil {
+		t.Fatalf("not both queued: %+v", w.state().Entries)
+	}
+	w.gh.SetCheck(evicted.Head, ci, "failure")
+	w.settle(5)
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("landed = %v", got)
+	}
+	w.expectComment(2, "removed from the queue: "+domain.EvictedOwnChecksFailed.Text())
+	for _, pullRequest := range []*fakegithub.PullRequest{landing, evicted} {
+		if len(pullRequest.Labels) != 0 {
+			t.Fatalf("#%d kept its labels: %v", pullRequest.Number, pullRequest.Labels)
+		}
+	}
+}
+
 func TestQueuedPullRequestsHaveAutoMergeTurnedOff(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "")

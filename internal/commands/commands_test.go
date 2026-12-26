@@ -21,7 +21,7 @@ func TestCommandsParseFromTheFirstLine(t *testing.T) {
 		{"/queue", commands.Enqueue, true},
 		{"  /queue  \nthanks", commands.Enqueue, true},
 		{"/QUEUE Hotfix", commands.Hotfix, true},
-		{"/queue priority", commands.Hotfix, true},
+		{"/queue priority", commands.Priority, true},
 		{"/queue dequeue", commands.Dequeue, true},
 		{"/queue remove", commands.Dequeue, true},
 		{"/queue cancel", commands.Dequeue, true},
@@ -110,6 +110,40 @@ func TestAPriorityCommandQueuesAtThatLevelAlone(t *testing.T) {
 	_, err = commands.LabelChangeOf(commands.Invocation{Command: commands.Priority, Level: "urgent"}, c.Settings)
 	var unknown *commands.UnknownLevelError
 	if !errors.As(err, &unknown) || !strings.Contains(err.Error(), "high, low, none") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A level is matched without regard to case, as GitHub matches labels, and
+// its label is spelled as configured.
+func TestAPriorityLevelIsMatchedWithoutRegardToCase(t *testing.T) {
+	t.Parallel()
+	c := config.Default()
+	c.PriorityLevels = map[string]int{"P0": 10, "Low": -1}
+	invocation, _, err := commands.Parse("/queue priority p0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := labelChange(t, invocation, c.Settings)
+	if !slices.Equal(got.Add, []domain.LabelName{"ready-to-merge", "priority:P0"}) ||
+		!slices.Equal(got.Remove, []domain.LabelName{"priority:Low"}) {
+		t.Fatalf("p0 = %+v", got)
+	}
+}
+
+// A bare /queue priority names no level: it is answered with the levels,
+// not taken for a hotfix.
+func TestAPriorityCommandWithoutALevelListsTheLevels(t *testing.T) {
+	t.Parallel()
+	c := config.Default()
+	c.PriorityLevels = map[string]int{"high": 2}
+	invocation, ok, err := commands.Parse("/queue priority")
+	if !ok || err != nil || invocation != (commands.Invocation{Command: commands.Priority}) {
+		t.Fatalf("parse = %+v, %v, %v", invocation, ok, err)
+	}
+	_, err = commands.LabelChangeOf(invocation, c.Settings)
+	var unknown *commands.UnknownLevelError
+	if !errors.As(err, &unknown) || err.Error() != "`/queue priority` needs a level. Use one of: high, none." {
 		t.Fatalf("err = %v", err)
 	}
 }

@@ -66,7 +66,7 @@ Every key of `.github/merge-queue.toml`. A number marked *needs a reason* is ref
 
 | key | default | |
 |---|---|---|
-| `levels` | none | Named priority levels and their numbers, like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`. |
+| `levels` | none | Named priority levels and their numbers, like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`. Level names, like labels, are matched without regard to case, so two that differ only in case are refused. |
 | `label_prefix` | `"priority:"` | A level's label is this and its name. |
 
 ## [lanes]
