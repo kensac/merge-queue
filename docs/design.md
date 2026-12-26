@@ -314,9 +314,10 @@ entry's queued head: pending while queued, success when landed, failure when
 it departs.
 
 **Watch.** A reconcile that, while a batch is testing, polls the first
-batch's verdict every five seconds and reconciles again when it settles, for
-up to `watch-minutes`, then **hands over** to a fresh reconcile by
-dispatching its own workflow. Polls ask by ETag, so GitHub answers an
+batch's verdict every five seconds and reconciles again when it changes,
+and otherwise every five minutes (a batch that passed but is frozen waits
+that long, not one poll), for up to `watch-minutes`, then **hands over** to
+a fresh reconcile by dispatching its own workflow. Polls ask by ETag, so GitHub answers an
 unchanged verdict with a 304 that costs nothing against the rate limit; with
 less than a quarter of the limit left they slow to every thirty seconds.
 

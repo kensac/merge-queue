@@ -480,6 +480,74 @@ func TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite(t *testing.T) {
 	}
 }
 
+// Protection refuses a landing (a rule the queue's checks do not cover, for
+// a while). The reconcile says so, does not list the landing as done, and
+// keeps the batch; the next lands it.
+func TestARefusedLandingIsReportedAndRetried(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	w.ci()
+	w.gh.Fault = func(call fakegithub.Call, _ int) int {
+		if call.Method == http.MethodPatch && call.Path == "/repos/o/r/git/refs/heads/main" {
+			return http.StatusUnprocessableEntity
+		}
+		return 0
+	}
+	w.reconcileOK()
+	w.gh.Fault = nil
+	if !strings.Contains(w.output, "Warning: landing batch 1: ") || !strings.Contains(w.output, "422") {
+		t.Fatalf("the refusal is not reported:\n%s", w.output)
+	}
+	if strings.Contains(w.output, "  - fast-forward the base") {
+		t.Fatalf("the refused landing is listed as an action applied:\n%s", w.output)
+	}
+	if len(w.state().Batches) != 1 || len(w.landed()) != 0 {
+		t.Fatalf("batches = %+v, landed = %v", w.state().Batches, w.landed())
+	}
+	w.reconcileOK()
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("landed = %v:\n%s", got, w.output)
+	}
+}
+
+// A person deletes a queued entry's status comment. The queue writes a new
+// one when it next has something to say, and goes on landing or withdrawing.
+func TestADeletedStatusCommentIsWrittenAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		act  func(w *world)
+		says string
+	}{
+		"it lands": {func(*world) {}, "landed on main"},
+		"it departs": {func(w *world) { w.gh.PullRequests[1].Labels = nil },
+			"removed from the queue: " + domain.WithdrawnUnlabelled.Text()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "")
+			w.openPullRequest(1, file("a.txt"), label)
+			w.openPullRequest(2, file("b.txt"), label)
+			w.reconcileOK()
+			comment := w.state().Entries[1].StatusComment
+			if comment == nil {
+				t.Fatal("#1's status comment was not recorded")
+			}
+			w.gh.DeleteComment(int64(*comment))
+			tc.act(w)
+			w.settle(4)
+			w.expectComment(1, tc.says)
+			if comments := w.gh.CommentsOn(1); len(comments) != 1 {
+				t.Fatalf("#1 has %d comments, want its one status comment: %q", len(comments), comments)
+			}
+			if landed := w.landed(); !slices.Contains(landed, 2) {
+				t.Fatalf("landed = %v", landed)
+			}
+		})
+	}
+}
+
 func (w *world) batchBranches() []string {
 	var out []string
 	for _, pullRequest := range w.gh.PullRequests {

@@ -824,26 +824,40 @@ func pullRequestTokenError(err error) error {
 	return err
 }
 
-// WriteStatusComment implements the port.
+// WriteStatusComment implements the port. A comment that is gone (a person
+// deleted it) is not there to edit: the comment carrying the marker is edited
+// instead, or a new one created, and its id returned to be recorded.
 func (r *Repository) WriteStatusComment(ctx context.Context, entry domain.PullRequestNumber,
 	comment *domain.CommentID, body string,
 ) (domain.CommentID, error) {
-	if comment == nil {
-		found, err := r.findStatusComment(ctx, entry)
-		if err != nil {
-			return 0, err
-		}
-		comment = found
-	}
 	if comment != nil {
-		err := r.Client.Patch(ctx, r.path(fmt.Sprintf("/issues/comments/%d", *comment)), map[string]string{"body": body}, nil)
-		return *comment, err
+		if edited, err := r.editComment(ctx, *comment, body); edited || err != nil {
+			return *comment, err
+		}
+	}
+	found, err := r.findStatusComment(ctx, entry)
+	if err != nil {
+		return 0, err
+	}
+	if found != nil {
+		if edited, err := r.editComment(ctx, *found, body); edited || err != nil {
+			return *found, err
+		}
 	}
 	var created struct {
 		ID int64 `json:"id"`
 	}
-	err := r.Client.Post(ctx, r.path(fmt.Sprintf("/issues/%d/comments", entry)), map[string]string{"body": body}, &created)
+	err = r.Client.Post(ctx, r.path(fmt.Sprintf("/issues/%d/comments", entry)), map[string]string{"body": body}, &created)
 	return domain.CommentID(created.ID), err
+}
+
+// editComment rewrites a comment's body, reporting false if it is gone.
+func (r *Repository) editComment(ctx context.Context, comment domain.CommentID, body string) (bool, error) {
+	err := r.Client.Patch(ctx, r.path(fmt.Sprintf("/issues/comments/%d", comment)), map[string]string{"body": body}, nil)
+	if StatusOf(err) == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (r *Repository) findStatusComment(ctx context.Context, entry domain.PullRequestNumber) (*domain.CommentID, error) {
@@ -892,13 +906,13 @@ func (r *Repository) AddLabels(ctx context.Context, entry domain.PullRequestNumb
 	return r.Client.Post(ctx, r.path(fmt.Sprintf("/issues/%d/labels", entry)), map[string]any{"labels": labels}, nil)
 }
 
-// RemoveLabel implements the port; a label already gone is fine.
-func (r *Repository) RemoveLabel(ctx context.Context, entry domain.PullRequestNumber, label domain.LabelName) error {
+// RemoveLabel implements the port; a label already gone answers 404.
+func (r *Repository) RemoveLabel(ctx context.Context, entry domain.PullRequestNumber, label domain.LabelName) (bool, error) {
 	err := r.Client.Delete(ctx, r.path(fmt.Sprintf("/issues/%d/labels/%s", entry, Quote(string(label)))))
-	if StatusOf(err) == 404 {
-		return nil
+	if StatusOf(err) == http.StatusNotFound {
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 // ClosePullRequest implements the port.

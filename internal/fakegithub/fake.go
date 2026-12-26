@@ -158,6 +158,10 @@ type Fake struct {
 	// order.
 	Landings []string
 
+	// RateLimit, when set, is the hourly limit every answer reports in its
+	// X-RateLimit headers, with RateLimitRemaining requests left.
+	RateLimit, RateLimitRemaining int
+
 	// RefusedTokens answers every request made with a token with a status,
 	// as GitHub answers an expired token (401) or one without access (403).
 	RefusedTokens map[string]int
@@ -443,6 +447,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	index := len(f.Calls)
 	f.Calls = append(f.Calls, call)
 	fault := f.Fault
+	if f.RateLimit > 0 {
+		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(f.RateLimit))
+		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(f.RateLimitRemaining))
+	}
 	f.mu.Unlock()
 	if r.Header.Get("Authorization") == "" {
 		f.write(w, fail(401))
@@ -524,6 +532,7 @@ var routes = []route{
 	r("GET", `/collaborators/([^/]+)/permission`, (*Fake).getPermission),
 	r("POST", `/issues/(\d+)/comments`, (*Fake).createComment),
 	r("PATCH", `/issues/comments/(\d+)`, (*Fake).editComment),
+	r("DELETE", `/issues/comments/(\d+)`, (*Fake).deleteComment),
 	r("POST", `/issues/comments/(\d+)/reactions`, (*Fake).react),
 	r("GET", `/pulls`, (*Fake).listPulls),
 	r("POST", `/pulls`, (*Fake).createPull),
@@ -1087,6 +1096,30 @@ func (f *Fake) editComment(match []string, _ url.Values, body []byte) answer {
 		}
 	}
 	return fail(404)
+}
+
+func (f *Fake) deleteComment(match []string, _ url.Values, _ []byte) answer {
+	if !f.deleteCommentLocked(int64(atoi(match[1]))) {
+		return fail(404)
+	}
+	return answer{status: 204}
+}
+
+// DeleteComment deletes a comment, as a person tidying a thread does.
+func (f *Fake) DeleteComment(id int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.deleteCommentLocked(id) {
+		f.t.Fatalf("no comment %d to delete", id)
+	}
+}
+
+// deleteCommentLocked deletes a comment, reporting whether there was one.
+// The caller holds f.mu.
+func (f *Fake) deleteCommentLocked(id int64) bool {
+	before := len(f.Comments)
+	f.Comments = slices.DeleteFunc(f.Comments, func(comment *Comment) bool { return comment.ID == id })
+	return len(f.Comments) < before
 }
 
 func (f *Fake) react(match []string, _ url.Values, body []byte) answer {

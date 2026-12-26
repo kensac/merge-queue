@@ -3,6 +3,7 @@ package executor_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -84,6 +85,34 @@ func TestAWatchLandsTheBatchItBuiltWithoutWaitingForTheSchedule(t *testing.T) {
 	}
 }
 
+// With less than a quarter of the rate limit left, the watch polls every
+// SlowPollInterval; with more, or before GitHub said, every PollInterval.
+func TestAWatchPollsSlowerWhenTheRateLimitRunsLow(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		remaining int
+		want      time.Duration
+	}{
+		{remaining: 249, want: executor.SlowPollInterval},
+		{remaining: 250, want: executor.PollInterval},
+	} {
+		t.Run(fmt.Sprint(test.remaining, " of 1000 left"), func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "")
+			w.gh.RateLimit, w.gh.RateLimitRemaining = 1000, test.remaining
+			w.openPullRequest(1, file("a.txt"), label)
+			c := &clock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), sleep: w.ci}
+			code, out := w.main(c, "event", "--watch-minutes", "50")
+			if code != 0 || !slices.Equal(w.landed(), []int{1}) {
+				t.Fatalf("code = %d, landed = %v:\n%s", code, w.landed(), out)
+			}
+			if c.slept != test.want {
+				t.Fatalf("slept %v before the landing, want one poll of %v", c.slept, test.want)
+			}
+		})
+	}
+}
+
 func TestAWatchThatRunsOutOfTimeHandsOverByDispatch(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "")
@@ -111,5 +140,30 @@ func TestADryRunFromTheCommandLinePlansWithoutWriting(t *testing.T) {
 	}
 	if writes := w.gh.Writes(); len(writes) != 0 {
 		t.Fatalf("writes = %v", writes)
+	}
+}
+
+// A batch that passed but is held, here by a freeze, is reconciled every
+// ReconcileInterval, not every poll: its verdict is settled, not changing.
+func TestAWatchOverAHeldBatchReconcilesOnlyEveryReconcileInterval(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.gh.AddIssue(50, "Release", "merge-queue:freeze")
+	w.openPullRequest(1, file("a.txt"), label)
+	c := &clock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), sleep: w.ci}
+	code, out := w.main(c, "event", "--watch-minutes", "12")
+	if code != 0 {
+		t.Fatalf("code = %d:\n%s", code, out)
+	}
+	if got := w.landed(); len(got) != 0 {
+		t.Fatalf("landed %v while frozen", got)
+	}
+	// One that built the batch, one when it passed five seconds later, one
+	// every ReconcileInterval after that, and one when the 12 minutes ran out.
+	if reconciles := strings.Count(out, "## Merge queue"); reconciles != 5 || c.slept != 12*time.Minute {
+		t.Fatalf("%d reconciles in %v, want 5 in 12m0s:\n%s", reconciles, c.slept, out)
+	}
+	if !slices.Equal(w.gh.Dispatches, []string{"merge-queue.yml@main"}) {
+		t.Fatalf("dispatches = %v", w.gh.Dispatches)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 
 	"github.com/kensac/merge-queue/v2/internal/commands"
 	"github.com/kensac/merge-queue/v2/internal/domain"
@@ -72,14 +71,11 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 			return e.GitHub.ReplyToComment(ctx, number, unknownLevel.Error())
 		})
 	}
-	// Adding a label it already has changes nothing, so additions are not
-	// filtered by the labels the event saw, which may be out of date.
-	var remove []domain.LabelName
-	for _, label := range event.Issue.Labels {
-		if slices.Contains(change.Remove, domain.LabelName(label.Name)) {
-			remove = append(remove, domain.LabelName(label.Name))
-		}
-	}
+	// The labels the event saw are those of when the comment was made, and
+	// another command or a person may have changed them since, so the change
+	// is made whatever they were: adding a label it has, or removing one it
+	// does not, changes nothing.
+	changed := len(change.Add) > 0
 	if len(change.Add) > 0 {
 		err := e.writeCommand(fmt.Sprintf("add labels %v to %s", change.Add, number), func() error {
 			return e.GitHub.AddLabels(ctx, number, change.Add)
@@ -88,13 +84,12 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 			return err
 		}
 	}
-	for _, label := range remove {
-		err := e.writeCommand(fmt.Sprintf("remove label %s from %s", label, number), func() error {
-			return e.GitHub.RemoveLabel(ctx, number, label)
-		})
+	for _, label := range change.Remove {
+		removed, err := e.removeLabel(ctx, number, label, fmt.Sprintf("remove label %s from %s", label, number))
 		if err != nil {
 			return err
 		}
+		changed = changed || removed
 	}
 	if command == commands.Status {
 		if _, err := e.RefreshStatusComment(ctx, number); err != nil {
@@ -107,10 +102,23 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 	if err != nil {
 		return err
 	}
-	if len(change.Add) > 0 || len(remove) > 0 {
+	if changed {
 		return e.DispatchReconcile(ctx, workflow)
 	}
 	return nil
+}
+
+// removeLabel removes a label from a pull request, reporting whether it
+// carried it; in a dry run, that it would be removed.
+func (e *Executor) removeLabel(ctx context.Context, number domain.PullRequestNumber, label domain.LabelName,
+	description string,
+) (bool, error) {
+	removed := e.DryRun
+	err := e.writeCommand(description, func() (err error) {
+		removed, err = e.GitHub.RemoveLabel(ctx, number, label)
+		return err
+	})
+	return removed, err
 }
 
 func (e *Executor) writeCommand(description string, write func() error) error {

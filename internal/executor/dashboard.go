@@ -114,21 +114,25 @@ func (e *Executor) applyBox(ctx context.Context, box domain.Box, dashboard domai
 		}
 		target = []domain.PullRequestNumber{box.PullRequest}
 	}
+	changed := false
 	for _, number := range target {
 		if len(change.Add) > 0 {
 			if err := e.writeCommand(fmt.Sprintf("add labels %v to %s for the dashboard's %s box", change.Add, number, box.Action),
 				func() error { return e.GitHub.AddLabels(ctx, number, change.Add) }); err != nil {
 				return false, err
 			}
+			changed = true
 		}
 		for _, label := range change.Remove {
-			if err := e.writeCommand(fmt.Sprintf("remove label %s from %s for the dashboard's %s box", label, number, box.Action),
-				func() error { return e.GitHub.RemoveLabel(ctx, number, label) }); err != nil {
+			removed, err := e.removeLabel(ctx, number, label,
+				fmt.Sprintf("remove label %s from %s for the dashboard's %s box", label, number, box.Action))
+			if err != nil {
 				return false, err
 			}
+			changed = changed || removed
 		}
 	}
-	return len(target) > 0, nil
+	return changed, nil
 }
 
 // untick unticks every box on the dashboard as it is now, read again so as
