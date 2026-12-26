@@ -5,8 +5,10 @@
 // It enforces what GitHub enforces where the queue relies on it: a ref
 // update is a fast-forward unless forced, branch protection refuses a base
 // update whose required checks have not passed, the contents API refuses a
-// write based on a stale blob, and a pull request whose head the base comes
-// to contain is marked merged.
+// write based on a stale blob, a pull request whose head the base comes to
+// contain is marked merged, a workflow run with a job still going is not
+// rerun, and lists and status check rollups come a page at a time, newest
+// pull request or issue first.
 package fakegithub
 
 import (
@@ -104,6 +106,15 @@ func (c Call) Write() bool {
 
 func (c Call) String() string { return c.Method + " " + c.Path }
 
+// Failure is how Fault fails a request. The zero Failure serves it.
+type Failure struct {
+	// Status is answered in place of the request's own answer.
+	Status int
+	// Applied serves the request before answering Status: GitHub applied
+	// the write, and its answer was lost to a 5xx or the client's timeout.
+	Applied bool
+}
+
 // Fake is the fake GitHub.
 type Fake struct {
 	t    testing.TB
@@ -146,11 +157,11 @@ type Fake struct {
 	// WorkflowJobs is the jobs in each workflow's latest successful run on
 	// the base; a workflow not listed has no checkRun.
 	WorkflowJobs map[string]int
-	// PageSize is the largest page a list returns, so pagination is tested.
+	// PageSize is the largest page a list or a status check rollup returns,
+	// below what GitHub allows, so reading past the first page is tested.
 	PageSize int
-	// Fault, when set, is asked before each request; a status it returns is
-	// answered instead of serving the request.
-	Fault func(call Call, index int) int
+	// Fault, when set, is asked before each request how it fails.
+	Fault func(call Call, index int) Failure
 	// OnWrite is called after each write succeeds.
 	OnWrite func(call Call)
 
@@ -328,6 +339,14 @@ func (f *Fake) setCheck(sha, name, state string, workflowRun int64) {
 	f.Checks[sha] = append(f.Checks[sha], checkRun)
 }
 
+// SetStatus records a commit status on a commit, as a service outside
+// Actions reports one: state is "pending", "success", "failure" or "error".
+func (f *Fake) SetStatus(sha, context, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Statuses[sha] = append(f.Statuses[sha], &Status{ID: f.id(), Context: context, State: state, UpdatedAt: f.tick()})
+}
+
 // Pass records a passing run of each check on a commit.
 func (f *Fake) Pass(sha string, names ...string) {
 	for _, name := range names {
@@ -463,11 +482,13 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.write(w, failed(refused, "Bad credentials"))
 		return
 	}
+	var failure Failure
 	if fault != nil {
-		if status := fault(call, index); status != 0 {
-			f.write(w, failed(status, "injected failure"))
-			return
-		}
+		failure = fault(call, index)
+	}
+	if failure.Status != 0 && !failure.Applied {
+		f.write(w, failed(failure.Status, "injected failure"))
+		return
 	}
 	f.mu.Lock()
 	f.followPushes()
@@ -476,6 +497,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	if onWrite != nil && call.Write() && result.status < 300 {
 		onWrite(call)
+	}
+	if failure.Status != 0 {
+		result = failed(failure.Status, "injected failure after the request was applied")
 	}
 	f.write(w, result)
 }
@@ -568,12 +592,16 @@ func (f *Fake) route(request *http.Request, body []byte) answer {
 	return fail(404)
 }
 
+// defaultPerPage is the page GitHub answers a list request with no per_page.
+const defaultPerPage = 30
+
 // paginate answers one page of items, linking the next.
 func (f *Fake) paginate(path string, query url.Values, items []any) answer {
-	size := f.PageSize
-	if requested, err := strconv.Atoi(query.Get("per_page")); err == nil && requested < size {
+	size := defaultPerPage
+	if requested, err := strconv.Atoi(query.Get("per_page")); err == nil {
 		size = requested
 	}
+	size = min(size, f.PageSize)
 	pageNumber := max(1, atoi(query.Get("page")))
 	start := min(len(items), (pageNumber-1)*size)
 	end := min(len(items), start+size)
@@ -644,6 +672,8 @@ func (f *Fake) Passed(sha string, names ...string) bool {
 // passed reports whether every required check's newest run on sha passed.
 func (f *Fake) passed(sha string) bool { return f.passedLocked(sha, f.required()) }
 
+// passedLocked: a check run or, with none of that name, a commit status
+// satisfies a required check, as protection counts either.
 func (f *Fake) passedLocked(sha string, names []string) bool {
 	for _, name := range names {
 		var newest *CheckRun
@@ -652,7 +682,19 @@ func (f *Fake) passedLocked(sha string, names []string) bool {
 				newest = checkRun
 			}
 		}
-		if newest == nil || newest.Conclusion != "success" {
+		if newest != nil {
+			if newest.Conclusion != "success" {
+				return false
+			}
+			continue
+		}
+		var status *Status
+		for _, each := range f.Statuses[sha] {
+			if each.Context == name {
+				status = each
+			}
+		}
+		if status == nil || status.State != "success" {
 			return false
 		}
 	}
@@ -912,16 +954,20 @@ func (f *Fake) checkRuns(match []string, query url.Values, _ []byte) answer {
 	return a
 }
 
-func (f *Fake) combinedStatus(match []string, _ url.Values, _ []byte) answer {
+// combinedStatus answers the newest status of each context, a page at a
+// time.
+func (f *Fake) combinedStatus(match []string, query url.Values, _ []byte) answer {
 	latest := map[string]*Status{}
 	for _, status := range f.Statuses[match[1]] {
 		latest[status.Context] = status
 	}
-	var statuses []*Status
+	var items []any
 	for _, name := range slices.Sorted(maps.Keys(latest)) {
-		statuses = append(statuses, latest[name])
+		items = append(items, latest[name])
 	}
-	return ok(map[string]any{"statuses": statuses})
+	a := f.paginate("/repos/"+Repository+"/commits/"+match[1]+"/status", query, items)
+	a.body = map[string]any{"total_count": len(items), "statuses": a.body}
+	return a
 }
 
 func (f *Fake) postStatus(match []string, _ url.Values, body []byte) answer {
@@ -986,10 +1032,20 @@ func (f *Fake) removeLabel(match []string, _ url.Values, _ []byte) answer {
 	return ok(pullRequest.Labels)
 }
 
-// listIssues lists open issues and pull requests with every label asked for.
+// newestFirst is the issue and pull request numbers in the order GitHub
+// lists them by default (sort=created, direction=desc): numbers are given in
+// the order they are created, so the highest first.
+func (f *Fake) newestFirst() []int {
+	numbers := slices.Sorted(maps.Keys(f.PullRequests))
+	slices.Reverse(numbers)
+	return numbers
+}
+
+// listIssues lists open issues and pull requests with every label asked for,
+// newest first.
 func (f *Fake) listIssues(_ []string, query url.Values, _ []byte) answer {
 	var items []any
-	for _, number := range slices.Sorted(maps.Keys(f.PullRequests)) {
+	for _, number := range f.newestFirst() {
 		issue := f.PullRequests[number]
 		if query.Get("state") == "open" && issue.State != "OPEN" {
 			continue
@@ -1150,9 +1206,10 @@ func (f *Fake) pullJSON(pullRequest *PullRequest) map[string]any {
 	}
 }
 
+// listPulls lists pull requests, newest first.
 func (f *Fake) listPulls(_ []string, query url.Values, _ []byte) answer {
 	var items []any
-	for _, number := range slices.Sorted(maps.Keys(f.PullRequests)) {
+	for _, number := range f.newestFirst() {
 		pullRequest := f.PullRequests[number]
 		if query.Get("state") == "open" && pullRequest.State != "OPEN" {
 			continue

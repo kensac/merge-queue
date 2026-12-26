@@ -202,3 +202,17 @@ func TestAnEditOfAnotherIssueOrWithoutTicksDoesNothing(t *testing.T) {
 		t.Fatalf("writes %v", got)
 	}
 }
+
+// With two open dashboard issues, the queue keeps the one GitHub lists
+// first, the newest.
+func TestTheNewestOfTwoDashboardIssuesIsKept(t *testing.T) {
+	t.Parallel()
+	w := dashboardWorld(t)
+	older := w.gh.AddIssue(20, "Merge queue dashboard", dashboardLabel)
+	newer := w.gh.AddIssue(21, "Merge queue dashboard", dashboardLabel)
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	if older.Body != "" || !strings.Contains(newer.Body, "#1") {
+		t.Fatalf("#20 says %q; #21 says %q", older.Body, newer.Body)
+	}
+}

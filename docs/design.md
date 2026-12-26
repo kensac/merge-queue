@@ -493,8 +493,11 @@ flowchart TB
   runs a hundred more from a different first seed each night.
 - **Stopping after any write** (`TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite`):
   the fake fails every request after the k-th write, for every k a
-  reconcile makes; the next reconciles land everything exactly once and
-  leave no batch branch behind (invariant 6).
+  reconcile makes, and again applies the k-th write but answers it 502, as
+  when GitHub's answer is lost; the next reconciles land everything exactly
+  once, leave no batch branch behind and no pull request with two status
+  comments (invariant 6). So after a 5xx or a lost answer the client sends
+  a POST again only when repeating it cannot double what it made.
 - **Racing writers** (`TestAReconcileThatLostTheStateRaceLeavesItToTheNext`):
   another writer saves the state mid-reconcile; the compare-and-swap refuses
   the stale write and the queue finishes from the state that won.
