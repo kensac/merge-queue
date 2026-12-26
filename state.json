@@ -19,9 +19,9 @@
       "why": "the only ready entry"
     }
   ],
-  "dashboard_digest": "0189cbd1956a4edd",
-  "dashboard_times_digest": "331c7a5d5bd285fa",
-  "dashboard_written_at": "2026-12-26T09:52:51+00:00",
+  "dashboard_digest": "a2f780ce3b6ead5a",
+  "dashboard_times_digest": "25ba787ccf54fcbd",
+  "dashboard_written_at": "2026-12-26T09:57:58+00:00",
   "entries": {
     "75": {
       "batch_limit": null,
@@ -30,7 +30,7 @@
       "head": "ce9a6198b8ce3612dc24665e19cfd82ffca2fde0",
       "pr": 75,
       "priority": 0,
-      "status_digest": "db5634e7d4f70c06"
+      "status_digest": "733c7e483526d60c"
     }
   },
   "history": [
