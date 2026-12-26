@@ -191,7 +191,8 @@ func (b *Branch) createBranch(ctx context.Context, content []byte, message strin
 	}
 	// GitHub refuses a branch that already exists and a name it does not
 	// take alike. Only a state file on the branch now says another
-	// reconcile made it first.
+	// reconcile made it first. A failed look is dropped: GitHub's refusal is
+	// what went wrong, and the error worth reporting.
 	if githubapi.StatusOf(err) == 422 {
 		if _, version, loadErr := b.Load(ctx); loadErr == nil && version != "" {
 			return fmt.Errorf("%w: another reconcile created the state branch", ErrConflict)
