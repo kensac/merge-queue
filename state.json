@@ -15,10 +15,19 @@
       "why": "both ready entries"
     }
   ],
-  "dashboard_digest": "80383c8353af88d3",
-  "dashboard_times_digest": "62f44d2d6f33f146",
-  "dashboard_written_at": "2026-12-26T07:05:20+00:00",
+  "dashboard_digest": "70f71f9e4ebe2366",
+  "dashboard_times_digest": "7c11108cda24ad9a",
+  "dashboard_written_at": "2026-12-26T07:10:35+00:00",
   "entries": {
+    "75": {
+      "batch_limit": null,
+      "comment_id": 8086964302,
+      "enqueued_at": "2026-12-26T07:10:35+00:00",
+      "head": "a0a10eec9df7dd2b5df0adbde1eebc73623e3a22",
+      "pr": 75,
+      "priority": 0,
+      "status_digest": "ff4c207dc0575919"
+    },
     "76": {
       "batch_limit": null,
       "comment_id": 8086808549,
@@ -26,7 +35,7 @@
       "head": "805d4071a4134ea9a09dbb11967713b57a059183",
       "pr": 76,
       "priority": 0,
-      "status_digest": "30ffbc27e9e8cfbc"
+      "status_digest": "cb9df518e311f14c"
     }
   },
   "history": [
