@@ -52,9 +52,26 @@ func TestTheNewestCheckOfARequirementDecides(t *testing.T) {
 	}
 	verdict = judge(t, check("check", domain.CheckPassed, 15368, 2), check("check", domain.CheckFailed, 15368, 3),
 		check("scan", domain.CheckPassed, 0, 1))
-	if verdict.Outcome != domain.Failed || verdict.Links["check"] != "https://ci/check/3" ||
+	if verdict.Outcome != domain.Failed || verdict.Newest["check"].Link != "https://ci/check/3" ||
 		verdict.Describe() != "failed: check" || verdict.DescribeFailure() != "failed: [check](https://ci/check/3)" {
 		t.Fatalf("verdict = %+v", verdict)
+	}
+}
+
+func TestTheFirstLinkIsTheFirstRequirementsWithOne(t *testing.T) {
+	t.Parallel()
+	unlinked := check("check", domain.CheckRunning, 15368, 1)
+	unlinked.Link = ""
+	verdict := judge(t, unlinked, check("scan", domain.CheckRunning, 0, 2))
+	if link := verdict.FirstLink(); link != "https://ci/scan/2" {
+		t.Fatalf("first link = %q, want the one requirement with a link", link)
+	}
+	verdict = judge(t, check("check", domain.CheckRunning, 15368, 1), check("scan", domain.CheckRunning, 0, 2))
+	if link := verdict.FirstLink(); link != "https://ci/check/1" {
+		t.Fatalf("first link = %q, want check's", link)
+	}
+	if link := judge(t).FirstLink(); link != "" {
+		t.Fatalf("first link of no checks = %q", link)
 	}
 }
 

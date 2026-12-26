@@ -1,7 +1,7 @@
 events:
-  - abandoned batch 1: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
-  - abandoned batch 2: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
-  - abandoned batch 3: batch 1 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - abandoned batch 1: batch 1 failed: [check](https://ci.example/check/41)
+  - abandoned batch 2: batch 1 failed: [check](https://ci.example/check/41)
+  - abandoned batch 3: batch 1 failed: [check](https://ci.example/check/41)
   - formed batch 4 on base as b4: #1 (the first ready entry: #1 is retested in batches of at most 1 after its batch failed)
 actions:
   - delete branch merge-queue/batch-1 (batch 1 was abandoned)

@@ -135,12 +135,13 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (
 		return WithdrawnDraft, ""
 	}
 	if pullRequest.BaseBranch != r.settings.Base {
-		// A pull request stacked on a queued entry is queued behind it.
-		parent, queued := r.stackedOnQueued(pullRequest)
+		// A pull request stacked on a queued or landed entry is queued
+		// behind it.
+		parent, head := r.stackedOnHead(pullRequest)
 		switch {
-		case parent != 0 && !queued:
+		case parent != 0 && head == "":
 			return WithdrawnRetargeted, "it is stacked on " + parent.String() + ", which is not queued"
-		case !queued:
+		case head == "":
 			return WithdrawnRetargeted, "it targets " + string(pullRequest.BaseBranch)
 		}
 	}
@@ -443,8 +444,7 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 				Description: fmt.Sprintf("Landed in batch %d", batch.ID),
 			})
 		}
-		pullRequest := r.snapshot.PullRequests[number]
-		if pullRequest != nil {
+		if pullRequest := r.snapshot.PullRequests[number]; pullRequest != nil {
 			if labels := pullRequest.LabelsAmong(r.settings.QueueLabels()...); len(labels) > 0 {
 				r.act(RemoveLabels{Entry: number, Labels: labels})
 			}
@@ -455,6 +455,11 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 			r.act(ClosePullRequest{Entry: number})
 		}
 		r.retargetStackedOn(batch, number)
+	}
+	// Only once every entry is closed or retargeted, so that none stacked
+	// in the same batch still targets a head branch being deleted.
+	for _, number := range batch.Entries {
+		pullRequest := r.snapshot.PullRequests[number]
 		if pullRequest != nil && r.settings.DeleteHeadBranch && pullRequest.HeadRepository == repository &&
 			pullRequest.HeadBranch != r.settings.Base {
 			r.act(DeleteHeadBranch{Entry: number, Branch: pullRequest.HeadBranch})

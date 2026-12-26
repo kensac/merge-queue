@@ -93,6 +93,13 @@ top and become the release's notes.
   the webhook was sent unsigned without a word.
 - A Discord message over Discord's 2,000-character limit is cut at a whole
   item and says how many it left out, rather than refused whole.
+- A stacked pull request in another lane than the one it is stacked on is
+  no longer batched ahead of it while that one's lane is held for more
+  entries (`[batching] wait`), hotfix or not: a stack lands in order.
+- Under the squash landing, a stack whose pull requests land in one batch
+  now deletes the lower one's head branch too (with `[queue]
+  delete_head_branch`). It was kept because the pull request above still
+  targeted it when the deletion was asked.
 
 ## v2.2.0 (2026-12-10)
 

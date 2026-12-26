@@ -1,6 +1,6 @@
 events:
   - batch 1 passed but does not land: the queue is frozen by #9
-  - abandoned batch 3: batch 3 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - abandoned batch 3: batch 3 failed: [check](https://ci.example/check/41)
   - started the second stage of batch 2 (e2e.yml): its other required checks passed
   - froze the queue for #9 (Release 2.0 in progress): it lands nothing until each is unfrozen or closed
 actions:

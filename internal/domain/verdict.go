@@ -100,9 +100,7 @@ type Verdict struct {
 	Failed    []CheckName
 	Pending   []CheckName
 	Cancelled []CheckName
-	// Links links each requirement to its newest check.
-	Links map[CheckName]string
-	// Newest is each requirement's newest check.
+	// Newest is each requirement's newest check, with its link.
 	Newest map[CheckName]Check
 }
 
@@ -132,7 +130,7 @@ func (v Verdict) DescribeFailure() string {
 	}
 	parts := make([]string, len(v.Failed))
 	for i, name := range v.Failed {
-		if link := v.Links[name]; link != "" {
+		if link := v.Newest[name].Link; link != "" {
 			parts[i] = fmt.Sprintf("[%s](%s)", name, link)
 		} else {
 			parts[i] = string(name)
@@ -141,17 +139,20 @@ func (v Verdict) DescribeFailure() string {
 	return "failed: " + strings.Join(parts, ", ")
 }
 
-// FirstLink is the link of the alphabetically first requirement that has one.
+// FirstLink is the link of the alphabetically first requirement whose
+// newest check has one.
 func (v Verdict) FirstLink() string {
 	var names []CheckName
-	for name := range v.Links {
-		names = append(names, name)
+	for name, check := range v.Newest {
+		if check.Link != "" {
+			names = append(names, name)
+		}
 	}
 	if len(names) == 0 {
 		return ""
 	}
 	slices.Sort(names)
-	return v.Links[names[0]]
+	return v.Newest[names[0]].Link
 }
 
 func joinNames(names []CheckName) string {
@@ -185,15 +186,12 @@ func Judge(checks []Check, requirements []CheckRequirement) (Verdict, error) {
 			}
 		}
 	}
-	verdict := Verdict{Links: map[CheckName]string{}, Newest: newest}
+	verdict := Verdict{Newest: newest}
 	for _, requirement := range requirements {
 		check, seen := newest[requirement.Name]
 		if !seen {
 			verdict.Pending = append(verdict.Pending, requirement.Name)
 			continue
-		}
-		if check.Link != "" {
-			verdict.Links[requirement.Name] = check.Link
 		}
 		switch check.State {
 		case CheckFailed:

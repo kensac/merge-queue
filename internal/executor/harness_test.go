@@ -449,20 +449,27 @@ func (w *world) stackedOn(pullRequest *fakegithub.PullRequest) *fakegithub.PullR
 }
 
 // stacksAreBatchedInOrder checks that no batch tests a stacked entry ahead
-// of the entry it is stacked on.
+// of the entry it is stacked on: one still queued is batched before it.
 func (w *world) stacksAreBatchedInOrder() {
 	w.t.Helper()
+	state := w.state()
 	position := map[int]int{}
-	for _, batch := range w.state().Batches {
+	for _, batch := range state.Batches {
 		for _, number := range batch.Entries {
 			position[int(number)] = len(position)
 		}
 	}
 	for number, at := range position {
-		if parent := w.stackedOn(w.gh.PullRequests[number]); parent != nil {
-			if parentAt, batched := position[parent.Number]; batched && parentAt > at {
-				w.t.Fatalf("#%d is batched ahead of #%d, which it is stacked on", number, parent.Number)
-			}
+		parent := w.stackedOn(w.gh.PullRequests[number])
+		if parent == nil {
+			continue
+		}
+		parentAt, batched := position[parent.Number]
+		switch {
+		case batched && parentAt > at:
+			w.t.Fatalf("#%d is batched ahead of #%d, which it is stacked on", number, parent.Number)
+		case !batched && state.Entries[domain.PullRequestNumber(parent.Number)] != nil:
+			w.t.Fatalf("#%d is batched while #%d, which it is stacked on, is queued unbatched", number, parent.Number)
 		}
 	}
 }

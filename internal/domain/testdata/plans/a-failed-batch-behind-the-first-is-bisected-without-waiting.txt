@@ -1,6 +1,6 @@
 events:
-  - abandoned batch 2: batch 2 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
-  - abandoned batch 3: batch 2 failed: [check](https://github.com/o/r/actions/runs/40/job/41)
+  - abandoned batch 2: batch 2 failed: [check](https://ci.example/check/41)
+  - abandoned batch 3: batch 2 failed: [check](https://ci.example/check/41)
 actions:
   - delete branch merge-queue/batch-2 (batch 2 was abandoned)
   - delete branch merge-queue/batch-3 (batch 3 was abandoned)
