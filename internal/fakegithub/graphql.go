@@ -92,15 +92,20 @@ func (f *Fake) labelledPage(variables map[string]any, contexts int) map[string]a
 	}
 }
 
-// node is a pull request, with the first page of its head's status check
-// rollup, of at most contexts.
+// node is a pull request, with the first page of its last commit's status
+// check rollup, of at most contexts. Its last commit is its head unless
+// RollupCommit says otherwise.
 func (f *Fake) node(pullRequest *PullRequest, contexts int) map[string]any {
 	labels := make([]any, len(pullRequest.Labels))
 	for i, label := range pullRequest.Labels {
 		labels[i] = map[string]string{"name": label}
 	}
+	commit := pullRequest.Head
+	if pullRequest.RollupCommit != "" {
+		commit = pullRequest.RollupCommit
+	}
 	var rollup []any
-	for _, checkRun := range f.Checks[pullRequest.Head] {
+	for _, checkRun := range f.Checks[commit] {
 		rollup = append(rollup, map[string]any{
 			"__typename": "CheckRun", "name": checkRun.Name, "status": strings.ToUpper(checkRun.Status),
 			"conclusion": nullable(strings.ToUpper(checkRun.Conclusion)), "detailsUrl": checkRun.DetailsURL,
@@ -108,7 +113,7 @@ func (f *Fake) node(pullRequest *PullRequest, contexts int) map[string]any {
 			"checkSuite": map[string]any{"app": map[string]any{"databaseId": checkRun.App.ID}},
 		})
 	}
-	for _, status := range f.Statuses[pullRequest.Head] {
+	for _, status := range f.Statuses[commit] {
 		rollup = append(rollup, map[string]any{
 			"__typename": "StatusContext", "context": status.Context, "state": strings.ToUpper(status.State),
 			"targetUrl": status.TargetURL, "createdAt": status.UpdatedAt,
@@ -128,7 +133,7 @@ func (f *Fake) node(pullRequest *PullRequest, contexts int) map[string]any {
 		"headRepository":   map[string]string{"nameWithOwner": pullRequest.HeadRepo},
 		"labels":           map[string]any{"nodes": labels},
 		"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{
-			"oid": pullRequest.Head,
+			"oid": commit,
 			"statusCheckRollup": map[string]any{"contexts": map[string]any{
 				"pageInfo": map[string]any{"hasNextPage": len(rollup) > contexts}, "nodes": rollup[:min(len(rollup), contexts)],
 			}},

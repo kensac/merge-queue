@@ -100,7 +100,7 @@ func TestAPostThatMayHaveBeenAppliedIsNotSentAgain(t *testing.T) {
 		t.Fatalf("err = %v, calls = %d", err, calls.Load())
 	}
 	mutation := "mutation { disablePullRequestAutoMerge(input: {}) { clientMutationId } }"
-	if err := c.GraphQL(context.Background(), mutation, nil, nil); githubapi.StatusOf(err) != 502 || calls.Load() != 2 {
+	if err := c.Mutate(context.Background(), mutation, nil, nil); githubapi.StatusOf(err) != 502 || calls.Load() != 2 {
 		t.Fatalf("a mutation: err = %v, calls = %d", err, calls.Load())
 	}
 }

@@ -932,7 +932,7 @@ func (r *Repository) RetargetPullRequest(ctx context.Context, entry domain.PullR
 
 // DisableAutoMerge implements the port.
 func (r *Repository) DisableAutoMerge(ctx context.Context, nodeID string) error {
-	return r.Client.GraphQL(ctx,
+	return r.Client.Mutate(ctx,
 		"mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }",
 		map[string]any{"id": nodeID}, nil)
 }

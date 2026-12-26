@@ -58,10 +58,11 @@ func StatusOf(err error) int {
 // A 5xx or a lost answer (a transport error, or the timeout) does not say
 // whether GitHub applied the request, so only a request that applying twice
 // leaves as applying once is sent again after one: every method but POST,
-// a GraphQL query, and PostIdempotent. Any other POST returns the error; the
-// reconcile stops, and the next finds what the POST made by its marker or
-// branch (docs/design.md, invariant 6). The secondary rate limit refuses a
-// request without applying it, so a POST it refused is sent again.
+// a GraphQL query, and PostIdempotent. Any other POST, a mutation sent with
+// Mutate among them, returns the error; the reconcile stops, and the next
+// finds what the POST made by its marker or branch (docs/design.md,
+// invariant 6). The secondary rate limit refuses a request without applying
+// it, so a POST it refused is sent again.
 type Client struct {
 	Token      string
 	Repository string
@@ -326,16 +327,28 @@ func nextLink(header string) string {
 	return ""
 }
 
-// GraphQL runs a query or a mutation and decodes its data into out. A query
-// reads, so it is sent again after a 5xx like a GET; a mutation is a POST.
+// GraphQL runs a query and decodes its data into out. A query reads, so it
+// is sent again after a 5xx like a GET. A mutation goes through Mutate.
 func (c *Client) GraphQL(ctx context.Context, query string, variables map[string]any, out any) error {
+	return c.graphQL(ctx, query, variables, out, true)
+}
+
+// Mutate runs a mutation and decodes its data into out. GitHub may have
+// applied a mutation it answered with a 5xx, so it is sent once, as a POST
+// is. The caller says which it sends rather than the query's text, which a
+// comment or a fragment can start.
+func (c *Client) Mutate(ctx context.Context, mutation string, variables map[string]any, out any) error {
+	return c.graphQL(ctx, mutation, variables, out, false)
+}
+
+// graphQL is GraphQL and Mutate; idempotent is as for request.
+func (c *Client) graphQL(ctx context.Context, query string, variables map[string]any, out any, idempotent bool) error {
 	var payload struct {
 		Data   json.RawMessage `json:"data"`
 		Errors json.RawMessage `json:"errors"`
 	}
-	mutation := strings.HasPrefix(strings.TrimSpace(query), "mutation")
 	_, err := c.request(ctx, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": variables},
-		&payload, !mutation)
+		&payload, idempotent)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,10 @@ package statestore_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -159,5 +163,45 @@ func TestTheBranchStoreReportsAStateBranchGitHubRefuses(t *testing.T) {
 	_, err := store().Save(context.Background(), domain.NewState(), "", "first")
 	if err == nil || errors.Is(err, statestore.ErrConflict) || githubapi.StatusOf(err) != 422 {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The first save creates the state branch from a tree and a commit, which a
+// repeat cannot double, so a 5xx on either is retried; the ref, whose repeat
+// would read as a conflict, is sent once.
+func TestTheFirstSaveRetriesTheTreeAndCommitButNotTheRef(t *testing.T) {
+	t.Parallel()
+	failed := map[string]bool{}
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.URL.Path == "/repos/o/r/git/refs" || !failed[r.URL.Path] {
+			failed[r.URL.Path] = true
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprint(w, `{"sha": "object"}`)
+	}))
+	t.Cleanup(server.Close)
+	api := githubapi.New("token", "o/r", server.URL)
+	api.Sleep = func(time.Duration) {}
+	store := &statestore.Branch{API: api, Branch: "merge-queue/state", Path: "state.json"}
+
+	if _, err := store.Save(context.Background(), domain.NewState(), "", "first"); githubapi.StatusOf(err) != http.StatusBadGateway {
+		t.Fatalf("err = %v", err)
+	}
+	want := []string{
+		"GET /repos/o/r/git/ref/heads/merge-queue/state",
+		"POST /repos/o/r/git/trees", "POST /repos/o/r/git/trees",
+		"POST /repos/o/r/git/commits", "POST /repos/o/r/git/commits",
+		"POST /repos/o/r/git/refs",
+	}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("calls = %v", calls)
 	}
 }
