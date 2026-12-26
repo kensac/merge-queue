@@ -186,7 +186,10 @@ may push them, or adds nothing is left out of the batch and evicted.
 workflow runs is a new attempt of the same batch; a rebuilt batch is a new
 batch. The queue starts one when a required check was cancelled, and with
 `[checks] retries` when one failed (a **retry**, at most that many a batch,
-only for checks that ran on Actions), before it bisects or evicts.
+only for checks that ran on Actions), before it bisects or evicts. Either
+waits until the workflow runs to rerun have completed, as GitHub refuses
+to rerun one still going; a workflow run going after the queue asked for
+its rerun is that rerun, whose checks GitHub has not shown yet.
 
 **Second stage.** Required checks that only run on a batch once every other
 required check passed on it (`[checks] second_stage_checks`), from
@@ -289,8 +292,9 @@ on its blob, so two reconciles that read the same state cannot both write.
 
 **Snapshot.** What one reconcile reads from GitHub: the pull requests the
 state names or that carry a queue label, the base head, the
-CheckRequirements, each batch's verdict, which batch pull requests exist,
-and the capacity. Never persisted.
+CheckRequirements, each batch's verdict, which workflow runs of the
+batches' failed and cancelled checks are still going, which batch pull
+requests exist, and the capacity. Never persisted.
 
 **Plan.** What a reconcile decides from a state and a snapshot: an ordered
 list of actions and the next state. The core that makes it is pure.

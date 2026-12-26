@@ -16,6 +16,11 @@ type Snapshot struct {
 	BaseHead     CommitSHA
 	// BatchVerdicts is each batch's candidate commit judged.
 	BatchVerdicts map[BatchID]Verdict
+	// WorkflowRunsGoing are those of the batches' workflow runs to rerun
+	// (Verdict.WorkflowRunsToRerun) that have not completed: still running,
+	// or rerunning since GitHub accepted a rerun. GitHub refuses to rerun a
+	// workflow run until it completes.
+	WorkflowRunsGoing map[WorkflowRunID]bool
 	// Freezes are the open issues freezing the queue.
 	Freezes []Freeze
 	// LandedBatches are the batches, from the first, whose candidate commit

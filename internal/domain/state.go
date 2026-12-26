@@ -53,11 +53,19 @@ type Batch struct {
 	Candidate CommitSHA           `json:"head"`
 	ID        BatchID             `json:"id"`
 	Entries   []PullRequestNumber `json:"prs"`
-	// RerunChecks lists the cancelled checks whose workflow runs the queue
-	// asked to rerun, one new attempt each.
+	// RerunChecks are the cancelled check runs the queue asked to rerun,
+	// and Reruns the attempts it started for them (at most
+	// MaxRerunsPerBatch): one each time it found cancelled check runs it
+	// had not rerun, however many workflow runs that reran. A check run
+	// seen again while its workflow run is going waits for its rerun's
+	// checks; seen again once that run completed, GitHub did not start the
+	// rerun, and a new attempt reruns it again.
 	RerunChecks []CheckRunID `json:"reruns,omitempty"`
-	// RetriedChecks are the failed checks rerun in case they are flaky
-	// ([checks] retries), one new attempt each; Retries counts the retries.
+	Reruns      int          `json:"rerun_attempts,omitempty"`
+	// RetriedChecks are the failed check runs rerun in case they are flaky
+	// ([checks] retries), and Retries the attempts started for them, which
+	// the retries bound. A check run seen again is treated as with
+	// RerunChecks.
 	RetriedChecks []CheckRunID `json:"retried,omitempty"`
 	Retries       int          `json:"retries,omitempty"`
 	// FlakyCandidates are the names of the checks retried: if the batch
@@ -72,8 +80,9 @@ type Batch struct {
 // Holds reports whether the batch holds the entry.
 func (b *Batch) Holds(entry PullRequestNumber) bool { return slices.Contains(b.Entries, entry) }
 
-// Attempt is the batch's current attempt: 1, and one more for each rerun.
-func (b *Batch) Attempt() int { return 1 + len(b.RerunChecks) + len(b.RetriedChecks) }
+// Attempt is the batch's current attempt: 1, and one more for each rerun
+// and each retry.
+func (b *Batch) Attempt() int { return 1 + b.Reruns + b.Retries }
 
 // State is what the queue persists between reconciles.
 type State struct {
@@ -247,6 +256,13 @@ func DecodeState(data []byte) (*State, error) {
 	for number, entry := range state.Entries {
 		if entry == nil {
 			delete(state.Entries, number)
+		}
+	}
+	for _, batch := range state.Batches {
+		// A state written before Reruns counted one rerun per check run it
+		// lists, at least the attempts started.
+		if batch.Reruns == 0 {
+			batch.Reruns = len(batch.RerunChecks)
 		}
 	}
 	return state, nil

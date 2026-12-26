@@ -27,6 +27,26 @@ top and become the release's notes.
   character outside ASCII is left out of its batch as any workflow change
   is, instead of being batched and refused at the push, which held up the
   whole batch on every reconcile. Conflicts name such files correctly too.
+- A reconcile that ran after a `[checks] retries` rerun was asked for, but
+  before GitHub showed its checks, saw the old failure again: it retried
+  once more, or with no retries left evicted or bisected the batch while
+  its retry was running. It now waits for the retry.
+- A failed or cancelled check is rerun only once its workflow run has
+  completed. A required check can fail while other jobs of its workflow
+  run are still running, and GitHub refuses to rerun the run until they
+  finish; the queue used to ask at once and spend an attempt on the
+  refusal. A rerun GitHub refused, for that or for want of
+  `actions: write`, is asked for again while the batch has attempts left.
+- Cancelled checks count one rerun per attempt, not one per workflow run:
+  a cancellation across four workflows abandoned the batch at once, and
+  one across three left it no further reruns. A batch's attempt number
+  counts the same way. The state records the reruns started
+  (`rerun_attempts`).
+- While the queue is frozen, batches behind the first still start their
+  second stage, and a failed batch of several entries behind the first is
+  still bisected at once, instead of both waiting for the freeze to end.
+- A batch abandoned because the base moved outside the queue names the
+  base branch, not `main`.
 
 ## v2.2.0 (2026-12-10)
 

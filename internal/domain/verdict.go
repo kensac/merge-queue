@@ -230,6 +230,19 @@ func WorkflowRunOf(check Check) WorkflowRunID {
 	return WorkflowRunID(id)
 }
 
+// WorkflowRunsToRerun are the Actions workflow runs of the verdict's failed
+// and cancelled checks, each once: those a new attempt of the commit would
+// rerun.
+func (v Verdict) WorkflowRunsToRerun() []WorkflowRunID {
+	var runs []WorkflowRunID
+	for _, name := range slices.Concat(v.Failed, v.Cancelled) {
+		if run := WorkflowRunOf(v.Newest[name]); run != 0 && !slices.Contains(runs, run) {
+			runs = append(runs, run)
+		}
+	}
+	return runs
+}
+
 // RequirementSource names an API that check requirements are read from.
 type RequirementSource string
 

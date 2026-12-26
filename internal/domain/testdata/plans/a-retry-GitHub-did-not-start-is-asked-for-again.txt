@@ -1,0 +1,10 @@
+events:
+  - started attempt 3 of batch 1: check failed; rerunning in case it is flaky ([checks] retries)
+actions:
+  - rerun workflow run 40 for batch 1 (attempt 3)
+  - write the status comment on #1: **Merge queue:** Testing in batch 1 (failed: check).
+  - set merge-queue status pending on h1: Testing in batch 1 (failed: check)
+state:
+  next batch: 2
+  entry #1: queued head h1, priority 0, in batch 1
+  batch 1: #1 on base, candidate b1, attempt 3, 2 retries of [check], retried check runs [41]

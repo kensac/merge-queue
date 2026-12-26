@@ -125,6 +125,15 @@ type Fake struct {
 	Dispatches []string
 	// Reruns lists the workflow runs whose failed jobs were rerun.
 	Reruns []int64
+	// LateReruns: a rerun is accepted, but its new attempt's checks only
+	// appear on ShowReruns, as GitHub shows them a little after it answers.
+	// Until then the workflow run is going, as GitHub shows a run it
+	// accepted a rerun of.
+	LateReruns    bool
+	unshownReruns []int64
+	// RefusedReruns lists the workflow runs whose rerun GitHub refused,
+	// as it does a run still going.
+	RefusedReruns []int64
 	// Cancelled lists the workflow runs cancelled.
 	Cancelled []int64
 	// Protection lists the required checks classic branch protection
@@ -291,7 +300,19 @@ func (f *Fake) AddPullRequest(pullRequest *PullRequest) *PullRequest {
 func (f *Fake) SetCheck(sha, name, state string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	checkRun := &CheckRun{ID: f.id(), Name: name, WorkflowRun: f.id()}
+	f.setCheck(sha, name, state, f.id())
+}
+
+// SetJob records a check run on a commit as SetCheck does, as a job of an
+// existing workflow run.
+func (f *Fake) SetJob(sha, name, state string, workflowRun int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.setCheck(sha, name, state, workflowRun)
+}
+
+func (f *Fake) setCheck(sha, name, state string, workflowRun int64) {
+	checkRun := &CheckRun{ID: f.id(), Name: name, WorkflowRun: workflowRun}
 	checkRun.DetailsURL = fmt.Sprintf("https://github.com/%s/actions/runs/%d/job/%d", Repository, checkRun.WorkflowRun, checkRun.ID)
 	checkRun.App.ID = ActionsApp
 	checkRun.StartedAt = f.tick()
@@ -512,6 +533,7 @@ var routes = []route{
 	r("GET", `/actions/workflows/([^/]+)/runs`, (*Fake).workflowRuns),
 	r("GET", `/actions/runs/(\d+)/jobs`, (*Fake).jobs),
 	r("POST", `/actions/runs/(\d+)/rerun-failed-jobs`, (*Fake).rerunFailedJobs),
+	r("GET", `/actions/runs/(\d+)`, (*Fake).getWorkflowRun),
 	r("GET", `/actions/runs`, (*Fake).workflowRunsOn),
 	r("POST", `/actions/runs/(\d+)/cancel`, (*Fake).cancelWorkflowRun),
 }
@@ -1190,25 +1212,53 @@ func (f *Fake) jobs(match []string, query url.Values, _ []byte) answer {
 // (?head_sha=), each a pull_request run of ci.yml, in progress until all of
 // its check runs completed.
 func (f *Fake) workflowRunsOn(_ []string, query url.Values, _ []byte) answer {
-	status := map[int64]string{}
 	var order []int64
 	for _, checkRun := range f.Checks[query.Get("head_sha")] {
-		if _, seen := status[checkRun.WorkflowRun]; !seen {
+		if !slices.Contains(order, checkRun.WorkflowRun) {
 			order = append(order, checkRun.WorkflowRun)
-			status[checkRun.WorkflowRun] = "completed"
-		}
-		if checkRun.Status != "completed" {
-			status[checkRun.WorkflowRun] = "in_progress"
 		}
 	}
 	items := []any{}
 	for _, id := range order {
 		items = append(items, map[string]any{
-			"id": id, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": status[id],
+			"id": id, "path": ".github/workflows/ci.yml", "event": "pull_request", "status": f.workflowRunStatus(id),
 			"pull_requests": []any{},
 		})
 	}
 	return ok(map[string]any{"workflow_runs": items})
+}
+
+// getWorkflowRun answers a workflow run that has check runs.
+func (f *Fake) getWorkflowRun(match []string, _ url.Values, _ []byte) answer {
+	id := int64(atoi(match[1]))
+	status := f.workflowRunStatus(id)
+	if status == "" {
+		return fail(404)
+	}
+	return ok(map[string]any{"id": id, "status": status})
+}
+
+// workflowRunStatus is "queued" for a workflow run whose rerun GitHub
+// accepted and has not shown, "in_progress" for one with a check run that
+// has not completed, "completed" for any other with check runs, and "" for
+// none.
+func (f *Fake) workflowRunStatus(id int64) string {
+	if slices.Contains(f.unshownReruns, id) {
+		return "queued"
+	}
+	status := ""
+	for _, runs := range f.Checks {
+		for _, checkRun := range runs {
+			switch {
+			case checkRun.WorkflowRun != id:
+			case checkRun.Status != "completed":
+				return "in_progress"
+			default:
+				status = "completed"
+			}
+		}
+	}
+	return status
 }
 
 // cancelWorkflowRun cancels every check run of a workflow run still going;
@@ -1232,9 +1282,36 @@ func (f *Fake) cancelWorkflowRun(match []string, _ url.Values, _ []byte) answer 
 }
 
 // rerunFailedJobs starts a new attempt, pending, of each failed or cancelled
-// check in the workflow checkRun.
+// check in the workflow run. GitHub refuses a workflow run that has not
+// completed, or has nothing to rerun.
 func (f *Fake) rerunFailedJobs(match []string, _ url.Values, _ []byte) answer {
 	id := int64(atoi(match[1]))
+	if f.workflowRunStatus(id) != "completed" || !f.rerun(id, false) {
+		f.RefusedReruns = append(f.RefusedReruns, id)
+		return failed(403, "This workflow run cannot be rerun")
+	}
+	f.Reruns = append(f.Reruns, id)
+	if f.LateReruns {
+		f.unshownReruns = append(f.unshownReruns, id)
+	} else {
+		f.rerun(id, true)
+	}
+	return created(map[string]any{})
+}
+
+// ShowReruns adds the new attempts of the reruns accepted under LateReruns.
+func (f *Fake) ShowReruns() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, id := range f.unshownReruns {
+		f.rerun(id, true)
+	}
+	f.unshownReruns = nil
+}
+
+// rerun reports whether the workflow run has a failed or cancelled check to
+// rerun and, with start, adds a new attempt of each.
+func (f *Fake) rerun(id int64, start bool) bool {
 	rerun := false
 	for sha, runs := range f.Checks {
 		latest := map[string]*CheckRun{}
@@ -1247,19 +1324,18 @@ func (f *Fake) rerunFailedJobs(match []string, _ url.Values, _ []byte) answer {
 			if checkRun.Conclusion != "failure" && checkRun.Conclusion != "cancelled" {
 				continue
 			}
+			rerun = true
+			if !start {
+				continue
+			}
 			attempt := &CheckRun{ID: f.id(), Name: checkRun.Name, Status: "queued", WorkflowRun: id,
 				StartedAt: f.tick()}
 			attempt.DetailsURL = fmt.Sprintf("https://github.com/%s/actions/runs/%d/job/%d", Repository, id, attempt.ID)
 			attempt.App.ID = ActionsApp
 			f.Checks[sha] = append(f.Checks[sha], attempt)
-			rerun = true
 		}
 	}
-	if !rerun {
-		return failed(403, "This workflow run cannot be rerun")
-	}
-	f.Reruns = append(f.Reruns, id)
-	return created(map[string]any{})
+	return rerun
 }
 
 // Complete finishes the newest pending run of a check on sha.
