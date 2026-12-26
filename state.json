@@ -1,8 +1,8 @@
 {
   "batches": [],
-  "dashboard_digest": "ef00900fabe38ffa",
-  "dashboard_times_digest": "317c9fb2827cab8b",
-  "dashboard_written_at": "2026-12-26T06:46:17+00:00",
+  "dashboard_digest": "a0cd61efcf6c9d49",
+  "dashboard_times_digest": "01aff5c001333b13",
+  "dashboard_written_at": "2026-12-26T06:47:22+00:00",
   "entries": {},
   "history": [
     {
@@ -109,6 +109,24 @@
       "queued_at": "2026-12-26T06:46:17+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Reconcile a frozen watch every five minutes, not every poll, and never send a configured webhook unsigned"
+    },
+    {
+      "at": "2026-12-26T06:47:22+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 73,
+      "queued_at": "2026-12-26T06:47:22+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Send a creating POST once, and read every page of commit statuses"
+    },
+    {
+      "at": "2026-12-26T06:47:22+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 74,
+      "queued_at": "2026-12-26T06:47:22+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Rerun a batch's checks once per attempt, and keep testing while frozen"
     }
   ],
   "landed": [
@@ -137,6 +155,6 @@
       "pr": 72
     }
   ],
-  "next_batch": 28,
+  "next_batch": 29,
   "version": 1
 }
