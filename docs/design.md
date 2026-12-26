@@ -315,11 +315,15 @@ it departs.
 
 **Watch.** A reconcile that, while a batch is testing, polls the first
 batch's verdict every five seconds and reconciles again when it changes,
-and otherwise every five minutes (a batch that passed but is frozen waits
-that long, not one poll), for up to `watch-minutes`, then **hands over** to
-a fresh reconcile by dispatching its own workflow. Polls ask by ETag, so GitHub answers an
-unchanged verdict with a 304 that costs nothing against the rate limit; with
-less than a quarter of the limit left they slow to every thirty seconds.
+and otherwise every five minutes, for up to `watch-minutes`, then **hands
+over** to a fresh reconcile by dispatching its own workflow. A first batch
+whose verdict stays where the last reconcile left it waits those five
+minutes, not one poll: one that passed but is frozen, one whose landing
+protection refused (commonly until the pull requests' own checks pass), and
+one that failed but is held by `pending_failure_depth`. Polls ask by ETag,
+so GitHub answers an unchanged verdict with a 304 that costs nothing against
+the rate limit; with less than a quarter of the limit left they slow to
+every thirty seconds.
 
 ## Lifecycles
 

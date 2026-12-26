@@ -51,6 +51,9 @@ type Executor struct {
 
 	// judged is the outcome the last reconcile judged each batch's
 	// candidate commit to have, for the watch to wait for a change from.
+	// It is valid only on the executor that just reconciled: the watch reads
+	// it from the same executor, and nil (a reconcile that failed before
+	// judging, or none run) makes it wait for a change from pending.
 	judged map[domain.CommitSHA]domain.Outcome
 }
 
