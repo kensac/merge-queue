@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,14 +94,14 @@ func TestPersistentFailureGivesUpAfterThreeAttempts(t *testing.T) {
 // the next reconcile finds what it made.
 func TestAPostThatMayHaveBeenAppliedIsNotSentAgain(t *testing.T) {
 	t.Parallel()
-	calls := 0
-	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) { calls++; w.WriteHeader(http.StatusBadGateway) })
-	if err := c.Post(context.Background(), "/x", map[string]string{"body": "b"}, nil); githubapi.StatusOf(err) != 502 || calls != 1 {
-		t.Fatalf("err = %v, calls = %d", err, calls)
+	var calls atomic.Int32
+	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) { calls.Add(1); w.WriteHeader(http.StatusBadGateway) })
+	if err := c.Post(context.Background(), "/x", map[string]string{"body": "b"}, nil); githubapi.StatusOf(err) != 502 || calls.Load() != 1 {
+		t.Fatalf("err = %v, calls = %d", err, calls.Load())
 	}
 	mutation := "mutation { disablePullRequestAutoMerge(input: {}) { clientMutationId } }"
-	if err := c.GraphQL(context.Background(), mutation, nil, nil); githubapi.StatusOf(err) != 502 || calls != 2 {
-		t.Fatalf("a mutation: err = %v, calls = %d", err, calls)
+	if err := c.GraphQL(context.Background(), mutation, nil, nil); githubapi.StatusOf(err) != 502 || calls.Load() != 2 {
+		t.Fatalf("a mutation: err = %v, calls = %d", err, calls.Load())
 	}
 }
 
@@ -108,19 +109,19 @@ func TestAPostThatMayHaveBeenAppliedIsNotSentAgain(t *testing.T) {
 // a 5xx about whether the POST was applied.
 func TestAPostWhoseAnswerWasLostIsNotSentAgain(t *testing.T) {
 	t.Parallel()
-	calls := 0
+	var calls atomic.Int32
 	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
-		calls++
+		calls.Add(1)
 		connection, _, err := w.(http.Hijacker).Hijack()
 		if err == nil {
 			_ = connection.Close()
 		}
 	})
-	if err := c.Post(context.Background(), "/x", nil, nil); err == nil || calls != 1 {
-		t.Fatalf("err = %v, calls = %d", err, calls)
+	if err := c.Post(context.Background(), "/x", nil, nil); err == nil || calls.Load() != 1 {
+		t.Fatalf("err = %v, calls = %d", err, calls.Load())
 	}
-	if err := c.Get(context.Background(), "/x", nil); err == nil || calls != 1+c.Attempts {
-		t.Fatalf("a GET: err = %v, calls = %d", err, calls)
+	if err := c.Get(context.Background(), "/x", nil); err == nil || calls.Load() != int32(1+c.Attempts) {
+		t.Fatalf("a GET: err = %v, calls = %d", err, calls.Load())
 	}
 }
 
@@ -129,33 +130,31 @@ func TestAPostWhoseAnswerWasLostIsNotSentAgain(t *testing.T) {
 // rate limit refused, which GitHub did not apply.
 func TestARepeatableRequestIsSentAgainAfterA5xx(t *testing.T) {
 	t.Parallel()
-	calls := 0
+	var calls atomic.Int32
 	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-		switch calls % 2 {
+		switch calls.Add(1) % 2 {
 		case 1:
 			w.WriteHeader(http.StatusBadGateway)
 		default:
 			_, _ = fmt.Fprint(w, `{"data": {}}`)
 		}
 	})
-	if err := c.GraphQL(context.Background(), "query { viewer { login } }", nil, nil); err != nil || calls != 2 {
-		t.Fatalf("a query: err = %v, calls = %d", err, calls)
+	if err := c.GraphQL(context.Background(), "query { viewer { login } }", nil, nil); err != nil || calls.Load() != 2 {
+		t.Fatalf("a query: err = %v, calls = %d", err, calls.Load())
 	}
-	if err := c.PostIdempotent(context.Background(), "/statuses/a", map[string]string{"state": "pending"}, nil); err != nil || calls != 4 {
-		t.Fatalf("an idempotent POST: err = %v, calls = %d", err, calls)
+	if err := c.PostIdempotent(context.Background(), "/statuses/a", map[string]string{"state": "pending"}, nil); err != nil || calls.Load() != 4 {
+		t.Fatalf("an idempotent POST: err = %v, calls = %d", err, calls.Load())
 	}
 	limited, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-		if calls == 5 {
+		if calls.Add(1) == 5 {
 			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
 	})
-	if err := limited.Post(context.Background(), "/x", nil, nil); err != nil || calls != 6 {
-		t.Fatalf("a rate-limited POST: err = %v, calls = %d", err, calls)
+	if err := limited.Post(context.Background(), "/x", nil, nil); err != nil || calls.Load() != 6 {
+		t.Fatalf("a rate-limited POST: err = %v, calls = %d", err, calls.Load())
 	}
 }
 

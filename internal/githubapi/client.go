@@ -252,8 +252,9 @@ func (c *Client) Post(ctx context.Context, path string, body, out any) error {
 }
 
 // PostIdempotent is Post for a POST that GitHub applying twice leaves as
-// applying it once (setting a commit status, adding labels, reacting), so
-// it is sent again after a 5xx or a lost answer.
+// applying it once (setting a commit status, adding labels, reacting,
+// making a git tree or commit, cancelling a workflow run), so it is sent
+// again after a 5xx or a lost answer.
 func (c *Client) PostIdempotent(ctx context.Context, path string, body, out any) error {
 	_, err := c.request(ctx, http.MethodPost, path, body, out, true)
 	return err

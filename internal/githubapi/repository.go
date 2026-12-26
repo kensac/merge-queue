@@ -969,7 +969,8 @@ func (r *Repository) WorkflowRunGoing(ctx context.Context, workflowRun domain.Wo
 
 // CancelOwnChecks implements the port: it cancels the pull request's
 // workflow runs of the check workflows on its head that have not finished.
-// One that finished meanwhile is refused with 409, and left as it is.
+// One that finished meanwhile is refused with 409, and left as it is, so a
+// cancel sent twice is as one and is sent again after a 5xx.
 func (r *Repository) CancelOwnChecks(ctx context.Context, entry domain.PullRequestNumber, head domain.CommitSHA) error {
 	var going []int64
 	err := Paginate(ctx, r.Client, r.path("/actions/runs?event=pull_request&head_sha="+url.QueryEscape(string(head))),
@@ -1002,7 +1003,7 @@ func (r *Repository) CancelOwnChecks(ctx context.Context, entry domain.PullReque
 		return fmt.Errorf("listing %s's workflow runs on %s: %w", entry, head.Short(), err)
 	}
 	for _, id := range going {
-		err := r.Client.Post(ctx, r.path(fmt.Sprintf("/actions/runs/%d/cancel", id)), map[string]any{}, nil)
+		err := r.Client.PostIdempotent(ctx, r.path(fmt.Sprintf("/actions/runs/%d/cancel", id)), map[string]any{}, nil)
 		if StatusOf(err) == 409 {
 			continue
 		}

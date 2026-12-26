@@ -166,18 +166,19 @@ func (b *Branch) put(ctx context.Context, content []byte, version, message strin
 }
 
 // createBranch creates the state branch as an orphan holding only the state
-// file.
+// file. A tree or commit made twice is only an object nothing points to, so
+// those POSTs are sent again after a 5xx; the ref's is not.
 func (b *Branch) createBranch(ctx context.Context, content []byte, message string) error {
 	var tree, commit struct {
 		SHA string `json:"sha"`
 	}
-	err := b.API.Post(ctx, b.API.Repo("/git/trees"), map[string]any{
+	err := b.API.PostIdempotent(ctx, b.API.Repo("/git/trees"), map[string]any{
 		"tree": []map[string]string{{"path": b.Path, "mode": "100644", "type": "blob", "content": string(content)}},
 	}, &tree)
 	if err != nil {
 		return err
 	}
-	err = b.API.Post(ctx, b.API.Repo("/git/commits"), map[string]any{
+	err = b.API.PostIdempotent(ctx, b.API.Repo("/git/commits"), map[string]any{
 		"message": message, "tree": tree.SHA, "parents": []string{},
 	}, &commit)
 	if err != nil {
