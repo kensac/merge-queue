@@ -13,14 +13,15 @@
         75
       ],
       "reruns": [
-        160549121575
+        160549121575,
+        160554272557
       ],
       "why": "the only ready entry"
     }
   ],
-  "dashboard_digest": "3815f863f97c6ab5",
-  "dashboard_times_digest": "143e880a8126ea1a",
-  "dashboard_written_at": "2026-12-26T09:47:47+00:00",
+  "dashboard_digest": "0189cbd1956a4edd",
+  "dashboard_times_digest": "331c7a5d5bd285fa",
+  "dashboard_written_at": "2026-12-26T09:52:51+00:00",
   "entries": {
     "75": {
       "batch_limit": null,
@@ -29,7 +30,7 @@
       "head": "ce9a6198b8ce3612dc24665e19cfd82ffca2fde0",
       "pr": 75,
       "priority": 0,
-      "status_digest": "ac52156e9dad617b"
+      "status_digest": "db5634e7d4f70c06"
     }
   },
   "history": [
