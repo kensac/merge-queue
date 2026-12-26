@@ -161,30 +161,25 @@ func reconcile(ctx context.Context, o options, env Env, built *built) int {
 	for {
 		inFlight, err := built.executor.BatchInFlight(ctx)
 		if err != nil {
-			slog.Error("reading the state", "error", err)
+			slog.Error("watching the queue", "error", err)
 			return 1
 		}
-		if !inFlight || !env.Clock.Now().Before(deadline) {
+		if !inFlight {
+			return code(failed)
+		}
+		if !env.Clock.Now().Before(deadline) {
 			break
 		}
 		if err := built.executor.WaitForFirstBatchVerdict(ctx, deadline); err != nil {
 			slog.Error("watching the first batch", "error", err)
 			return 1
 		}
-		if built, err = build(o, env); err != nil {
-			slog.Error("starting the next reconcile", "error", err)
-			return 1
-		}
 		failed = built.executor.ReconcileAndReport(ctx, env.Stdout, summary) || failed
 	}
-	inFlight, err := built.executor.BatchInFlight(ctx)
-	if err != nil {
-		slog.Error("reading the state", "error", err)
-		return 1
-	}
-	if inFlight && built.executor.MayLand {
-		// Hand the watch to a fresh reconcile before this job's timeout, so
-		// the queue never depends on the schedule firing.
+	// Out of time with a batch in flight: hand the watch to a fresh
+	// reconcile before this job's timeout, so the queue never depends on the
+	// schedule firing.
+	if built.executor.MayLand {
 		if err := built.executor.DispatchReconcile(ctx, workflowName(env)); err != nil {
 			slog.Error("handing over to the next reconcile", "error", err)
 			return 1
@@ -372,9 +367,9 @@ func notifierOf(c *config.Config, env Env, repository string) notify.Notifier {
 		destination := notify.Destination{Kind: kind, Variable: variable, URL: env.Getenv(variable)}
 		switch kind {
 		case notify.Webhook:
-			destination.Secret = env.Getenv(c.NotifySecret)
+			destination.SecretVariable, destination.Secret = c.NotifySecret, env.Getenv(c.NotifySecret)
 		case notify.Ntfy:
-			destination.Token = env.Getenv(c.NotifyToken)
+			destination.TokenVariable, destination.Token = c.NotifyToken, env.Getenv(c.NotifyToken)
 		}
 		n.Destinations = append(n.Destinations, destination)
 	}

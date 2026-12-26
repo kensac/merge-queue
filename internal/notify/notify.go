@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
@@ -66,8 +67,13 @@ type Destination struct {
 	Kind     Kind
 	Variable string
 	URL      string
-	// Secret signs a webhook's body; Token authenticates to ntfy.
-	Secret, Token string
+	// Secret signs a webhook's body, from the variable SecretVariable names
+	// ([notify] webhook_secret); Token authenticates to ntfy, from the
+	// variable TokenVariable names ([notify] ntfy_token). A variable named
+	// but unset sends nothing: a webhook configured to be signed is never
+	// sent unsigned.
+	SecretVariable, Secret string
+	TokenVariable, Token   string
 }
 
 // Notifier implements the executor's port.
@@ -133,13 +139,20 @@ func (n Notifier) Notify(ctx context.Context, events []domain.Event) error {
 
 func (n Notifier) send(ctx context.Context, destination Destination, items []Item) error {
 	if destination.URL == "" {
-		return fmt.Errorf("%s is not set in the action step's environment", destination.Variable)
+		return unset(destination.Variable)
+	}
+	if destination.SecretVariable != "" && destination.Secret == "" {
+		return unset(destination.SecretVariable)
+	}
+	if destination.TokenVariable != "" && destination.Token == "" {
+		return unset(destination.TokenVariable)
 	}
 	lines := make([]string, len(items))
 	for i, item := range items {
 		lines[i] = "- " + item.Text
 	}
-	text := "Merge queue on " + n.Repository + ":\n" + strings.Join(lines, "\n")
+	heading := "Merge queue on " + n.Repository + ":\n"
+	text := heading + strings.Join(lines, "\n")
 	header := http.Header{"Content-Type": {"application/json"}}
 	var body []byte
 	switch destination.Kind {
@@ -147,7 +160,7 @@ func (n Notifier) send(ctx context.Context, destination Destination, items []Ite
 		body, _ = json.Marshal(map[string]string{"text": text})
 	case Discord:
 		// Discord would ping a mention; the queue only reports.
-		body, _ = json.Marshal(map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}})
+		body, _ = json.Marshal(map[string]any{"content": fit(heading, lines, discordLimit), "allowed_mentions": map[string]any{"parse": []string{}}})
 	case Ntfy:
 		body = []byte(strings.Join(lines, "\n"))
 		header.Set("Content-Type", "text/plain")
@@ -190,6 +203,45 @@ func (n Notifier) send(ctx context.Context, destination Destination, items []Ite
 		return fmt.Errorf("sending to %s: %s: %s", destination.Variable, response.Status, strings.TrimSpace(string(detail)))
 	}
 	return nil
+}
+
+func unset(variable string) error {
+	return fmt.Errorf("%s is not set in the action step's environment", variable)
+}
+
+// discordLimit is the most characters (runes) Discord takes in a message's
+// content; it refuses a longer one whole.
+const discordLimit = 2000
+
+// fit is heading and the lines, one to a line, in at most limit runes: the
+// whole lines that fit, then "- ... and N more" for those left out. A first
+// line too long by itself is cut, ending in an ellipsis.
+func fit(heading string, lines []string, limit int) string {
+	if text := heading + strings.Join(lines, "\n"); utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+	more := func(left int) string { return fmt.Sprintf("- ... and %d more", left) }
+	room := limit - utf8.RuneCountInString(heading)
+	kept := 0
+	for used := 0; kept < len(lines); kept++ {
+		// Each line kept leaves room for its newline and the marker's.
+		used += utf8.RuneCountInString(lines[kept]) + 1
+		if used+utf8.RuneCountInString(more(len(lines)-kept-1)) > room {
+			break
+		}
+	}
+	if kept > 0 {
+		return heading + strings.Join(lines[:kept], "\n") + "\n" + more(len(lines)-kept)
+	}
+	tail := ""
+	if len(lines) > 1 {
+		tail = "\n" + more(len(lines)-1)
+	}
+	first := []rune(lines[0])
+	if cut := room - utf8.RuneCountInString(tail) - 1; cut > 0 && cut < len(first) {
+		first = append(first[:cut], '…')
+	}
+	return heading + string(first) + tail
 }
 
 // Sign is a webhook body's signature header value.

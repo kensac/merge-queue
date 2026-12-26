@@ -86,6 +86,13 @@ top and become the release's notes.
 - A required commit status past the 30th on a commit was never read, so the
   batch or pull request waited on it for ever. Every page of commit statuses
   is read now.
+- The watch keeps its GitHub client from one reconcile to the next, so
+  unchanged reads are answered by ETag rather than paid for again.
+- A `[notify] webhook_secret` or `ntfy_token` whose variable is unset in the
+  action step is a warning, and that destination is sent nothing. Before,
+  the webhook was sent unsigned without a word.
+- A Discord message over Discord's 2,000-character limit is cut at a whole
+  item and says how many it left out, rather than refused whole.
 
 ## v2.2.0 (2026-12-10)
 
