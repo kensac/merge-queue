@@ -933,8 +933,14 @@ func (f *Fake) postStatus(match []string, _ url.Values, body []byte) answer {
 
 // labels and comments -------------------------------------------------------------
 
+// carries reports whether labels hold name. GitHub matches label names
+// without regard to case, and so does the fake.
+func carries(labels []string, name string) bool {
+	return slices.ContainsFunc(labels, func(label string) bool { return strings.EqualFold(label, name) })
+}
+
 func (f *Fake) getLabel(match []string, _ url.Values, _ []byte) answer {
-	if !f.Labels[match[1]] {
+	if !carries(slices.Collect(maps.Keys(f.Labels)), match[1]) {
 		return fail(404)
 	}
 	return ok(map[string]string{"name": match[1]})
@@ -945,7 +951,7 @@ func (f *Fake) createLabel(_ []string, _ url.Values, body []byte) answer {
 		Name string `json:"name"`
 	}
 	decode(body, &request)
-	if f.Labels[request.Name] {
+	if carries(slices.Collect(maps.Keys(f.Labels)), request.Name) {
 		return failed(422, "already_exists")
 	}
 	f.Labels[request.Name] = true
@@ -962,7 +968,7 @@ func (f *Fake) addLabels(match []string, _ url.Values, body []byte) answer {
 	}
 	decode(body, &request)
 	for _, label := range request.Labels {
-		if !slices.Contains(pullRequest.Labels, label) {
+		if !carries(pullRequest.Labels, label) {
 			pullRequest.Labels = append(pullRequest.Labels, label)
 		}
 	}
@@ -971,10 +977,12 @@ func (f *Fake) addLabels(match []string, _ url.Values, body []byte) answer {
 
 func (f *Fake) removeLabel(match []string, _ url.Values, _ []byte) answer {
 	pullRequest := f.PullRequests[atoi(match[1])]
-	if pullRequest == nil || !slices.Contains(pullRequest.Labels, match[2]) {
+	if pullRequest == nil || !carries(pullRequest.Labels, match[2]) {
 		return failed(404, "Label does not exist")
 	}
-	pullRequest.Labels = slices.DeleteFunc(pullRequest.Labels, func(label string) bool { return label == match[2] })
+	pullRequest.Labels = slices.DeleteFunc(pullRequest.Labels, func(label string) bool {
+		return strings.EqualFold(label, match[2])
+	})
 	return ok(pullRequest.Labels)
 }
 
@@ -986,7 +994,7 @@ func (f *Fake) listIssues(_ []string, query url.Values, _ []byte) answer {
 		if query.Get("state") == "open" && issue.State != "OPEN" {
 			continue
 		}
-		if labels := query.Get("labels"); labels != "" && !slices.Contains(issue.Labels, labels) {
+		if labels := query.Get("labels"); labels != "" && !carries(issue.Labels, labels) {
 			continue
 		}
 		items = append(items, map[string]any{"number": issue.Number, "title": issue.Title})

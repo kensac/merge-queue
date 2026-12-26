@@ -65,7 +65,7 @@ func (f *Fake) labelledPage(variables map[string]any) map[string]any {
 	for _, number := range slices.Sorted(maps.Keys(f.PullRequests)) {
 		pullRequest := f.PullRequests[number]
 		if pullRequest.State == "OPEN" && slices.ContainsFunc(pullRequest.Labels, func(label string) bool {
-			return slices.Contains(wanted, label)
+			return carries(wanted, label)
 		}) {
 			matching = append(matching, pullRequest)
 		}

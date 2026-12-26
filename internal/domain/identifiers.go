@@ -47,6 +47,10 @@ type WorkflowRunID int64
 // LabelName is a label's name.
 type LabelName string
 
+// Is reports whether two names name the same label: GitHub matches label
+// names without regard to case.
+func (l LabelName) Is(other LabelName) bool { return strings.EqualFold(string(l), string(other)) }
+
 // Numbers renders pull request numbers as "#1, #2".
 func Numbers(entries []PullRequestNumber) string {
 	parts := make([]string, len(entries))

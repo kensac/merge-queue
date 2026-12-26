@@ -18,6 +18,7 @@ package commands
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -53,7 +54,6 @@ var words = map[string]Command{
 	"":         Enqueue,
 	"enqueue":  Enqueue,
 	"hotfix":   Hotfix,
-	"priority": Hotfix,
 	"dequeue":  Dequeue,
 	"remove":   Dequeue,
 	"cancel":   Dequeue,
@@ -88,8 +88,12 @@ func Parse(body string) (invocation Invocation, ok bool, err error) {
 	if len(fields) > 1 {
 		argument = strings.ToLower(fields[1])
 	}
-	if argument == "priority" && len(fields) > 2 {
-		return Invocation{Command: Priority, Level: strings.ToLower(fields[2])}, true, nil
+	if argument == "priority" {
+		level := ""
+		if len(fields) > 2 {
+			level = strings.ToLower(fields[2])
+		}
+		return Invocation{Command: Priority, Level: level}, true, nil
 	}
 	command, known := words[argument]
 	if !known {
@@ -98,16 +102,19 @@ func Parse(body string) (invocation Invocation, ok bool, err error) {
 	return Invocation{Command: command}, true, nil
 }
 
-// UnknownLevelError is /queue priority naming no configured level. Its text
-// is the reply to post.
+// UnknownLevelError is /queue priority naming no configured level, or no
+// level at all (Level is ""). Its text is the reply to post.
 type UnknownLevelError struct {
 	Level  string
 	Levels []string
 }
 
 func (e *UnknownLevelError) Error() string {
-	known := append(slices.Clone(e.Levels), NoPriority)
-	return fmt.Sprintf("Unknown priority `%s`. Use /queue priority with one of: %s.", e.Level, strings.Join(known, ", "))
+	known := strings.Join(append(slices.Clone(e.Levels), NoPriority), ", ")
+	if e.Level == "" {
+		return fmt.Sprintf("`/queue priority` needs a level. Use one of: %s.", known)
+	}
+	return fmt.Sprintf("Unknown priority `%s`. Use /queue priority with one of: %s.", e.Level, known)
 }
 
 // LabelChange is what a command does to a pull request's labels.
@@ -126,19 +133,17 @@ func LabelChangeOf(invocation Invocation, settings domain.Settings) (LabelChange
 }
 
 // priorityChange queues at a level: its label and the queue label on, every
-// other level's label off.
+// other level's label off. The level is matched without regard to case, as
+// its label is, and its label is spelled as configured.
 func priorityChange(level string, settings domain.Settings) (LabelChange, error) {
-	if _, known := settings.PriorityLevels[level]; !known && level != NoPriority {
-		levels := make([]string, 0, len(settings.PriorityLevels))
-		for name := range settings.PriorityLevels {
-			levels = append(levels, name)
-		}
-		slices.Sort(levels)
+	levels := slices.Sorted(maps.Keys(settings.PriorityLevels))
+	named := slices.IndexFunc(levels, func(name string) bool { return strings.EqualFold(name, level) })
+	if named < 0 && level != NoPriority {
 		return LabelChange{}, &UnknownLevelError{Level: level, Levels: levels}
 	}
 	change := LabelChange{Add: []domain.LabelName{settings.QueueLabel}}
-	if level != NoPriority {
-		change.Add = append(change.Add, settings.PriorityLabel(level))
+	if named >= 0 {
+		change.Add = append(change.Add, settings.PriorityLabel(levels[named]))
 	}
 	for _, label := range settings.PriorityLabels() {
 		if !slices.Contains(change.Add, label) {

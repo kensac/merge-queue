@@ -9,6 +9,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -89,10 +90,6 @@ func Default() Config {
 	}
 }
 
-// reasoned are the settings that bound behaviour with a number: each needs
-// `<name>_reason`.
-var reasoned = []string{"runner_concurrency", "concurrent_batches", "max_batch_size"}
-
 var known = map[string][]string{
 	"queue": {
 		"base", "label", "hotfix_label", "batch_branch_prefix", "state_branch", "state_path",
@@ -166,14 +163,21 @@ func Parse(data map[string]any) (Config, error) {
 		tables[name] = table{name, values}
 	}
 	c := Default()
-	queue, capacity, checks, admission := tables["queue"], tables["capacity"], tables["checks"], tables["admission"]
-	batching := tables["batching"]
 	var errs []error
 	collect := func(err error) {
 		if err != nil {
 			errs = append(errs, err)
 		}
 	}
+	// Reference says which keys bound behaviour with a number, so the
+	// documented keys and the refused ones are the same.
+	for _, key := range Reference {
+		if key.Reasoned {
+			collect(tables[key.Table].needsReason(key.Name))
+		}
+	}
+	queue, capacity, checks, admission := tables["queue"], tables["capacity"], tables["checks"], tables["admission"]
+	batching := tables["batching"]
 	base, label, hotfix, stateBranch := string(c.Base), string(c.QueueLabel), string(c.HotfixLabel), string(c.StateBranch)
 	collect(queue.str("base", &base))
 	collect(queue.str("label", &label))
@@ -198,9 +202,6 @@ func Parse(data map[string]any) (Config, error) {
 	c.FreezeLabel = domain.LabelName(freeze)
 	c.Base, c.QueueLabel, c.HotfixLabel = domain.BranchName(base), domain.LabelName(label), domain.LabelName(hotfix)
 	c.StateBranch = domain.BranchName(stateBranch)
-	for _, name := range reasoned {
-		collect(capacity.reasonedInt(name))
-	}
 	collect(capacity.integer("runner_concurrency", &c.RunnerConcurrency))
 	collect(capacity.integer("concurrent_batches", &c.ConcurrentBatches))
 	collect(capacity.integer("max_batch_size", &c.MaxBatchSize))
@@ -210,7 +211,6 @@ func Parse(data map[string]any) (Config, error) {
 	collect(checks.strs("required", &required))
 	collect(checks.strs("workflows", &c.CheckWorkflows))
 	collect(checks.strs("after_land_dispatch", &c.AfterLandingWorkflows))
-	collect(checks.reasonedInt("retries"))
 	collect(checks.integer("retries", &c.FailedCheckRetries))
 	collect(checks.boolean("optimistic", &c.OptimisticLanding))
 	var secondStage []string
@@ -222,7 +222,6 @@ func Parse(data map[string]any) (Config, error) {
 	if (len(c.SecondStageChecks) == 0) != (len(c.SecondStageWorkflows) == 0) {
 		collect(errorf("[checks] second_stage_workflows and second_stage_checks go together: the workflows the queue dispatches, and the required checks they report"))
 	}
-	collect(checks.reasonedInt("pending_failure_depth"))
 	collect(checks.integer("pending_failure_depth", &c.PendingFailureDepth))
 	if c.FailedCheckRetries > 5 {
 		collect(errorf("[checks] retries: %d reruns of a failed batch is too many to be about flakes; at most 5", c.FailedCheckRetries))
@@ -280,11 +279,11 @@ func (c *Config) check() error {
 		return errorf("[queue] base must name a branch")
 	case c.QueueLabel == "" || c.HotfixLabel == "":
 		return errorf("[queue] label and hotfix_label must not be empty")
-	case c.QueueLabel == c.HotfixLabel:
+	case c.QueueLabel.Is(c.HotfixLabel):
 		return errorf("the queue and hotfix labels must differ")
-	case c.FreezeLabel == "" || c.FreezeLabel == c.QueueLabel || c.FreezeLabel == c.HotfixLabel:
+	case c.FreezeLabel == "" || c.FreezeLabel.Is(c.QueueLabel) || c.FreezeLabel.Is(c.HotfixLabel):
 		return errorf("[queue] freeze_label must be a label of its own")
-	case c.DashboardLabel == "" || slices.Contains([]domain.LabelName{c.QueueLabel, c.HotfixLabel, c.FreezeLabel}, c.DashboardLabel):
+	case c.DashboardLabel == "" || slices.ContainsFunc([]domain.LabelName{c.QueueLabel, c.HotfixLabel, c.FreezeLabel}, c.DashboardLabel.Is):
 		return errorf("[dashboard] label must be a label of its own")
 	case c.BatchBranchPrefix == "" || strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix):
 		return errorf("the state branch must not look like a batch branch")
@@ -361,8 +360,9 @@ func (t table) strs(key string, into *[]string) error {
 	return nil
 }
 
-// reasonedInt refuses a bounding number with no `<name>_reason` beside it.
-func (t table) reasonedInt(key string) error {
+// needsReason refuses a key that is set with no non-blank `<name>_reason`
+// beside it.
+func (t table) needsReason(key string) error {
 	if _, ok := t.values[key]; !ok {
 		return nil
 	}
@@ -393,7 +393,6 @@ func parseBatching(batching table, c *Config) error {
 	var wait string
 	collect(batching.str("wait", &wait))
 	if wait != "" {
-		collect(batching.reasonedInt("wait"))
 		duration, err := time.ParseDuration(wait)
 		switch {
 		case err != nil:
@@ -439,24 +438,30 @@ func parsePriority(priority table, c *Config) error {
 		return errors.Join(append(errs, errorf("[priority] levels must be a table of names to whole numbers, like { high = 2, low = -1 }"))...)
 	}
 	c.PriorityLevels = map[string]int{}
-	for name, value := range levels {
-		level, isInt := value.(int64)
+	names := slices.Sorted(maps.Keys(levels))
+	for i, name := range names {
+		level, isInt := levels[name].(int64)
 		switch {
 		case !isInt:
 			errs = append(errs, errorf("[priority] levels: %q must be a whole number", name))
-		case name == "none" || name == "" || strings.ContainsAny(name, " \t,"):
+		case strings.EqualFold(name, "none") || name == "" || strings.ContainsAny(name, " \t,"):
 			errs = append(errs, errorf("[priority] levels: %q cannot name a level", name))
 		case level < -100 || level > 100:
 			errs = append(errs, errorf("[priority] levels: %q is %d, not between -100 and 100", name, level))
 		default:
-			c.PriorityLevels[strings.ToLower(name)] = int(level)
+			c.PriorityLevels[name] = int(level)
+		}
+		// GitHub matches label names without regard to case, so these would
+		// be one label.
+		for _, earlier := range names[:i] {
+			if strings.EqualFold(earlier, name) {
+				errs = append(errs, errorf("[priority] levels: %q and %q name the same label", earlier, name))
+			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// parseLanes reads [lanes]: lanes by path globs, or a command that names
-// them.
 // requireExplicitly applies [checks] required: the required checks, listed
 // instead of read from branch protection, for a repository without it.
 func requireExplicitly(c *Config, required []string, readsProtection bool) error {
@@ -523,6 +528,8 @@ func parseNotify(t table, c *Config) error {
 	return errors.Join(errs...)
 }
 
+// parseLanes reads [lanes]: lanes by path globs, or a command that names
+// them.
 func parseLanes(lanes table, c *Config) error {
 	var errs []error
 	if err := lanes.str("command", &c.LaneCommand); err != nil {

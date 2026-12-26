@@ -38,11 +38,12 @@ type PullRequest struct {
 	AutoMerge    bool
 }
 
-// HasLabel reports whether the pull request carries any of the labels.
+// HasLabel reports whether the pull request carries any of the labels,
+// matched as GitHub matches them, without regard to case.
 func (p *PullRequest) HasLabel(labels ...LabelName) bool {
 	for _, carried := range p.Labels {
 		for _, label := range labels {
-			if carried == label {
+			if carried.Is(label) {
 				return true
 			}
 		}
@@ -50,7 +51,8 @@ func (p *PullRequest) HasLabel(labels ...LabelName) bool {
 	return false
 }
 
-// LabelsAmong is the labels the pull request carries out of those given.
+// LabelsAmong is the labels the pull request carries out of those given,
+// spelled as given.
 func (p *PullRequest) LabelsAmong(labels ...LabelName) []LabelName {
 	var out []LabelName
 	for _, label := range labels {

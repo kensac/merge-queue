@@ -101,6 +101,8 @@ func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
 		departed: map[PullRequestNumber]bool{}, deleted: map[BranchName]bool{},
 		retargeted: map[PullRequestNumber]bool{}, heldLanes: map[Lane]bool{},
 	}
+	// Missing labels are the configured names themselves, so they compare
+	// exactly.
 	for _, label := range snapshot.MissingLabels {
 		colour := "0e8a16"
 		switch {

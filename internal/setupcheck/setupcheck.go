@@ -3,10 +3,11 @@
 //
 // The configuration names workflows and labels that live in the calling
 // repository, where nothing else checks them: a workflow renamed in [checks]
-// workflows leaves every batch waiting on checks that never run, and a label
-// the calling workflow does not filter on is never seen. The action runs this
-// before every reconcile, so a mismatch fails the run that would otherwise
-// have waited on it silently.
+// workflows leaves every batch waiting on checks that never run, a second
+// stage workflow that cannot be dispatched leaves it waiting on the second
+// stage's, and a label the calling workflow does not filter on is never
+// seen. The action runs this before every reconcile, so a mismatch fails the
+// run that would otherwise have waited on it silently.
 package setupcheck
 
 import (
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kensac/merge-queue/v2/internal/config"
@@ -111,22 +113,39 @@ func ActsOnDashboardEdits(text string) bool {
 // nothing is. workflow is the calling workflow's path, or "".
 func Problems(root string, c *config.Config, workflow string) []string {
 	var found []string
-	for _, name := range append(append([]string(nil), c.CheckWorkflows...), c.AfterLandingWorkflows...) {
+	named := slices.Concat(c.CheckWorkflows, c.AfterLandingWorkflows, c.SecondStageWorkflows)
+	for _, name := range named {
 		if _, err := os.Stat(filepath.Join(root, Workflows, name)); err != nil {
 			found = append(found, fmt.Sprintf("%s/%s is named in the configuration and does not exist", Workflows, name))
 		}
 	}
-	for _, name := range c.AfterLandingWorkflows {
-		text, err := os.ReadFile(filepath.Join(root, Workflows, name))
-		if err == nil && !Dispatchable(string(text)) {
-			found = append(found, fmt.Sprintf("%s/%s is dispatched after landing and has no workflow_dispatch",
-				Workflows, name))
+	dispatched := []struct {
+		workflows []string
+		why       string
+	}{
+		{c.AfterLandingWorkflows, "after landing"},
+		{c.SecondStageWorkflows, "on batch branches for the second stage"},
+	}
+	for _, each := range dispatched {
+		for _, name := range each.workflows {
+			text, err := os.ReadFile(filepath.Join(root, Workflows, name))
+			if err == nil && !Dispatchable(string(text)) {
+				found = append(found, fmt.Sprintf("%s/%s is dispatched %s and has no workflow_dispatch",
+					Workflows, name, each.why))
+			}
 		}
 	}
-	if c.Dashboard && !dashboardEditsHandled(root) {
-		found = append(found, "[dashboard] issue is on, and no workflow in "+Workflows+" triggers on "+
-			"`issues: types: [edited]` and runs a step with `mode: command`, so ticking a box on the dashboard "+
-			"would do nothing (see examples/merge-queue.yml)")
+	if c.Dashboard {
+		switch acting, labelled := dashboardEditsHandled(root, string(c.DashboardLabel)); {
+		case !acting:
+			found = append(found, "[dashboard] issue is on, and no workflow in "+Workflows+" triggers on "+
+				"`issues: types: [edited]` and runs a step with `mode: command`, so ticking a box on the dashboard "+
+				"would do nothing (see examples/merge-queue.yml)")
+		case !labelled:
+			found = append(found, fmt.Sprintf("[dashboard] issue is on, and every workflow in %s that acts on "+
+				"the dashboard's edits filters them by an issue label other than '%s', its [dashboard] label, "+
+				"so ticking a box on the dashboard would do nothing", Workflows, c.DashboardLabel))
+		}
 	}
 	if workflow == "" {
 		return found
@@ -162,18 +181,35 @@ func Problems(root string, c *config.Config, workflow string) []string {
 	return found
 }
 
-func dashboardEditsHandled(root string) bool {
+// dashboardEditsHandled reports whether a workflow acts on the dashboard's
+// edits, and whether one that does lets them through by its label: either it
+// does not filter by the issue's labels at all, since the queue drops an edit
+// of an issue without the dashboard's label itself, or it names the label,
+// quoted as a YAML string like the calling workflow's names. A workflow that
+// filters by the issue's labels and does not name it, as the example does once
+// [dashboard] label is renamed, drops every ticked box.
+func dashboardEditsHandled(root, label string) (acting, labelled bool) {
 	entries, err := os.ReadDir(filepath.Join(root, Workflows))
 	if err != nil {
-		return false
+		return false, false
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".yml") && !strings.HasSuffix(entry.Name(), ".yaml") {
 			continue
 		}
-		if text, err := os.ReadFile(filepath.Join(root, Workflows, entry.Name())); err == nil && ActsOnDashboardEdits(string(text)) {
-			return true
+		data, err := os.ReadFile(filepath.Join(root, Workflows, entry.Name()))
+		if err != nil || !ActsOnDashboardEdits(string(data)) {
+			continue
+		}
+		acting = true
+		text := string(data)
+		if !strings.Contains(text, issueLabels) || strings.Contains(text, "'"+label+"'") {
+			return true, true
 		}
 	}
-	return false
+	return acting, false
 }
+
+// issueLabels is the expression a workflow filters an issue's events by its
+// labels with.
+const issueLabels = "github.event.issue.labels"

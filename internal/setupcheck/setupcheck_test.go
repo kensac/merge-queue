@@ -88,6 +88,23 @@ func TestAWorkflowDispatchedAfterLandingMustBeDispatchable(t *testing.T) {
 	}
 }
 
+func TestASecondStageWorkflowMustExistAndBeDispatchable(t *testing.T) {
+	t.Parallel()
+	c := parse(t, "[checks]\nworkflows = [\"ci.yml\"]\n"+
+		"second_stage_workflows = [\"e2e.yml\", \"load.yml\", \"smoke.yml\"]\nsecond_stage_checks = [\"e2e\"]\n")
+	dir := repository(t, map[string]string{
+		"ci.yml": "on: pull_request\n", "e2e.yaml": "on:\n  workflow_dispatch:\n",
+		"load.yml": "on:\n  push:\n", "smoke.yml": "on:\n  workflow_dispatch:\n",
+	})
+	want := []string{
+		".github/workflows/e2e.yml is named in the configuration and does not exist",
+		".github/workflows/load.yml is dispatched on batch branches for the second stage and has no workflow_dispatch",
+	}
+	if found := setupcheck.Problems(dir, c, ""); !slices.Equal(found, want) {
+		t.Fatalf("problems = %v", found)
+	}
+}
+
 func TestTheCallingWorkflowMustFilterByTheConfiguredNames(t *testing.T) {
 	t.Parallel()
 	c := parse(t, "[queue]\nlabel = \"queue-me\"\n[checks]\nworkflows = [\"ci.yml\"]\n")
@@ -168,6 +185,34 @@ func TestTheDashboardNeedsAWorkflowThatActsOnItsEdits(t *testing.T) {
 		"dashboard.yml": "on:\n  issues:\n    types:\n      - edited\njobs:\n  boxes:\n    steps:\n      - uses: kensac/merge-queue@x\n        with:\n          mode: command\n"})
 	if found := setupcheck.Problems(dir, c, filepath.Join(dir, ".github/workflows/merge-queue.yml")); len(found) != 0 {
 		t.Fatalf("with a dashboard workflow, problems = %v", found)
+	}
+}
+
+func TestTheDashboardsWorkflowMustNotFilterByAnotherLabel(t *testing.T) {
+	t.Parallel()
+	c := parse(t, "[checks]\nworkflows = [\"ci.yml\"]\n[dashboard]\nissue = true\nlabel = \"queue-dashboard\"\n")
+	// The example filters by the default label, so with the label renamed
+	// every ticked box is dropped.
+	dir := repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": caller(t)})
+	found := setupcheck.Problems(dir, c, filepath.Join(dir, ".github/workflows/merge-queue.yml"))
+	if len(found) != 1 || !strings.Contains(found[0], "'queue-dashboard'") {
+		t.Fatalf("problems = %v", found)
+	}
+	renamed := strings.ReplaceAll(caller(t), "'merge-queue:dashboard'", "'queue-dashboard'")
+	dir = repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": renamed})
+	if found := setupcheck.Problems(dir, c, filepath.Join(dir, ".github/workflows/merge-queue.yml")); len(found) != 0 {
+		t.Fatalf("filtering by the label, problems = %v", found)
+	}
+	// Without a label filter, every edit reaches the queue, which drops the
+	// ones on other issues itself.
+	unfiltered := strings.Replace(caller(t),
+		"contains(github.event.issue.labels.*.name, 'merge-queue:dashboard') &&", "", 1)
+	if unfiltered == caller(t) {
+		t.Fatal("the example no longer filters the dashboard's edits by its label")
+	}
+	dir = repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": unfiltered})
+	if found := setupcheck.Problems(dir, c, filepath.Join(dir, ".github/workflows/merge-queue.yml")); len(found) != 0 {
+		t.Fatalf("not filtering by a label, problems = %v", found)
 	}
 }
 

@@ -62,6 +62,7 @@ first. It comes from the pull request's labels, read afresh every reconcile:
 a **priority level** (`[priority] levels`, names to integers from -100 to 100)
 is its label, `label_prefix` plus the name, such as `priority:high`; with
 several the highest counts, and with none it is 0. A level only orders.
+Labels are matched as GitHub matches them, without regard to case.
 
 **Urgent.** An entry with the hotfix label, whose priority (1000) is above
 every level. Only an urgent entry is never held for more entries and, with

@@ -7,6 +7,11 @@ top and become the release's notes.
 
 ## Unreleased
 
+### Changed
+
+- A bare `/queue priority` replies with the priority levels to choose from
+  instead of hotfixing the pull request. `/queue hotfix` still hotfixes.
+
 ### Fixed
 
 - The dashboard no longer offers to requeue a pull request that was evicted
@@ -58,6 +63,21 @@ top and become the release's notes.
   comment's event predates them, as when `/queue` was commented just before.
 - A landing protection refuses is a warning in the run's output and job
   summary, and is no longer listed among the actions applied.
+- Labels are matched without regard to case, as GitHub matches them. A
+  priority level written with capitals, such as `P0`, keeps its spelling, so
+  its label `priority:P0` now gives a pull request its priority, and
+  `/queue priority p0` finds it. Two level names that differ only in case
+  are refused, instead of one silently replacing the other.
+- A `[lanes] command` that started other processes, such as a pipeline, is
+  stopped with all of them at its one-minute timeout, instead of holding the
+  reconcile until they exit.
+- The setup check reports a `[checks] second_stage_workflows` file that does
+  not exist or has no `workflow_dispatch` trigger, and, with
+  `[dashboard] issue` on, a workflow that filters the dashboard's edits by
+  an issue label other than `[dashboard] label`. A workflow that does not
+  filter them by label still passes.
+- `[batching] wait = ""` needs `wait_reason`, like every other value of a
+  key the configuration reference says needs a reason.
 
 ## v2.2.0 (2026-12-10)
 

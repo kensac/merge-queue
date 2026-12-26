@@ -40,7 +40,7 @@ func (e *Executor) ApplyDashboardEdit(ctx context.Context, event IssueEvent, wor
 	if event.Action != "edited" || !slices.ContainsFunc(event.Issue.Labels, func(label struct {
 		Name string `json:"name"`
 	}) bool {
-		return label.Name == string(settings.DashboardLabel)
+		return domain.LabelName(label.Name).Is(settings.DashboardLabel)
 	}) {
 		return nil
 	}

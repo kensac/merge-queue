@@ -458,6 +458,15 @@ var scenarios = map[string]func(f *fixture){
 		f.snapshot.Capacity = 3
 		f.settings.MaxBatchSize = 1
 	},
+	"a priority label is matched without regard to case": func(f *fixture) {
+		f.settings.PriorityLevels = map[string]int{"P0": 10}
+		f.settings.PriorityLabelPrefix = "priority:"
+		f.pullRequest(1)
+		f.pullRequest(2, func(p *domain.PullRequest) { p.Labels = append(p.Labels, "Priority:p0") })
+		f.pullRequest(3, func(p *domain.PullRequest) { p.Labels = append(p.Labels, "priority:P0") })
+		f.snapshot.Capacity = 3
+		f.settings.MaxBatchSize = 1
+	},
 	"a priority label changed while queued reorders the queue": func(f *fixture) {
 		f.settings.PriorityLevels = map[string]int{"high": 2}
 		f.settings.PriorityLabelPrefix = "priority:"
