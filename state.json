@@ -1,34 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "1fdb8abcdccfc7bc8322af0fcb0e39b34ad1aaad",
-      "branch": "merge-queue/batch-35",
-      "commits": {
-        "78": "bbdc890ebd98c067be31e9b33f642ce4002efde2"
-      },
-      "created_at": "2026-12-26T07:27:34+00:00",
-      "head": "bbdc890ebd98c067be31e9b33f642ce4002efde2",
-      "id": 35,
-      "prs": [
-        78
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "4c203cdd10f26927",
-  "dashboard_times_digest": "86e4fc01d672bc2d",
-  "dashboard_written_at": "2026-12-26T07:27:34+00:00",
-  "entries": {
-    "78": {
-      "batch_limit": null,
-      "comment_id": 8087119132,
-      "enqueued_at": "2026-12-26T07:27:34+00:00",
-      "head": "305ff4859b57dc572eac11dc46720e699d53dac7",
-      "pr": 78,
-      "priority": 0,
-      "status_digest": "8be9533d5938b885"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "602748f31ed64c55",
+  "dashboard_times_digest": "67022e61f7b8fd3f",
+  "dashboard_written_at": "2026-12-26T07:31:02+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -246,6 +221,44 @@
       "queued_at": "2026-12-26T07:10:35+00:00",
       "reason": "new commits were pushed after it was queued; label it again to requeue",
       "title": "Pin the documented setup to the current release, and make the docs agree with the code"
+    },
+    {
+      "at": "2026-12-26T07:31:02+00:00",
+      "author": "kensac",
+      "batch": 35,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 78,
+      "queued_at": "2026-12-26T07:27:34+00:00",
+      "tested_since": "2026-12-26T07:27:34+00:00",
+      "title": "Match labels without regard to case, stop a lane command's children at its timeout, and check second-stage and dashboard wiring"
+    },
+    {
+      "at": "2026-12-26T07:31:02+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 75,
+      "queued_at": "2026-12-26T07:31:02+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Pin the documented setup to the current release, and make the docs agree with the code"
+    },
+    {
+      "at": "2026-12-26T07:31:02+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 79,
+      "queued_at": "2026-12-26T07:31:02+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Keep a stack in order past a held lane, delete a stack's branches after it lands together, and judge links from the newest checks"
+    },
+    {
+      "at": "2026-12-26T07:31:02+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 81,
+      "queued_at": "2026-12-26T07:31:02+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Make the fake GitHub answer as GitHub does, and fix what it hid"
     }
   ],
   "landed": [
@@ -280,8 +293,12 @@
     {
       "head": "805d4071a4134ea9a09dbb11967713b57a059183",
       "pr": 76
+    },
+    {
+      "head": "305ff4859b57dc572eac11dc46720e699d53dac7",
+      "pr": 78
     }
   ],
-  "next_batch": 36,
+  "next_batch": 37,
   "version": 1
 }
