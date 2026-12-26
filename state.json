@@ -1,52 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "bbdc890ebd98c067be31e9b33f642ce4002efde2",
-      "branch": "merge-queue/batch-37",
-      "commits": {
-        "81": "857281438484e1e9614b20a42f343782a2198580"
-      },
-      "created_at": "2026-12-26T07:39:29+00:00",
-      "head": "857281438484e1e9614b20a42f343782a2198580",
-      "id": 37,
-      "prs": [
-        81
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "f12d4323cbd11c59",
-  "dashboard_times_digest": "c77da8391a9e7f02",
-  "dashboard_written_at": "2026-12-26T07:44:39+00:00",
-  "entries": {
-    "77": {
-      "batch_limit": null,
-      "comment_id": 8086900469,
-      "enqueued_at": "2026-12-26T07:44:39+00:00",
-      "head": "bac986cfa42b3e5a4f2f32326b362681d3a30a32",
-      "pr": 77,
-      "priority": 0,
-      "status_digest": "af5d1f98d6c20e10"
-    },
-    "79": {
-      "batch_limit": null,
-      "comment_id": 8087408318,
-      "enqueued_at": "2026-12-26T07:44:39+00:00",
-      "head": "745289c496f3c6c56ccb7f6f597f94ac1db183e6",
-      "pr": 79,
-      "priority": 0,
-      "status_digest": "b8131f93a0ef5d99"
-    },
-    "81": {
-      "batch_limit": null,
-      "comment_id": 8087668423,
-      "enqueued_at": "2026-12-26T07:39:29+00:00",
-      "head": "08042aca904b9e4752b7d1245588a088148104af",
-      "pr": 81,
-      "priority": 0,
-      "status_digest": "3bada95a408be4b6"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "3b01e147352cf6ea",
+  "dashboard_times_digest": "4e2a95beaf11bb03",
+  "dashboard_written_at": "2026-12-26T07:44:51+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -302,6 +259,44 @@
       "queued_at": "2026-12-26T07:31:02+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Make the fake GitHub answer as GitHub does, and fix what it hid"
+    },
+    {
+      "at": "2026-12-26T07:44:51+00:00",
+      "author": "kensac",
+      "batch": 37,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 81,
+      "queued_at": "2026-12-26T07:39:29+00:00",
+      "tested_since": "2026-12-26T07:39:29+00:00",
+      "title": "Make the fake GitHub answer as GitHub does, and fix what it hid"
+    },
+    {
+      "at": "2026-12-26T07:44:51+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 75,
+      "queued_at": "2026-12-26T07:44:51+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Pin the documented setup to the current release, and make the docs agree with the code"
+    },
+    {
+      "at": "2026-12-26T07:44:51+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 77,
+      "queued_at": "2026-12-26T07:44:39+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Keep the watch's GitHub client across reconciles, and never send a configured webhook unsigned"
+    },
+    {
+      "at": "2026-12-26T07:44:51+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 79,
+      "queued_at": "2026-12-26T07:44:39+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Keep a stack in order past a held lane, delete a stack's branches after it lands together, and judge links from the newest checks"
     }
   ],
   "landed": [
@@ -340,8 +335,12 @@
     {
       "head": "305ff4859b57dc572eac11dc46720e699d53dac7",
       "pr": 78
+    },
+    {
+      "head": "08042aca904b9e4752b7d1245588a088148104af",
+      "pr": 81
     }
   ],
-  "next_batch": 38,
+  "next_batch": 39,
   "version": 1
 }
