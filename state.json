@@ -1,19 +1,9 @@
 {
   "batches": [],
-  "dashboard_digest": "38b56fb539d257d3",
-  "dashboard_times_digest": "77fdd0f536c39bd6",
-  "dashboard_written_at": "2026-12-26T07:16:09+00:00",
-  "entries": {
-    "75": {
-      "batch_limit": null,
-      "comment_id": 8086964302,
-      "enqueued_at": "2026-12-26T07:10:35+00:00",
-      "head": "a0a10eec9df7dd2b5df0adbde1eebc73623e3a22",
-      "pr": 75,
-      "priority": 0,
-      "status_digest": "02ef72b5b81f6092"
-    }
-  },
+  "dashboard_digest": "e4b961f381a52e85",
+  "dashboard_times_digest": "adc73e69e4e677a2",
+  "dashboard_written_at": "2026-12-26T07:19:37+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -222,6 +212,15 @@
       "queued_at": "2026-12-26T07:16:09+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Keep a stack in order past a held lane, delete a stack's branches after it lands together, and judge links from the newest checks"
+    },
+    {
+      "at": "2026-12-26T07:19:37+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 75,
+      "queued_at": "2026-12-26T07:10:35+00:00",
+      "reason": "new commits were pushed after it was queued; label it again to requeue",
+      "title": "Pin the documented setup to the current release, and make the docs agree with the code"
     }
   ],
   "landed": [
