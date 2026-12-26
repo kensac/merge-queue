@@ -1,8 +1,8 @@
 {
   "batches": [],
-  "dashboard_digest": "88038b020a12f2e3",
-  "dashboard_times_digest": "87b9967213b2ca0a",
-  "dashboard_written_at": "2026-12-26T06:36:51+00:00",
+  "dashboard_digest": "c0fcac557cfff235",
+  "dashboard_times_digest": "a27ff034f4a361e9",
+  "dashboard_written_at": "2026-12-26T06:39:38+00:00",
   "entries": {},
   "history": [
     {
@@ -71,6 +71,15 @@
       "queued_at": "2026-12-26T06:27:37+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Send a creating POST once, and read every page of commit statuses"
+    },
+    {
+      "at": "2026-12-26T06:39:38+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 74,
+      "queued_at": "2026-12-26T06:39:38+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Rerun a batch's checks once per attempt, and keep testing while frozen"
     }
   ],
   "landed": [
@@ -95,6 +104,6 @@
       "pr": 71
     }
   ],
-  "next_batch": 25,
+  "next_batch": 26,
   "version": 1
 }
