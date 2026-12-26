@@ -1,34 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "c534bf21553edeeb41b127378034e237a342e5a2",
-      "branch": "merge-queue/batch-42",
-      "commits": {
-        "73": "e988808d496f99dd95245ac13a4120d3f817ef0c"
-      },
-      "created_at": "2026-12-26T10:11:35+00:00",
-      "head": "e988808d496f99dd95245ac13a4120d3f817ef0c",
-      "id": 42,
-      "prs": [
-        73
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "f06daed02a1edb79",
-  "dashboard_times_digest": "ee64d4130445ba50",
-  "dashboard_written_at": "2026-12-26T10:16:45+00:00",
-  "entries": {
-    "73": {
-      "batch_limit": null,
-      "comment_id": 8086569937,
-      "enqueued_at": "2026-12-26T10:11:35+00:00",
-      "head": "c3414fd38ef3ae06059ca5ec7034d829f5f4cc07",
-      "pr": 73,
-      "priority": 0,
-      "status_digest": "6c29de48681c8ef9"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "04b1a6dbce7c0e45",
+  "dashboard_times_digest": "e630b52f63c93c80",
+  "dashboard_written_at": "2026-12-26T10:18:35+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -355,6 +330,17 @@
       "queued_at": "2026-12-26T09:22:14+00:00",
       "tested_since": "2026-12-26T09:22:14+00:00",
       "title": "Pin the documented setup to the current release, and make the docs agree with the code"
+    },
+    {
+      "at": "2026-12-26T10:18:35+00:00",
+      "author": "kensac",
+      "batch": 42,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 73,
+      "queued_at": "2026-12-26T10:11:35+00:00",
+      "tested_since": "2026-12-26T10:11:35+00:00",
+      "title": "Send GraphQL mutations through Mutate, and test the rollup fallback and paged statuses"
     }
   ],
   "landed": [
@@ -409,6 +395,10 @@
     {
       "head": "ce9a6198b8ce3612dc24665e19cfd82ffca2fde0",
       "pr": 75
+    },
+    {
+      "head": "c3414fd38ef3ae06059ca5ec7034d829f5f4cc07",
+      "pr": 73
     }
   ],
   "next_batch": 43,
