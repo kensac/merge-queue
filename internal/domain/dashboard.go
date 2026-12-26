@@ -85,24 +85,39 @@ func UntickBoxes(body string) string {
 	return boxLine.ReplaceAllString(body, "${1} ${3}")
 }
 
-// dashboard renders the dashboard issue's body. With volatile false, it
-// leaves out everything that moves with the clock alone, for telling whether
-// anything else changed.
+// dashboardRender is how much of what moves with the clock a render of the
+// dashboard holds.
+type dashboardRender int
+
+const (
+	// renderStable leaves out everything that moves with the clock alone,
+	// for telling whether anything else changed.
+	renderStable dashboardRender = iota
+	// renderTimes holds the times (elapsed, waiting, ETAs) but not the
+	// Updated stamp, which moves every reconcile, for telling whether the
+	// times changed.
+	renderTimes
+	// renderFull is the body to post.
+	renderFull
+)
+
+// dashboard renders the dashboard issue's body.
 type dashboard struct {
-	r        *Reconciliation
-	now      time.Time
-	volatile bool
-	b        strings.Builder
+	r         *Reconciliation
+	now       time.Time
+	analytics Analytics
+	render    dashboardRender
+	b         strings.Builder
 }
 
 // Dashboard is the dashboard issue's body ([dashboard] issue).
 func Dashboard(settings Settings, state *State, snapshot *Snapshot, ordering Ordering, now time.Time) string {
 	r := &Reconciliation{settings: settings, snapshot: snapshot, state: state, ordering: ordering}
-	return r.renderDashboard(now, true)
+	return r.renderDashboard(now, Analyze(state, now, AnalyticsWindow), renderFull)
 }
 
-func (r *Reconciliation) renderDashboard(now time.Time, volatile bool) string {
-	d := &dashboard{r: r, now: now, volatile: volatile}
+func (r *Reconciliation) renderDashboard(now time.Time, analytics Analytics, render dashboardRender) string {
+	d := &dashboard{r: r, now: now, analytics: analytics, render: render}
 	d.header()
 	d.controls()
 	d.batches()
@@ -110,6 +125,7 @@ func (r *Reconciliation) renderDashboard(now time.Time, volatile bool) string {
 	d.landed()
 	d.evicted()
 	d.flakes()
+	d.week()
 	d.charts()
 	d.footer()
 	return d.b.String()
@@ -131,10 +147,16 @@ func (d *dashboard) link(number PullRequestNumber) string {
 // what moves with the clock.
 func (d *dashboard) since(at string) string {
 	when, err := time.Parse(time.RFC3339, at)
-	if err != nil || !d.volatile {
+	if err != nil || d.render == renderStable {
 		return ""
 	}
 	return humanDuration(d.now.Sub(when))
+}
+
+// withinWindow is whether at is in the analytics window before now.
+func (d *dashboard) withinWindow(at string) bool {
+	when, err := time.Parse(time.RFC3339, at)
+	return err == nil && d.now.Sub(when) <= AnalyticsWindow
 }
 
 // badge is a static shields.io badge: label, message, colour.
@@ -149,13 +171,13 @@ func badge(label, message, colour string) string {
 func (d *dashboard) header() {
 	r := d.r
 	d.line(DashboardMarker)
-	updated := "Updated " + d.now.UTC().Format("2006-01-02 15:04 MST")
-	if !d.volatile {
-		updated = "Updated"
+	updated := "Updated"
+	if d.render == renderFull {
+		updated += " " + d.now.UTC().Format("2006-01-02 15:04 MST")
 	}
 	d.line("<sub>%s. The queue keeps this issue up to date: tick a box below to act on it.</sub>", updated)
 	d.line("")
-	analytics := Analyze(r.state, d.now, AnalyticsWindow)
+	analytics := d.analytics
 	state, colour := "open", "2ea44f"
 	if len(r.snapshot.Freezes) > 0 {
 		state, colour = "frozen", "1d76db"
@@ -309,10 +331,10 @@ func (d *dashboard) checks(batch *Batch) string {
 // eta is when a batch should land, from how long recent batches took.
 func (d *dashboard) eta(batch *Batch, typical time.Duration) string {
 	formed, err := time.Parse(time.RFC3339, batch.CreatedAt)
-	if !d.volatile || err != nil || typical == 0 {
-		if !d.volatile {
-			return ""
-		}
+	if d.render == renderStable {
+		return ""
+	}
+	if err != nil || typical == 0 {
 		return "-"
 	}
 	left := typical - d.now.Sub(formed)
@@ -434,22 +456,13 @@ func (d *dashboard) priority(entry *Entry) string {
 	return strconv.Itoa(entry.Priority)
 }
 
-// recent are the history's exits of a kind in the analytics window, newest
-// first, at most n.
-func (d *dashboard) recent(kind string, n int, keep func(Exit) bool) []Exit {
-	var found []Exit
-	for i := len(d.r.state.History) - 1; i >= 0 && len(found) < n; i-- {
-		exit := d.r.state.History[i]
-		at, err := time.Parse(time.RFC3339, exit.At)
-		if exit.Kind == kind && err == nil && d.now.Sub(at) <= AnalyticsWindow && keep(exit) {
-			found = append(found, exit)
+func (d *dashboard) landed() {
+	var landed []Exit
+	for i := len(d.r.state.History) - 1; i >= 0 && len(landed) < 10; i-- {
+		if exit := d.r.state.History[i]; exit.Kind == ExitLanded && d.withinWindow(exit.At) {
+			landed = append(landed, exit)
 		}
 	}
-	return found
-}
-
-func (d *dashboard) landed() {
-	landed := d.recent(ExitLanded, 10, func(Exit) bool { return true })
 	if len(landed) == 0 {
 		return
 	}
@@ -475,21 +488,26 @@ func (d *dashboard) landed() {
 	d.line("")
 }
 
+// evicted offers to requeue the pull requests evicted in the analytics
+// window that have not come back since: an eviction is shown only while it
+// is its pull request's newest exit and the pull request is not queued.
 func (d *dashboard) evicted() {
-	evicted := d.recent(ExitEvicted, 10, func(exit Exit) bool {
-		return d.r.state.Entries[exit.PullRequest] == nil
-	})
+	var evicted []Exit
+	seen := map[PullRequestNumber]bool{}
+	for i := len(d.r.state.History) - 1; i >= 0 && len(evicted) < 10; i-- {
+		exit := d.r.state.History[i]
+		newest := !seen[exit.PullRequest]
+		seen[exit.PullRequest] = true
+		if newest && exit.Kind == ExitEvicted && d.withinWindow(exit.At) && d.r.state.Entries[exit.PullRequest] == nil {
+			evicted = append(evicted, exit)
+		}
+	}
 	if len(evicted) == 0 {
 		return
 	}
 	d.line("### Evicted")
 	d.line("")
-	shown := map[PullRequestNumber]bool{}
 	for _, exit := range evicted {
-		if shown[exit.PullRequest] {
-			continue
-		}
-		shown[exit.PullRequest] = true
 		title := ""
 		if exit.Title != "" {
 			title = " " + escapeCell(exit.Title)
@@ -504,22 +522,7 @@ func (d *dashboard) evicted() {
 }
 
 func (d *dashboard) flakes() {
-	type seen struct {
-		count int
-		last  BatchID
-	}
-	byCheck := map[CheckName]*seen{}
-	for _, flake := range d.r.state.Flakes {
-		at, err := time.Parse(time.RFC3339, flake.At)
-		if err != nil || d.now.Sub(at) > AnalyticsWindow {
-			continue
-		}
-		if byCheck[flake.Check] == nil {
-			byCheck[flake.Check] = &seen{}
-		}
-		byCheck[flake.Check].count++
-		byCheck[flake.Check].last = flake.Batch
-	}
+	byCheck := d.analytics.Flakes
 	if len(byCheck) == 0 {
 		return
 	}
@@ -530,8 +533,24 @@ func (d *dashboard) flakes() {
 	d.line("| Check | Flakes | Last on batch |")
 	d.line("|---|--:|--:|")
 	for _, check := range sortedKeys(byCheck) {
-		d.line("| %s | %d | %d |", check, byCheck[check].count, byCheck[check].last)
+		d.line("| %s | %d | %d |", check, byCheck[check].Count, byCheck[check].Last)
 	}
+	d.line("")
+	d.line("</details>")
+	d.line("")
+}
+
+// week sums up the analytics window: the summary table, and the evictions
+// by reason. The flakes have their own section.
+func (d *dashboard) week() {
+	a := d.analytics
+	if a.Landed+a.Evicted+a.Withdrawn == 0 {
+		return
+	}
+	d.line("<details><summary><b>The last %s</b></summary>", humanDuration(a.Window))
+	d.line("")
+	d.b.WriteString(a.Summary())
+	d.b.WriteString(a.EvictionReasons())
 	d.line("")
 	d.line("</details>")
 	d.line("")
@@ -599,8 +618,6 @@ func (d *dashboard) charts() {
 	d.line("    line [%s]", strings.Join(minutes, ", "))
 	d.line("```")
 	d.line("")
-	d.b.WriteString(Analyze(d.r.state, d.now, AnalyticsWindow).Markdown())
-	d.line("")
 	d.line("</details>")
 	d.line("")
 }
@@ -623,15 +640,14 @@ func (r *Reconciliation) writeDashboard() {
 	if err != nil {
 		return
 	}
-	stable := StatusDigest(r.renderDashboard(now, false))
-	body := r.renderDashboard(now, true)
-	_, rest, _ := strings.Cut(body, "\n\n")
-	full := StatusDigest(rest)
+	analytics := Analyze(r.state, now, AnalyticsWindow)
+	stable := StatusDigest(r.renderDashboard(now, analytics, renderStable))
+	times := StatusDigest(r.renderDashboard(now, analytics, renderTimes))
 	written, err := time.Parse(time.RFC3339, r.state.DashboardWrittenAt)
 	timesDue := err != nil || now.Sub(written) >= dashboardRefresh
-	if stable == r.state.DashboardDigest && (full == r.state.DashboardTimesDigest || !timesDue) {
+	if stable == r.state.DashboardDigest && (times == r.state.DashboardTimesDigest || !timesDue) {
 		return
 	}
-	r.state.DashboardDigest, r.state.DashboardTimesDigest, r.state.DashboardWrittenAt = stable, full, r.snapshot.Now
-	r.act(WriteDashboard{Label: r.settings.DashboardLabel, Body: body})
+	r.state.DashboardDigest, r.state.DashboardTimesDigest, r.state.DashboardWrittenAt = stable, times, r.snapshot.Now
+	r.act(WriteDashboard{Label: r.settings.DashboardLabel, Body: r.renderDashboard(now, analytics, renderFull)})
 }

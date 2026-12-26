@@ -23,12 +23,17 @@ type EntryView struct {
 	OwnChecksPending bool
 	// Freezes freeze the queue.
 	Freezes []Freeze
+	// Base is the base branch and Style the landing style, for saying what
+	// landing does.
+	Base  BranchName
+	Style LandingStyle
 }
 
 // QueuedComment is the status comment on a queued entry.
 //
-// Its text is v1's, word for word: the state records a digest of the comment
-// last written, so the same text is not rewritten after a switch.
+// With the default base and landing (main, squash), its text is v1's, word
+// for word: the state records a digest of the comment last written, so the
+// same text is not rewritten after a switch.
 func QueuedComment(view EntryView, repository string, queueLabel LabelName) string {
 	lines := []string{StatusCommentMarker, fmt.Sprintf("**Merge queue:** %s.", view.Summary), ""}
 	switch {
@@ -38,12 +43,16 @@ func QueuedComment(view EntryView, repository string, queueLabel LabelName) stri
 			link = fmt.Sprintf(" ([CI](%s))", view.CILink)
 		}
 		batch := view.Batch
+		landed := "closed with a link to its commit"
+		if view.Style == MergeLanding {
+			landed = "shown as merged"
+		}
 		lines = append(lines,
 			fmt.Sprintf("Batch %d on [`%s`](https://github.com/%s/tree/%s): %s. Testing commit `%s`%s.",
 				batch.ID, batch.Branch, repository, batch.Branch, Numbers(batch.Entries), batch.Candidate.Short(), link),
 			"",
-			"When the required checks pass on that commit, main fast-forwards to it and this "+
-				"PR is closed with a link to its commit.")
+			fmt.Sprintf("When the required checks pass on that commit, %s fast-forwards to it and this PR is %s.",
+				view.Base, landed))
 	case view.OwnChecksPending:
 		lines = append(lines, "It joins a batch once its own required checks pass on its head.")
 	default:
@@ -71,14 +80,15 @@ func DepartedComment(reason DepartureReason, detail string) string {
 	}, "\n")
 }
 
-// LandedComment is the status comment on an entry that landed.
-func LandedComment(batch *Batch, entry PullRequestNumber, repository string) string {
+// LandedComment is the status comment on an entry that landed squashed: the
+// queue closes the pull request.
+func LandedComment(batch *Batch, entry PullRequestNumber, repository string, base BranchName) string {
 	return strings.Join([]string{
 		StatusCommentMarker,
-		fmt.Sprintf("**Merge queue:** landed on main as https://github.com/%s/commit/%s in batch %d (with %s).",
-			repository, batch.EntryCommits[entry], batch.ID, Numbers(batch.Entries)),
+		fmt.Sprintf("**Merge queue:** landed on %s as https://github.com/%s/commit/%s in batch %d (with %s).",
+			base, repository, batch.EntryCommits[entry], batch.ID, Numbers(batch.Entries)),
 		"",
-		"Closing this pull request: its change is on main as its own commit.",
+		fmt.Sprintf("Closing this pull request: its change is on %s as its own commit.", base),
 	}, "\n")
 }
 

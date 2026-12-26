@@ -27,7 +27,7 @@ func TestAnalyticsSumUpTheWindow(t *testing.T) {
 	t.Parallel()
 	a := domain.Analyze(history(), time.Date(2026, 1, 1, 3, 0, 0, 0, time.UTC), domain.AnalyticsWindow)
 	if a.Landed != 3 || a.Evicted != 1 || a.Withdrawn != 1 || a.Landings != 2 || a.MeanBatchSize != 1.5 ||
-		a.MedianWait != 20*time.Minute || a.P90Wait != 2*time.Hour || a.Flakes["e2e"] != 1 || a.Queued != 1 {
+		a.MedianWait != 20*time.Minute || a.P90Wait != 2*time.Hour || a.Flakes["e2e"] != (domain.FlakeCount{Count: 1, Last: 2}) || a.Queued != 1 {
 		t.Fatalf("analytics = %+v", a)
 	}
 	golden(t, "analytics", a.Markdown())

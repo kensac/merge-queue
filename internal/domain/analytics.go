@@ -58,14 +58,21 @@ type Analytics struct {
 	MeanBatchSize       float64
 	// Evictions counts evictions by reason, Flakes flakes by check.
 	Evictions map[string]int
-	Flakes    map[CheckName]int
+	Flakes    map[CheckName]FlakeCount
 	// Queued and Testing are the queue now.
 	Queued, Testing int
 }
 
+// FlakeCount is how often a check flaked in the window, and on which batch
+// it flaked last.
+type FlakeCount struct {
+	Count int
+	Last  BatchID
+}
+
 // Analyze sums up the state's history in the window before now.
 func Analyze(state *State, now time.Time, window time.Duration) Analytics {
-	a := Analytics{Window: window, Evictions: map[string]int{}, Flakes: map[CheckName]int{},
+	a := Analytics{Window: window, Evictions: map[string]int{}, Flakes: map[CheckName]FlakeCount{},
 		Queued: len(state.Entries), Testing: len(state.Batches)}
 	within := func(at string) bool {
 		when, err := time.Parse(time.RFC3339, at)
@@ -108,31 +115,50 @@ func Analyze(state *State, now time.Time, window time.Duration) Analytics {
 	}
 	for _, flake := range state.Flakes {
 		if within(flake.At) {
-			a.Flakes[flake.Check]++
+			a.Flakes[flake.Check] = FlakeCount{Count: a.Flakes[flake.Check].Count + 1, Last: flake.Batch}
 		}
 	}
 	return a
 }
 
-// Markdown renders the analytics for a job summary or the dashboard.
+// Markdown renders the analytics for a job summary: the summary table and
+// its breakdowns, evictions by reason and flakes by check.
 func (a Analytics) Markdown() string {
+	return fmt.Sprintf("### The last %s\n\n", humanDuration(a.Window)) + a.Summary() + a.EvictionReasons() + a.FlakyChecks()
+}
+
+// Summary is the analytics' summary table.
+func (a Analytics) Summary() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "### The last %s\n\n", humanDuration(a.Window))
-	fmt.Fprintf(&b, "| Queued now | Batches testing | Landed | Evicted | Withdrawn | Landings | Mean batch | Median wait | 90th percentile wait |\n")
+	b.WriteString("| Queued now | Batches testing | Landed | Evicted | Withdrawn | Landings | Mean batch | Median wait | 90th percentile wait |\n")
 	b.WriteString("| --: | --: | --: | --: | --: | --: | --: | --: | --: |\n")
 	fmt.Fprintf(&b, "| %d | %d | %d | %d | %d | %d | %.1f | %s | %s |\n", a.Queued, a.Testing, a.Landed, a.Evicted,
 		a.Withdrawn, a.Landings, a.MeanBatchSize, humanDuration(a.MedianWait), humanDuration(a.P90Wait))
-	if len(a.Evictions) > 0 {
-		b.WriteString("\n| Evicted because | Pull requests |\n| --- | --: |\n")
-		for _, reason := range sortedKeys(a.Evictions) {
-			fmt.Fprintf(&b, "| %s | %d |\n", reason, a.Evictions[reason])
-		}
+	return b.String()
+}
+
+// EvictionReasons is a table of the evictions by reason, "" with none.
+func (a Analytics) EvictionReasons() string {
+	if len(a.Evictions) == 0 {
+		return ""
 	}
-	if len(a.Flakes) > 0 {
-		b.WriteString("\n| Flaky check | Flakes |\n| --- | --: |\n")
-		for _, check := range sortedKeys(a.Flakes) {
-			fmt.Fprintf(&b, "| %s | %d |\n", check, a.Flakes[check])
-		}
+	var b strings.Builder
+	b.WriteString("\n| Evicted because | Pull requests |\n| --- | --: |\n")
+	for _, reason := range sortedKeys(a.Evictions) {
+		fmt.Fprintf(&b, "| %s | %d |\n", reason, a.Evictions[reason])
+	}
+	return b.String()
+}
+
+// FlakyChecks is a table of the flakes by check, "" with none.
+func (a Analytics) FlakyChecks() string {
+	if len(a.Flakes) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n| Flaky check | Flakes |\n| --- | --: |\n")
+	for _, check := range sortedKeys(a.Flakes) {
+		fmt.Fprintf(&b, "| %s | %d |\n", check, a.Flakes[check].Count)
 	}
 	return b.String()
 }
