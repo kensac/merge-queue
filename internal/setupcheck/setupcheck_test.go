@@ -289,17 +289,51 @@ func TestTheREADMEPolicyAllowsEveryEventOfTheExampleWorkflow(t *testing.T) {
 	for _, event := range allowed {
 		events[string(event[1])] = true
 	}
-	inOn := false
-	for _, line := range strings.Split(caller(t), "\n") {
-		switch {
-		case line == "on:":
-			inOn = true
-		case inOn && line != "" && !strings.HasPrefix(line, " "):
-			inOn = false
-		case inOn && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && !strings.HasPrefix(line, "  #"):
-			if event := strings.TrimSuffix(strings.TrimSpace(line), ":"); !events[event] {
-				t.Errorf("the example workflow triggers on %s, which the README's policy does not allow", event)
-			}
+	triggers := exampleTriggers(t)
+	if len(triggers) == 0 {
+		t.Fatal("found no trigger under on: in examples/merge-queue.yml")
+	}
+	for _, event := range triggers {
+		if !events[event] {
+			t.Errorf("the example workflow triggers on %s, which the README's policy does not allow", event)
 		}
 	}
+}
+
+// exampleTriggers is the events the example workflow's on: names, in its
+// inline value (on: push, on: [push, schedule]) or as the entries of its
+// block at the block's own indent, keys or list items.
+func exampleTriggers(t *testing.T) []string {
+	t.Helper()
+	onKey := regexp.MustCompile(`^["']?on["']?\s*:\s*(.*)$`)
+	lines := strings.Split(strings.ReplaceAll(caller(t), "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		match := onKey.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		if inline := strings.TrimSpace(match[1]); inline != "" && !strings.HasPrefix(inline, "#") {
+			return regexp.MustCompile(`[a-z_]+`).FindAllString(inline, -1)
+		}
+		var names []string
+		indent := ""
+		for _, entry := range lines[i+1:] {
+			text := strings.TrimSpace(entry)
+			if text == "" || strings.HasPrefix(text, "#") {
+				continue
+			}
+			if !strings.HasPrefix(entry, " ") {
+				break
+			}
+			if indent == "" {
+				indent = entry[:len(entry)-len(strings.TrimLeft(entry, " "))]
+			}
+			if strings.HasPrefix(entry, indent) && !strings.HasPrefix(entry, indent+" ") {
+				names = append(names, strings.TrimSuffix(strings.Fields(strings.TrimPrefix(text, "- "))[0], ":"))
+			}
+		}
+		return names
+	}
+	t.Fatal("examples/merge-queue.yml has no on: key")
+	return nil
 }

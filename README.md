@@ -344,7 +344,9 @@ To release: on a branch, run `scripts/release-files.sh vX.Y.Z`, which also
 pins the setup in this README and examples/merge-queue.yml to it, commit
 that with the changelog, land it, then tag the landed commit `vX.Y.Z`
 and push the tag. The release workflow builds, checks, attests and publishes;
-a tag with a suffix (`v2.0.0-rc.1`) is a pre-release.
+a tag with a suffix (`v2.0.0-rc.1`) is a pre-release. A pre-release leaves
+the pins on the last release, and the test that checks them skips until the
+next release.
 
 ## Licence
 
