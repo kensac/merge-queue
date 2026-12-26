@@ -69,6 +69,9 @@ type GitHub interface {
 	RetargetPullRequest(ctx context.Context, number domain.PullRequestNumber, base domain.BranchName) error
 	DisableAutoMerge(ctx context.Context, nodeID string) error
 	RerunFailedJobs(ctx context.Context, workflowRun domain.WorkflowRunID) error
+	// WorkflowRunGoing reports whether a workflow run has not completed:
+	// it is still running, or rerunning.
+	WorkflowRunGoing(ctx context.Context, workflowRun domain.WorkflowRunID) (bool, error)
 	CancelOwnChecks(ctx context.Context, entry domain.PullRequestNumber, head domain.CommitSHA) error
 	DispatchWorkflow(ctx context.Context, workflow string, ref domain.BranchName) error
 }

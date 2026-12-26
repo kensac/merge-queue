@@ -106,6 +106,14 @@ func endedOnActions(state domain.CheckState, checks ...onActions) domain.Verdict
 	return verdict
 }
 
+// going marks workflow runs as not completed.
+func (f *fixture) going(workflowRuns ...domain.WorkflowRunID) {
+	f.snapshot.WorkflowRunsGoing = map[domain.WorkflowRunID]bool{}
+	for _, run := range workflowRuns {
+		f.snapshot.WorkflowRunsGoing[run] = true
+	}
+}
+
 // requiring makes the named checks the required ones.
 func (f *fixture) requiring(names ...domain.CheckName) {
 	f.snapshot.Requirements = nil
@@ -522,17 +530,52 @@ var scenarios = map[string]func(f *fixture){
 		f.queued(1, 2)
 		f.batch(&failedOnActions, 1, 2).Retries = 1
 	},
-	"a failed check already retried waits for the retry": func(f *fixture) {
+	"a failed check whose retry is going waits for the retry": func(f *fixture) {
+		f.settings.FailedCheckRetries = 1
+		f.queued(1)
+		batch := f.batch(&failedOnActions, 1)
+		batch.Retries, batch.RetriedChecks, batch.FlakyCandidates = 1, []domain.CheckRunID{41}, []domain.CheckName{"check"}
+		f.going(40)
+	},
+	"a failed check whose retry is going is not retried again": func(f *fixture) {
+		f.settings.FailedCheckRetries = 2
+		f.queued(1)
+		batch := f.batch(&failedOnActions, 1)
+		batch.Retries, batch.RetriedChecks, batch.FlakyCandidates = 1, []domain.CheckRunID{41}, []domain.CheckName{"check"}
+		f.going(40)
+	},
+	"a retry GitHub did not start is asked for again": func(f *fixture) {
+		f.settings.FailedCheckRetries = 2
+		f.queued(1)
+		batch := f.batch(&failedOnActions, 1)
+		batch.Retries, batch.RetriedChecks, batch.FlakyCandidates = 1, []domain.CheckRunID{41}, []domain.CheckName{"check"}
+	},
+	"a retry GitHub did not start, past the retries, lets the failure stand": func(f *fixture) {
 		f.settings.FailedCheckRetries = 1
 		f.queued(1)
 		batch := f.batch(&failedOnActions, 1)
 		batch.Retries, batch.RetriedChecks, batch.FlakyCandidates = 1, []domain.CheckRunID{41}, []domain.CheckName{"check"}
 	},
-	"a failed check already retried is not retried again": func(f *fixture) {
-		f.settings.FailedCheckRetries = 2
+	"a failed check waits for its workflow run to complete to be retried": func(f *fixture) {
+		f.settings.FailedCheckRetries = 1
+		f.queued(1)
+		f.batch(&failedOnActions, 1)
+		f.going(40)
+	},
+	"a failure past its retries stands while its workflow run is going": func(f *fixture) {
+		f.settings.FailedCheckRetries = 1
 		f.queued(1)
 		batch := f.batch(&failedOnActions, 1)
-		batch.Retries, batch.RetriedChecks, batch.FlakyCandidates = 1, []domain.CheckRunID{41}, []domain.CheckName{"check"}
+		batch.Retries, batch.RetriedChecks, batch.FlakyCandidates = 1, []domain.CheckRunID{31}, []domain.CheckName{"check"}
+		f.going(40)
+	},
+	"failed checks in several workflow runs wait for all of them to be retried at once": func(f *fixture) {
+		f.settings.FailedCheckRetries = 1
+		f.requiring("lint", "test")
+		f.queued(1)
+		verdict := endedOnActions(domain.CheckFailed, onActions{"lint", 40, 41}, onActions{"test", 42, 43})
+		f.batch(&verdict, 1)
+		f.going(42)
 	},
 	"a check failing again after its retry is retried with the retries left": func(f *fixture) {
 		f.settings.FailedCheckRetries = 2
@@ -854,6 +897,21 @@ var scenarios = map[string]func(f *fixture){
 		verdict := endedOnActions(domain.CheckCancelled, onActions{"lint", 40, 41}, onActions{"test", 40, 42})
 		batch := f.batch(&verdict, 1)
 		batch.RerunChecks, batch.Reruns = []domain.CheckRunID{41, 42}, 1
+		f.going(40)
+	},
+	"cancelled checks whose rerun GitHub did not start are rerun again": func(f *fixture) {
+		f.requiring("lint", "test")
+		f.queued(1)
+		verdict := endedOnActions(domain.CheckCancelled, onActions{"lint", 40, 41}, onActions{"test", 40, 42})
+		batch := f.batch(&verdict, 1)
+		batch.RerunChecks, batch.Reruns = []domain.CheckRunID{41, 42}, 1
+	},
+	"a cancelled check waits for its workflow run to complete to be rerun": func(f *fixture) {
+		f.requiring("lint", "test")
+		f.queued(1)
+		verdict := endedOnActions(domain.CheckCancelled, onActions{"lint", 40, 41}, onActions{"test", 40, 42})
+		f.batch(&verdict, 1)
+		f.going(40)
 	},
 	"a batch cancelled again after a rerun starts its next attempt": func(f *fixture) {
 		f.requiring("a", "b", "c")

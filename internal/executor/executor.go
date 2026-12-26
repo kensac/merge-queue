@@ -166,6 +166,9 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 			return nil, err
 		}
 	}
+	if snapshot.WorkflowRunsGoing, err = e.workflowRunsGoing(ctx, state, snapshot); err != nil {
+		return nil, err
+	}
 	snapshot.LandedBatches = map[domain.BatchID]bool{}
 	if len(state.Batches) > 0 && snapshot.BaseHead != state.Batches[0].BatchBase {
 		// A landing through a later batch lands every batch before it.
@@ -183,6 +186,40 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		}
 	}
 	return snapshot, nil
+}
+
+// workflowRunsGoing reads which of the batches' workflow runs to rerun have
+// not completed, at once: a batch that failed or was cancelled is rerun
+// only once they have.
+func (e *Executor) workflowRunsGoing(ctx context.Context, state *domain.State,
+	snapshot *domain.Snapshot,
+) (map[domain.WorkflowRunID]bool, error) {
+	var runs []domain.WorkflowRunID
+	for _, batch := range state.Batches {
+		for _, run := range snapshot.BatchVerdicts[batch.ID].WorkflowRunsToRerun() {
+			if !slices.Contains(runs, run) {
+				runs = append(runs, run)
+			}
+		}
+	}
+	going := make([]bool, len(runs))
+	var reads reads
+	for i, run := range runs {
+		reads.do(func() (err error) {
+			going[i], err = e.GitHub.WorkflowRunGoing(ctx, run)
+			return err
+		})
+	}
+	if err := reads.wait(); err != nil {
+		return nil, err
+	}
+	result := map[domain.WorkflowRunID]bool{}
+	for i, run := range runs {
+		if going[i] {
+			result[run] = true
+		}
+	}
+	return result, nil
 }
 
 // reads runs a snapshot's independent reads at once and keeps the first

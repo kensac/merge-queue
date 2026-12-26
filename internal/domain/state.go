@@ -56,13 +56,16 @@ type Batch struct {
 	// RerunChecks are the cancelled check runs the queue asked to rerun,
 	// and Reruns the attempts it started for them (at most
 	// MaxRerunsPerBatch): one each time it found cancelled check runs it
-	// had not rerun, however many workflow runs that reran. A check run is
-	// rerun once: seen again before its rerun shows on GitHub, it waits.
+	// had not rerun, however many workflow runs that reran. A check run
+	// seen again while its workflow run is going waits for its rerun's
+	// checks; seen again once that run completed, GitHub did not start the
+	// rerun, and a new attempt reruns it again.
 	RerunChecks []CheckRunID `json:"reruns,omitempty"`
 	Reruns      int          `json:"rerun_attempts,omitempty"`
 	// RetriedChecks are the failed check runs rerun in case they are flaky
 	// ([checks] retries), and Retries the attempts started for them, which
-	// the retries bound. As with RerunChecks, a check run is retried once.
+	// the retries bound. A check run seen again is treated as with
+	// RerunChecks.
 	RetriedChecks []CheckRunID `json:"retried,omitempty"`
 	Retries       int          `json:"retries,omitempty"`
 	// FlakyCandidates are the names of the checks retried: if the batch

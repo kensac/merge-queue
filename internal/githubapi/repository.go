@@ -920,9 +920,11 @@ func (r *Repository) DisableAutoMerge(ctx context.Context, nodeID string) error 
 		map[string]any{"id": nodeID}, nil)
 }
 
-// RerunFailedJobs implements the port. GitHub refuses a workflow run already
-// rerunning or too old to rerun; the next reconcile sees its checks either
-// way, so a refusal is logged, not returned.
+// RerunFailedJobs implements the port. GitHub refuses a workflow run that
+// has not completed, one too old to rerun, or a token that may not rerun
+// it. A refusal is logged, not returned: the next reconcile sees the run
+// completed with its failed checks unchanged, and asks again while the
+// batch has attempts left.
 func (r *Repository) RerunFailedJobs(ctx context.Context, workflowRun domain.WorkflowRunID) error {
 	err := r.Client.Post(ctx, r.path(fmt.Sprintf("/actions/runs/%d/rerun-failed-jobs", workflowRun)), map[string]any{}, nil)
 	if StatusOf(err) == 403 {
@@ -930,6 +932,22 @@ func (r *Repository) RerunFailedJobs(ctx context.Context, workflowRun domain.Wor
 		return nil
 	}
 	return err
+}
+
+// WorkflowRunGoing implements the port. A workflow run GitHub no longer
+// has is not going.
+func (r *Repository) WorkflowRunGoing(ctx context.Context, workflowRun domain.WorkflowRunID) (bool, error) {
+	var run struct {
+		Status string `json:"status"`
+	}
+	err := r.Client.Get(ctx, r.path(fmt.Sprintf("/actions/runs/%d", workflowRun)), &run)
+	switch {
+	case StatusOf(err) == 404:
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("reading workflow run %d: %w", workflowRun, err)
+	}
+	return run.Status != "completed", nil
 }
 
 // CancelOwnChecks implements the port: it cancels the pull request's

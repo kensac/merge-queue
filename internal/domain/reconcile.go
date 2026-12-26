@@ -490,41 +490,45 @@ func (r *Reconciliation) bisect(batch *Batch, verdict Verdict) {
 // cancelled: a cancelled check judged nothing, and nothing else would rerun
 // it, so the batch would wait for ever. A check the queue cannot rerun (not
 // from Actions), or a batch past MaxRerunsPerBatch, is abandoned instead,
-// and its entries batched again. Cancelled checks it already reran wait for
-// their rerun: GitHub shows the new attempt's checks a little after it
-// accepts the rerun.
+// and its entries batched again. A cancelled check whose workflow run is
+// still going waits for it to complete, as GitHub refuses to rerun it
+// before; one whose rerun GitHub accepted waits for that rerun's checks.
 func (r *Reconciliation) rerunCancelled(batch *Batch, verdict Verdict) {
-	rerun, fromActions := rerunOf(verdict, verdict.Cancelled, batch.RerunChecks)
+	rerun, fromActions := r.rerunOf(verdict, verdict.Cancelled, batch.RerunChecks)
 	switch {
-	case !fromActions || len(rerun.checks) > 0 && batch.Reruns >= MaxRerunsPerBatch:
+	case !fromActions || rerun.wanted() && batch.Reruns >= MaxRerunsPerBatch:
 		r.abandonFrom(slices.Index(r.state.Batches, batch),
 			fmt.Sprintf("batch %d: %s was cancelled", batch.ID, joinNames(verdict.Cancelled)))
 		return
-	case len(rerun.checks) == 0:
+	case !rerun.ready():
 		return
 	}
 	batch.Reruns++
-	batch.RerunChecks = append(batch.RerunChecks, rerun.checkRuns...)
+	batch.RerunChecks = appendNew(batch.RerunChecks, rerun.checkRuns...)
 	r.startAttempt(batch, rerun, false)
 }
 
 // retryFailed reruns a failed batch's failed checks, in case they are
 // flaky, while it has [checks] retries left and they ran on Actions. It
-// reports whether the batch is being retried: by a retry it starts now, or
-// by one it started before whose checks GitHub has not shown yet, which
-// costs no retry. If not, the failure stands.
+// reports whether the batch is being retried: by a retry it starts now, by
+// one GitHub accepted before whose checks it has not shown yet, which
+// costs no retry, or by one that waits for a failed check's workflow run to
+// complete, as GitHub refuses to rerun it before. If not, the failure
+// stands.
 func (r *Reconciliation) retryFailed(batch *Batch, verdict Verdict) bool {
-	rerun, fromActions := rerunOf(verdict, verdict.Failed, batch.RetriedChecks)
+	rerun, fromActions := r.rerunOf(verdict, verdict.Failed, batch.RetriedChecks)
 	switch {
 	case !fromActions:
 		return false
-	case len(rerun.checks) == 0:
+	case !rerun.wanted():
 		return true
 	case batch.Retries >= r.settings.FailedCheckRetries:
 		return false
+	case !rerun.ready():
+		return true
 	}
 	batch.Retries++
-	batch.RetriedChecks = append(batch.RetriedChecks, rerun.checkRuns...)
+	batch.RetriedChecks = appendNew(batch.RetriedChecks, rerun.checkRuns...)
 	for _, name := range rerun.checks {
 		if !slices.Contains(batch.FlakyCandidates, name) {
 			batch.FlakyCandidates = append(batch.FlakyCandidates, name)
@@ -535,18 +539,33 @@ func (r *Reconciliation) retryFailed(batch *Batch, verdict Verdict) bool {
 }
 
 // rerun is what a new attempt of a batch reruns: the checks, their newest
-// check runs, and the workflow runs those are jobs of, each once.
+// check runs, and the workflow runs those are jobs of, each once. going is
+// set when a check it needs, not rerun yet, is a job of a workflow run that
+// has not completed, which GitHub refuses to rerun: the attempt waits for
+// it.
 type rerun struct {
 	checks       []CheckName
 	checkRuns    []CheckRunID
 	workflowRuns []WorkflowRunID
+	going        bool
 }
 
-// rerunOf is the rerun of the named checks of a verdict, leaving out those
-// whose newest check run is among the ones already rerun: a rerun of them
-// was asked for, and its checks have not reported. fromActions is false
-// when one of them did not run on Actions, so the queue cannot rerun it.
-func rerunOf(verdict Verdict, names []CheckName, alreadyRerun []CheckRunID) (rerun, bool) {
+// wanted reports whether a new attempt is needed, now or once the workflow
+// runs going complete.
+func (r rerun) wanted() bool { return len(r.checks) > 0 || r.going }
+
+// ready reports whether the attempt can start now.
+func (r rerun) ready() bool { return len(r.checks) > 0 && !r.going }
+
+// rerunOf is the rerun of the named checks of a verdict. A check whose
+// workflow run is going is left out: if its check run is among the ones
+// already rerun, that is the rerun GitHub accepted, whose checks it has
+// not shown yet; if not, the run has not completed, and the rerun waits
+// for it. A check run already rerun whose workflow run completed is rerun
+// again: GitHub refused the rerun, or never started it. fromActions is
+// false when one of the checks did not run on Actions, so the queue cannot
+// rerun it.
+func (r *Reconciliation) rerunOf(verdict Verdict, names []CheckName, alreadyRerun []CheckRunID) (rerun, bool) {
 	var out rerun
 	for _, name := range names {
 		check := verdict.Newest[name]
@@ -554,7 +573,8 @@ func rerunOf(verdict Verdict, names []CheckName, alreadyRerun []CheckRunID) (rer
 		if workflowRun == 0 {
 			return rerun{}, false
 		}
-		if slices.Contains(alreadyRerun, check.CheckRun) {
+		if r.snapshot.WorkflowRunsGoing[workflowRun] {
+			out.going = out.going || !slices.Contains(alreadyRerun, check.CheckRun)
 			continue
 		}
 		out.checks = append(out.checks, name)
@@ -564,6 +584,16 @@ func rerunOf(verdict Verdict, names []CheckName, alreadyRerun []CheckRunID) (rer
 		}
 	}
 	return out, true
+}
+
+// appendNew appends the check runs not already in checkRuns.
+func appendNew(checkRuns []CheckRunID, more ...CheckRunID) []CheckRunID {
+	for _, checkRun := range more {
+		if !slices.Contains(checkRuns, checkRun) {
+			checkRuns = append(checkRuns, checkRun)
+		}
+	}
+	return checkRuns
 }
 
 // startAttempt records the batch's new attempt, already counted, and reruns

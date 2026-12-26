@@ -675,6 +675,36 @@ func TestARetryWhoseChecksShowLateIsWaitedOn(t *testing.T) {
 	}
 }
 
+// A required check can fail while other jobs of its workflow run are still
+// running, and GitHub refuses to rerun the workflow run until it completes.
+// The retry waits for it, rather than asking for a rerun GitHub refuses and
+// then waiting on a rerun that never started.
+func TestARetryWaitsForTheFailedChecksWorkflowRun(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[checks]\nretries = 1\nretries_reason = \"CI has flaky browser tests\"\n")
+	w.openPullRequest(1, map[string]string{"a.txt": Flaky + "\n"}, label)
+	w.reconcileOK()
+	w.ci()
+	head := string(w.batch(0).Candidate)
+	w.gh.SetJob(head, "slow", "pending", w.gh.Checks[head][0].WorkflowRun)
+	w.reconcileOK()
+	w.reconcileOK()
+	if len(w.gh.Reruns) != 0 || len(w.gh.RefusedReruns) != 0 || w.state().Entries[1] == nil {
+		t.Fatalf("reruns = %v, refused = %v, state = %+v: the retry did not wait for the workflow run",
+			w.gh.Reruns, w.gh.RefusedReruns, w.state())
+	}
+	w.gh.Complete(head, "slow", "success")
+	w.reconcileOK()
+	if len(w.gh.Reruns) != 1 {
+		t.Fatalf("reruns = %v once the workflow run completed", w.gh.Reruns)
+	}
+	w.ci()
+	w.settle(3)
+	if landed := w.landed(); !slices.Equal(landed, []int{1}) || len(w.gh.Reruns) != 1 || len(w.gh.RefusedReruns) != 0 {
+		t.Fatalf("landed %v after reruns %v, refused %v", landed, w.gh.Reruns, w.gh.RefusedReruns)
+	}
+}
+
 // A batch behind the first that passes holds the first's changes, so with
 // optimistic landing the queue lands both at once, without waiting for the
 // first; with a pending-failure depth, a first batch that failed lands the

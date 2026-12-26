@@ -31,6 +31,12 @@ top and become the release's notes.
   before GitHub showed its checks, saw the old failure again: it retried
   once more, or with no retries left evicted or bisected the batch while
   its retry was running. It now waits for the retry.
+- A failed or cancelled check is rerun only once its workflow run has
+  completed. A required check can fail while other jobs of its workflow
+  run are still running, and GitHub refuses to rerun the run until they
+  finish; the queue used to ask at once and spend an attempt on the
+  refusal. A rerun GitHub refused, for that or for want of
+  `actions: write`, is asked for again while the batch has attempts left.
 - Cancelled checks count one rerun per attempt, not one per workflow run:
   a cancellation across four workflows abandoned the batch at once, and
   one across three left it no further reruns. A batch's attempt number
