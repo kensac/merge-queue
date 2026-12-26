@@ -1,8 +1,8 @@
 {
   "batches": [],
-  "dashboard_digest": "08d23b8044059a0f",
-  "dashboard_times_digest": "ca5e4a2e10b199e6",
-  "dashboard_written_at": "2026-12-26T07:13:54+00:00",
+  "dashboard_digest": "38b56fb539d257d3",
+  "dashboard_times_digest": "77fdd0f536c39bd6",
+  "dashboard_written_at": "2026-12-26T07:16:09+00:00",
   "entries": {
     "75": {
       "batch_limit": null,
@@ -213,6 +213,15 @@
       "queued_at": "2026-12-26T07:13:54+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Match labels without regard to case, stop a lane command's children at its timeout, and check second-stage and dashboard wiring"
+    },
+    {
+      "at": "2026-12-26T07:16:09+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 79,
+      "queued_at": "2026-12-26T07:16:09+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Keep a stack in order past a held lane, delete a stack's branches after it lands together, and judge links from the newest checks"
     }
   ],
   "landed": [
@@ -249,6 +258,6 @@
       "pr": 76
     }
   ],
-  "next_batch": 34,
+  "next_batch": 35,
   "version": 1
 }
