@@ -137,7 +137,7 @@ workflow of yours to run. This queue is for the repositories that cannot.
    repository secret and set the variable on the action's step:
 
    ```yaml
-   - uses: kensac/merge-queue@<sha> # v2.0.1
+   - uses: kensac/merge-queue@<sha> # v2.2.0
      env:
        MERGE_QUEUE_SLACK_URL: ${{ secrets.MERGE_QUEUE_SLACK_URL }}
    ```
@@ -160,15 +160,16 @@ wiring fails before it lands:
 
 ```
 GITHUB_WORKFLOW_REF=owner/repo/.github/workflows/merge-queue.yml@ci \
-  go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.0.1 check-setup
+  go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.2.0 check-setup
 ```
 
-The module path ends in `/v2`, as Go requires of a module at a v2 version:
-`@v2.0.1`, or `@<sha>` of any later commit, resolves with it. v2.0.0 cannot
-be installed with `go`; use v2.0.1 or later.
+Run it at the release your `uses:` line pins (`@vX.Y.Z`, or `@<sha>` of that
+commit), so it reads your configuration as the action does. The module path
+ends in `/v2`, as Go requires of a module at a v2 version. v2.0.0 cannot be
+installed with `go`; use v2.0.1 or later.
 
 Pin the action by commit, as for any action:
-`uses: kensac/merge-queue@<sha> # v2.0.1`.
+`uses: kensac/merge-queue@<sha> # v2.2.0`.
 
 ### How the action gets its binary
 
@@ -193,12 +194,13 @@ attestation: `gh attestation verify merge-queue_linux_amd64 --repo kensac/merge-
 
 | input | default | |
 |---|---|---|
-| `mode` | `reconcile` | `reconcile` runs the queue; `command` applies the /queue command of an issue_comment event, then dispatches the calling workflow if a label changed |
+| `mode` | `reconcile` | `reconcile` runs the queue, in a job in the queue's concurrency group; `command` applies the /queue command of an issue_comment event, or the boxes ticked on the dashboard issue in an issues event, in a job outside that group, then dispatches `reconcile-workflow` if that changed something |
 | `github-token` | `github.token` | pushes batches and fast-forwards the base |
 | `pull-request-token` | empty | opens batch pull requests only |
 | `config` | `.github/merge-queue.toml` | relative to the checkout |
 | `watch-minutes` | `0` | keep reconciling while a batch is in flight, up to this long, then hand over to a fresh run by dispatch |
 | `dry-run` | `false` | log every write instead of making it |
+| `reconcile-workflow` | empty | with `mode: command`, the workflow file to dispatch for a reconcile; empty is the calling workflow, which is right when one workflow both reconciles and applies commands |
 
 ## Without branch protection
 
@@ -270,14 +272,16 @@ gh api -X POST repos/OWNER/REPO/actions/policies --input - <<'JSON'
   "enforcement": "active",
   "conditions": {"workflow_path": {"include": [".github/workflows/merge-queue.yml"], "exclude": []}},
   "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events":
-    ["pull_request_target", "issue_comment", "workflow_run", "schedule", "workflow_dispatch"]}}]
+    ["pull_request_target", "issue_comment", "issues", "workflow_run", "schedule", "workflow_dispatch"]}}]
 }
 JSON
 ```
 
-`allowed_events` is an allowlist: name every event the workflow uses. Without
-the policy the queue still works, from the schedule and CI completions, a
-few minutes later.
+`allowed_events` is an allowlist: name every event the workflow uses. Leave
+out `issues` and the dashboard's boxes do nothing, unless a workflow of its
+own applies them (see the Dashboard in [What else it does](#what-else-it-does)).
+Without the policy the queue still works, from the schedule and CI
+completions, a few minutes later.
 
 **A run fails with "the pull-request-token was refused".** The token that
 opens batch pull requests was revoked, has expired, or cannot open pull
@@ -336,10 +340,13 @@ go test -short ./...               # skips the two sweeps of the queue's logic
 scripts/release-files.sh --check   # release/ matches what this source builds
 ```
 
-To release: on a branch, run `scripts/release-files.sh vX.Y.Z`, commit
-`release/` with the changelog, land it, then tag the landed commit `vX.Y.Z`
+To release: on a branch, run `scripts/release-files.sh vX.Y.Z`, which also
+pins the setup in this README and examples/merge-queue.yml to it, commit
+that with the changelog, land it, then tag the landed commit `vX.Y.Z`
 and push the tag. The release workflow builds, checks, attests and publishes;
-a tag with a suffix (`v2.0.0-rc.1`) is a pre-release.
+a tag with a suffix (`v2.0.0-rc.1`) is a pre-release. A pre-release leaves
+the pins on the last release, and the test that checks them skips until the
+next release.
 
 ## Licence
 

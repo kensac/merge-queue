@@ -5,9 +5,6 @@ one word used for it everywhere (code, logs, status comments, configuration
 and README). If a word here and a word in the code disagree, the code is
 wrong.
 
-Concepts marked *(planned)* are designed here so the model has room for them,
-and are built in later releases.
-
 ## The model at a glance
 
 ```mermaid
@@ -39,11 +36,6 @@ branch**.
 
 **Queue.** Everything the queue holds for one base branch: its entries and
 its batches. There is one queue per configuration.
-
-**Lane** *(planned)*. An independent line of batches within the queue,
-chosen by the paths a pull request changes or a label. Batches in different
-lanes are built and tested in parallel. Every entry is in exactly one lane;
-without configured lanes, that is the `default` lane.
 
 ### What is queued
 

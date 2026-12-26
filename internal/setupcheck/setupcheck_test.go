@@ -3,6 +3,7 @@ package setupcheck_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -233,4 +234,106 @@ func TestAnIssuesTriggerIsReadFromTheOnBlockOnly(t *testing.T) {
 			t.Errorf("%q: acts = %v, want %v", text, got, acts)
 		}
 	}
+}
+
+// releasePin is a release the documented setup names: the comment on a
+// pinned `uses:` line, or the version check-setup is run at.
+var releasePin = regexp.MustCompile("kensac/merge-queue@\\S+ # (v[^\\s`]+)|cmd/merge-queue@(v[^\\s`]+)")
+
+// A user copies the documented setup as it stands, so it must name the
+// release the docs describe: an older one may lack, or reject, what they
+// configure.
+func TestTheDocumentedSetupPinsTheCurrentRelease(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(filepath.Join(root(), "release", "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := strings.TrimSpace(string(data))
+	if strings.Contains(release, "-") {
+		t.Skipf("%s is a pre-release; the docs pin the last release", release)
+	}
+	pins := 0
+	for _, name := range []string{"README.md", filepath.Join("examples", "merge-queue.yml")} {
+		text, err := os.ReadFile(filepath.Join(root(), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range releasePin.FindAllStringSubmatch(string(text), -1) {
+			pins++
+			if pin := match[1] + match[2]; pin != release {
+				t.Errorf("%s names %s in %q, not the current release %s (scripts/release-files.sh %s rewrites it)",
+					name, pin, match[0], release, release)
+			}
+		}
+	}
+	if pins == 0 {
+		t.Fatal("found no release pin in README.md or examples/merge-queue.yml")
+	}
+}
+
+// The README's Actions policy is an allowlist, so an event of the example
+// workflow it leaves out is blocked once a user applies it.
+func TestTheREADMEPolicyAllowsEveryEventOfTheExampleWorkflow(t *testing.T) {
+	t.Parallel()
+	readme, err := os.ReadFile(filepath.Join(root(), "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := regexp.MustCompile(`"allowed_events":\s*\[([^\]]*)\]`).FindSubmatch(readme)
+	if list == nil {
+		t.Fatal("README.md has no allowed_events list")
+	}
+	allowed := regexp.MustCompile(`"([a-z_]+)"`).FindAllSubmatch(list[1], -1)
+	events := map[string]bool{}
+	for _, event := range allowed {
+		events[string(event[1])] = true
+	}
+	triggers := exampleTriggers(t)
+	if len(triggers) == 0 {
+		t.Fatal("found no trigger under on: in examples/merge-queue.yml")
+	}
+	for _, event := range triggers {
+		if !events[event] {
+			t.Errorf("the example workflow triggers on %s, which the README's policy does not allow", event)
+		}
+	}
+}
+
+// exampleTriggers is the events the example workflow's on: names, in its
+// inline value (on: push, on: [push, schedule]) or as the entries of its
+// block at the block's own indent, keys or list items.
+func exampleTriggers(t *testing.T) []string {
+	t.Helper()
+	onKey := regexp.MustCompile(`^["']?on["']?\s*:\s*(.*)$`)
+	lines := strings.Split(strings.ReplaceAll(caller(t), "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		match := onKey.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		if inline := strings.TrimSpace(match[1]); inline != "" && !strings.HasPrefix(inline, "#") {
+			return regexp.MustCompile(`[a-z_]+`).FindAllString(inline, -1)
+		}
+		var names []string
+		indent := ""
+		for _, entry := range lines[i+1:] {
+			text := strings.TrimSpace(entry)
+			if text == "" || strings.HasPrefix(text, "#") {
+				continue
+			}
+			if !strings.HasPrefix(entry, " ") {
+				break
+			}
+			if indent == "" {
+				indent = entry[:len(entry)-len(strings.TrimLeft(entry, " "))]
+			}
+			if strings.HasPrefix(entry, indent) && !strings.HasPrefix(entry, indent+" ") {
+				names = append(names, strings.TrimSuffix(strings.Fields(strings.TrimPrefix(text, "- "))[0], ":"))
+			}
+		}
+		return names
+	}
+	t.Fatal("examples/merge-queue.yml has no on: key")
+	return nil
 }
