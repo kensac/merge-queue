@@ -174,6 +174,10 @@ takes, unless `[capacity] concurrent_batches` sets it.
 
 Either way an entry that conflicts, changes workflows without a token that
 may push them, or adds nothing is left out of the batch and evicted.
+An entry stacked on one left out is withdrawn with it; if its own change
+applied all the same, the build forms no batch, since its candidate commit
+would hold a change that is no entry's, and the entries still queued are
+built again without it.
 
 **Attempt.** One CI run of a batch's candidate commit. A rerun of the batch's
 workflow runs is a new attempt of the same batch; a rebuilt batch is a new

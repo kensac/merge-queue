@@ -841,18 +841,28 @@ func (r *Reconciliation) RecordBatchBuilt(outcome BuildOutcome) {
 			r.removeEntry(number, leftOut.Reason, leftOut.Detail)
 		}
 	}
+	if len(outcome.Applied) == 0 {
+		return
+	}
+	// An entry stacked on one left out departed with it, yet its own change
+	// may have applied without the one below. The candidate then holds a
+	// change no entry of the batch stands for, and landing it would land a
+	// pull request the queue withdrew: the build forms no batch, and the
+	// entries still queued are built again without it.
+	if departed := slices.DeleteFunc(slices.Clone(outcome.Applied), func(number PullRequestNumber) bool {
+		return r.state.Entries[number] != nil
+	}); len(departed) > 0 {
+		r.deleteBranch(build.Branch, fmt.Sprintf("batch %d was built with %s, which left the queue with the one it is stacked on",
+			build.Batch, Numbers(departed)))
+		return
+	}
 	batch := &Batch{
 		ID: build.Batch, Branch: build.Branch, BatchBase: build.BatchBase, Candidate: outcome.Candidate,
-		EntryCommits: map[PullRequestNumber]CommitSHA{}, CreatedAt: r.snapshot.Now, Why: r.buildingWhy,
+		Entries: slices.Clone(outcome.Applied), EntryCommits: map[PullRequestNumber]CommitSHA{}, CreatedAt: r.snapshot.Now,
+		Why: r.buildingWhy,
 	}
-	for _, number := range outcome.Applied {
-		if r.state.Entries[number] != nil {
-			batch.Entries = append(batch.Entries, number)
-			batch.EntryCommits[number] = outcome.EntryCommits[number]
-		}
-	}
-	if len(batch.Entries) == 0 {
-		return
+	for _, number := range batch.Entries {
+		batch.EntryCommits[number] = outcome.EntryCommits[number]
 	}
 	r.state.Batches = append(r.state.Batches, batch)
 	r.record(BatchFormed{Batch: batch})
