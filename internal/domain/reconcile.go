@@ -62,9 +62,10 @@ type Reconciliation struct {
 	events    []Event
 	// baseHead is the base head as this reconcile leaves it.
 	baseHead CommitSHA
-	// departed are entries that left this reconcile: their labels are only
-	// removed when the actions run, so they must not be queued again from
-	// those same labels.
+	// departed are entries that left this reconcile, withdrawn, evicted or
+	// landed by the reconcile before: their labels are only removed when
+	// the actions run, so they must not be queued again from those same
+	// labels.
 	departed map[PullRequestNumber]bool
 	// deleted are the branches this reconcile deletes.
 	deleted map[BranchName]bool
@@ -134,7 +135,9 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (
 	if pullRequest.Draft {
 		return WithdrawnDraft, ""
 	}
-	if pullRequest.BaseBranch != r.settings.Base {
+	// One this reconcile retargets at the base (what it was stacked on
+	// landed) targets the base once the plan is applied.
+	if pullRequest.BaseBranch != r.settings.Base && !r.retargeted[pullRequest.Number] {
 		// A pull request stacked on a queued or landed entry is queued
 		// behind it.
 		parent, head := r.stackedOnHead(pullRequest)
@@ -158,6 +161,7 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (
 // say: withdraws or evicts the ones that changed, and queues newly labelled
 // pull requests.
 func (r *Reconciliation) AdmitAndWithdraw() {
+	r.completeLandingsMade()
 	labels := r.settings.QueueLabels()
 	for _, number := range r.state.QueuedEntries() {
 		entry := r.state.Entries[number]
@@ -204,6 +208,27 @@ func (r *Reconciliation) AdmitAndWithdraw() {
 		}
 		r.admitStacked(r.state.Entries[number], pullRequest)
 		r.record(EntryQueued{Entry: number})
+	}
+}
+
+// completeLandingsMade completes the landings a reconcile made and then
+// stopped before writing the state: the base holds their candidate commits.
+//
+// Before anything is withdrawn, because that reconcile may have got as far
+// as taking the queue label off a landed pull request or closing it (and
+// GitHub marks one landed by merge as merged the moment the base moves). An
+// entry that landed is told so and closed, whatever its pull request says
+// now; read as an entry that lost its label, it would be told it was
+// removed and left open, and the entries stacked on it withdrawn with it.
+func (r *Reconciliation) completeLandingsMade() {
+	for len(r.state.Batches) > 0 && r.snapshot.LandedBatches[r.state.Batches[0].ID] {
+		landed := r.state.Batches[0]
+		r.completeLanding(landed)
+		// Its pull requests may still be open and labelled, until the
+		// actions run: they are not to be queued again.
+		for _, number := range landed.Entries {
+			r.departed[number] = true
+		}
 	}
 }
 
@@ -288,11 +313,6 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 	}
 	for !r.advanced && len(r.state.Batches) > 0 {
 		first := r.state.Batches[0]
-		if r.snapshot.LandedBatches[first.ID] {
-			// A reconcile that landed it stopped before writing the state.
-			r.completeLanding(first)
-			continue
-		}
 		if first.BatchBase != r.baseHead {
 			r.abandonFrom(0, fmt.Sprintf("%s moved to %s outside the queue", r.settings.Base, r.baseHead.Short()))
 			break
