@@ -154,7 +154,11 @@ none is in no lane; one in several is in the lane of that set. A batch only
 holds one lane's entries, so a failure bisects only that lane's pull
 requests and a waiting lane (`[batching] wait`) does not hold another. The
 base still only fast-forwards, so batches of different lanes still chain:
-lanes keep failures apart, they do not land out of order.
+lanes keep failures apart, they do not land out of order. The files are those
+GitHub lists for the pull request. Once the one below in its stack lands as a
+squash, that list has the landed one's files too, until the pull request is
+rebased: it may then be in more lanes than its own change is, or be tested
+alone for a path it does not change.
 
 **Capacity.** How many batches may be testing at once. Measured each
 reconcile from `[capacity] runner_concurrency` and the jobs one batch's CI

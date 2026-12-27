@@ -39,6 +39,9 @@ type world struct {
 	assumeLabelled map[domain.PullRequestNumber]bool
 	// notifier is the executor's [notify], when a test sets one.
 	notifier executor.Notifier
+	// filesAtFormation are the changed files of each batch's entries as the
+	// reconcile that formed it read them (noteFilesOfNewBatches).
+	filesAtFormation map[domain.BatchID]map[domain.PullRequestNumber][]string
 	// dispatched: the last tick of the dashboard dispatched a reconcile.
 	dispatched bool
 }
@@ -71,7 +74,8 @@ func newWorld(t *testing.T, toml string) *world {
 		gh.Protection = append(gh.Protection, string(name))
 	}
 	return &world{t: t, remote: remote, gh: gh, config: c, toml: checks + toml,
-		clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+		filesAtFormation: map[domain.BatchID]map[domain.PullRequestNumber][]string{},
+		clock:            time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 }
 
 // pullRequest opens pull request number on the base with files, its own checks
@@ -152,6 +156,7 @@ func (w *world) reconcile() bool {
 	var out bytes.Buffer
 	failed := w.executor(false).ReconcileAndReport(context.Background(), &out, nil)
 	w.output = out.String()
+	w.noteFilesOfNewBatches()
 	return failed
 }
 
@@ -414,7 +419,7 @@ func commandOutput(dir string, args ...string) (string, error) {
 func (w *world) isolatedEntriesAreAlone() {
 	w.t.Helper()
 	state := w.state()
-	isolated := func(number domain.PullRequestNumber) bool {
+	isolated := func(batch domain.BatchID, number domain.PullRequestNumber) bool {
 		pullRequest := w.gh.PullRequests[int(number)]
 		if pullRequest == nil {
 			return false
@@ -425,7 +430,7 @@ func (w *world) isolatedEntriesAreAlone() {
 		if len(w.config.IsolatePaths) == 0 {
 			return false
 		}
-		for _, file := range w.changedFiles(state, number) {
+		for _, file := range w.filesAtFormation[batch][number] {
 			for _, pattern := range w.config.IsolatePaths {
 				if domain.MatchPathGlob(pattern, file) {
 					return true
@@ -435,7 +440,9 @@ func (w *world) isolatedEntriesAreAlone() {
 		return false
 	}
 	for _, batch := range state.Batches {
-		if len(batch.Entries) > 1 && slices.ContainsFunc(batch.Entries, isolated) {
+		if len(batch.Entries) > 1 && slices.ContainsFunc(batch.Entries, func(number domain.PullRequestNumber) bool {
+			return isolated(batch.ID, number)
+		}) {
 			w.t.Fatalf("batch %d holds an entry to isolate with others: %v", batch.ID, batch.Entries)
 		}
 	}
@@ -500,20 +507,21 @@ func (w *world) stacksLandedInOrder(landed []int, stackedOn map[int]int) {
 	}
 }
 
-// changedFiles are a pull request's changed files as the queue read them:
-// against its base branch, or for a stacked entry the head it was stacked
-// on (the queue read them before retargeting it).
-func (w *world) changedFiles(state *domain.State, number domain.PullRequestNumber) []string {
-	pullRequest := w.gh.PullRequests[int(number)]
-	if pullRequest == nil {
-		return nil
+// noteFilesOfNewBatches notes, after a reconcile, the changed files it read of
+// the entries of each batch it formed. What GitHub lists for a pull request
+// can change later without a push: once the one it is stacked on lands as a
+// squash and it is retargeted, its files include that one's too.
+func (w *world) noteFilesOfNewBatches() {
+	for _, batch := range w.state().Batches {
+		if w.filesAtFormation[batch.ID] != nil {
+			continue
+		}
+		files := map[domain.PullRequestNumber][]string{}
+		for _, number := range batch.Entries {
+			files[number] = w.gh.FilesServed[int(number)]
+		}
+		w.filesAtFormation[batch.ID] = files
 	}
-	base := "refs/heads/" + pullRequest.Base
-	if entry := state.Entries[number]; entry != nil && entry.StackedOnHead != "" {
-		base = string(entry.StackedOnHead)
-	}
-	changed, _ := commandOutput(w.remote.Bare, "diff", "--name-only", base+"..."+pullRequest.Head)
-	return strings.Fields(changed)
 }
 
 // lanesNeverShareABatch checks that every batch holds one lane's entries.
@@ -526,7 +534,7 @@ func (w *world) lanesNeverShareABatch() {
 	for _, batch := range state.Batches {
 		lanes := map[domain.Lane]bool{}
 		for _, number := range batch.Entries {
-			lanes[w.config.LaneOf(&domain.PullRequest{ChangedFiles: w.changedFiles(state, number)})] = true
+			lanes[w.config.LaneOf(&domain.PullRequest{ChangedFiles: w.filesAtFormation[batch.ID][number]})] = true
 		}
 		if len(lanes) > 1 {
 			w.t.Fatalf("batch %d holds entries of lanes %v: %v", batch.ID, lanes, batch.Entries)
