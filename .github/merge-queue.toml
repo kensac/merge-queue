@@ -18,6 +18,12 @@ delete_head_branch = true
 runner_concurrency = 20
 runner_concurrency_reason = "GitHub-hosted runners for a public repository owned by a Free user account run at most 20 jobs at once"
 
+[batching]
+# A pull request is batched as soon as it is labelled, and its own CI runs are
+# cancelled: the batch runs the same required checks, and this account's
+# runners are too few to run them twice.
+own_checks = "supersede"
+
 [checks]
 # The required checks are the main branch ruleset's, listed there by name:
 # protection decides what lands, and the queue reads the same list.
