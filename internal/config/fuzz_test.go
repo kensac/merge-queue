@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ func FuzzParseTOML(f *testing.F) {
 	f.Add(checksSection + "[capacity]\nmax_batch_size = 4\nmax_batch_size_reason = \"why\"\n")
 	f.Add(checksSection + "[admission]\nreject_patterns = [\"(?i)x\", \"(\"]\n")
 	f.Add("[queue]\nbase = 1\n")
+	f.Add("[checks]\nworkflows = [\"\"]\n")
 	f.Add(checksSection + "[queue]\nstate_branch = \"main\"\n")
 	f.Fuzz(func(t *testing.T, text string) {
 		c, err := config.ParseTOML(text)
@@ -26,6 +28,9 @@ func FuzzParseTOML(f *testing.F) {
 		}
 		if c.QueueLabel.Is(c.HotfixLabel) || c.Base == "" || len(c.CheckWorkflows) == 0 {
 			t.Fatalf("an unsafe configuration loaded: %+v", c)
+		}
+		if slices.ContainsFunc(c.CheckWorkflows, func(name string) bool { return strings.TrimSpace(name) == "" }) {
+			t.Fatalf("a workflow with no name judges nothing: %+v", c)
 		}
 		if c.QueueLabel == "" || c.HotfixLabel == "" || c.FreezeLabel == "" || c.DashboardLabel == "" {
 			t.Fatalf("a label is empty: %+v", c)

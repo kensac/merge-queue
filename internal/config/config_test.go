@@ -114,13 +114,27 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 			"[capacity] concurrent_batches must be a positive integer, not 0"},
 		// The key is set, so it carries its reason, whatever its value.
 		"zero retries, no reason": {checksSection + "retries = 0\n", "retries needs retries_reason"},
-		"unknown source":          {checksSection + "sources = [\"nowhere\"]\n", `unknown source "nowhere"; known: protection, branch, rulesets`},
-		"no base":                 {checksSection + "[queue]\nbase = \"\"\n", "[queue] base must name a branch"},
-		"no label":                {checksSection + "[queue]\nlabel = \"\"\n", "label and hotfix_label must not be empty"},
-		"no state path":           {checksSection + "[queue]\nstate_path = \"\"\n", "state_branch and state_path must not be empty"},
-		"level too high":          {checksSection + "[priority]\nlevels = { x = 500 }\n", `"x" is 500, not between -100 and 100`},
-		"level too low":           {checksSection + "[priority]\nlevels = { x = -101 }\n", `"x" is -101, not between -100 and 100`},
-		"spaced level":            {checksSection + "[priority]\nlevels = { \"a b\" = 1 }\n", `"a b" cannot name a level`},
+		"empty workflow":          {"[checks]\nworkflows = [\"\"]\n", "[checks] workflows: a name is empty"},
+		"blank required":          {checksSection + "required = [\"ci\", \" \"]\n", "[checks] required: a name is empty"},
+		"empty fallback":          {checksSection + "fallback = [\"\"]\n", "[checks] fallback: a name is empty"},
+		"empty dispatch":          {checksSection + "after_land_dispatch = [\"\"]\n", "[checks] after_land_dispatch: a name is empty"},
+		"empty second stage":      {checksSection + "second_stage_workflows = [\"\"]\nsecond_stage_checks = [\"\"]\n", "[checks] second_stage_checks: a name is empty"},
+		"unknown association":     {checksSection + "[queue]\ncommand_associations = [\"colaborator\"]\n", `[queue] command_associations: "COLABORATOR" is none of`},
+		"isolate and freeze": {checksSection + "[batching]\nisolate_label = \"Merge-Queue:Freeze\"\n",
+			`[batching] isolate_label and [queue] freeze_label are one label, "Merge-Queue:Freeze"`},
+		"isolate and dashboard": {checksSection + "[batching]\nisolate_label = \"merge-queue:dashboard\"\n",
+			`[batching] isolate_label and [dashboard] label are one label`},
+		"priority and freeze": {checksSection + "[priority]\nlabel_prefix = \"merge-queue:\"\nlevels = { freeze = 1 }\n",
+			`[priority] levels: "freeze" and [queue] freeze_label are one label, "merge-queue:freeze"`},
+		"priority and queue": {checksSection + "[priority]\nlabel_prefix = \"ready-to-\"\nlevels = { merge = 1 }\n",
+			`[priority] levels: "merge" and [queue] label are one label`},
+		"unknown source": {checksSection + "sources = [\"nowhere\"]\n", `unknown source "nowhere"; known: protection, branch, rulesets`},
+		"no base":        {checksSection + "[queue]\nbase = \"\"\n", "[queue] base must name a branch"},
+		"no label":       {checksSection + "[queue]\nlabel = \"\"\n", "label and hotfix_label must not be empty"},
+		"no state path":  {checksSection + "[queue]\nstate_path = \"\"\n", "state_branch and state_path must not be empty"},
+		"level too high": {checksSection + "[priority]\nlevels = { x = 500 }\n", `"x" is 500, not between -100 and 100`},
+		"level too low":  {checksSection + "[priority]\nlevels = { x = -101 }\n", `"x" is -101, not between -100 and 100`},
+		"spaced level":   {checksSection + "[priority]\nlevels = { \"a b\" = 1 }\n", `"a b" cannot name a level`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -171,6 +185,25 @@ func TestRetriesAndPendingFailureDepthMayBeZero(t *testing.T) {
 		"pending_failure_depth = 0\npending_failure_depth_reason = \"off for now\"\n")
 	if err != nil || c.FailedCheckRetries != 0 || c.PendingFailureDepth != 0 {
 		t.Fatalf("retries = %d, depth = %d, err = %v", c.FailedCheckRetries, c.PendingFailureDepth, err)
+	}
+}
+
+// Testing hotfixes alone is a choice, not a mistake: the isolate label may
+// be a label that queues.
+func TestTheIsolateLabelMayBeALabelThatQueues(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "[batching]\nisolate_label = \"ready-to-merge:hotfix\"\n")
+	if err != nil || !c.IsolateLabel.Is(c.HotfixLabel) {
+		t.Fatalf("isolate label = %q, err = %v", c.IsolateLabel, err)
+	}
+}
+
+// An empty list is how commands are turned off for everyone.
+func TestNoCommandAssociationsLoads(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "[queue]\ncommand_associations = []\n")
+	if err != nil || len(c.CommandAssociations) != 0 {
+		t.Fatalf("associations = %v, err = %v", c.CommandAssociations, err)
 	}
 }
 

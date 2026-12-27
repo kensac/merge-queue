@@ -79,6 +79,14 @@ const (
 	MaxBatchWait = 24 * time.Hour
 )
 
+// authorAssociations are the values GitHub gives a comment's
+// author_association: how its author relates to the repository
+// (https://docs.github.com/en/graphql/reference/enums#commentauthorassociation).
+// A name outside them matches no author, so every command would be dropped.
+var authorAssociations = []string{
+	"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN", "NONE",
+}
+
 // Default is the configuration every key falls back to.
 func Default() Config {
 	return Config{
@@ -254,10 +262,13 @@ func parseQueue(queue table, c *Config) error {
 	}
 	found.add(queue.boolean("hotfix_preempts", &c.HotfixPreempts))
 	found.add(queue.boolean("delete_head_branch", &c.DeleteHeadBranch))
-	found.add(queue.strs("command_associations", &c.CommandAssociations))
+	found.add(names(queue, "command_associations", &c.CommandAssociations))
 	// GitHub reports an author's association in capitals.
 	for i, association := range c.CommandAssociations {
 		c.CommandAssociations[i] = strings.ToUpper(association)
+		if !slices.Contains(authorAssociations, c.CommandAssociations[i]) {
+			found.add(errorf("[queue] command_associations: %q is none of %s", c.CommandAssociations[i], joined(authorAssociations)))
+		}
 	}
 	return found.err()
 }
@@ -277,8 +288,8 @@ func parseCapacity(capacity table, c *Config) error {
 // is bisected.
 func parseChecks(checks table, c *Config) error {
 	var found problems
-	found.add(checks.strs("workflows", &c.CheckWorkflows))
-	found.add(checks.strs("after_land_dispatch", &c.AfterLandingWorkflows))
+	found.add(names(checks, "workflows", &c.CheckWorkflows))
+	found.add(names(checks, "after_land_dispatch", &c.AfterLandingWorkflows))
 	found.add(checks.boolean("optimistic", &c.OptimisticLanding))
 	found.add(checks.count("pending_failure_depth", &c.PendingFailureDepth))
 	found.add(checks.count("retries", &c.FailedCheckRetries))
@@ -286,8 +297,8 @@ func parseChecks(checks table, c *Config) error {
 		found.add(errorf("[checks] retries: %d reruns of a failed batch is too many to be about flakes; at most %d",
 			c.FailedCheckRetries, MaxFailedCheckRetries))
 	}
-	found.add(typedStrs(checks, "second_stage_checks", &c.SecondStageChecks))
-	found.add(checks.strs("second_stage_workflows", &c.SecondStageWorkflows))
+	found.add(names(checks, "second_stage_checks", &c.SecondStageChecks))
+	found.add(names(checks, "second_stage_workflows", &c.SecondStageWorkflows))
 	if (len(c.SecondStageChecks) == 0) != (len(c.SecondStageWorkflows) == 0) {
 		found.add(errorf("[checks] second_stage_workflows and second_stage_checks go together: the workflows the queue dispatches, and the required checks they report"))
 	}
@@ -302,8 +313,8 @@ func parseRequirements(checks table, c *Config) error {
 	var found problems
 	var sources, fallback, required []string
 	found.add(checks.strs("sources", &sources))
-	found.add(checks.strs("fallback", &fallback))
-	found.add(checks.strs("required", &required))
+	found.add(names(checks, "fallback", &fallback))
+	found.add(names(checks, "required", &required))
 	if sources != nil {
 		c.RequirementSources = nil
 		for _, source := range sources {
@@ -374,7 +385,40 @@ func (c *Config) check() error {
 	case len(c.CheckWorkflows) == 0:
 		return errorf("[checks] workflows must name the workflows that produce required checks")
 	}
-	return nil
+	return c.labelClashes()
+}
+
+// keyedLabel is a label and the key that sets it.
+type keyedLabel struct {
+	key   string
+	label domain.LabelName
+}
+
+// labelClashes refuses a label that would mean two things at once: an
+// isolate label that freezes the queue or marks the dashboard, and a
+// priority level's label that queues, freezes or marks the dashboard, so
+// that `/queue priority <level>` would do that instead. An isolate label
+// that also queues is a choice (test every hotfix alone) and is let be.
+func (c *Config) labelClashes() error {
+	queue := keyedLabel{"[queue] label", c.QueueLabel}
+	hotfix := keyedLabel{"[queue] hotfix_label", c.HotfixLabel}
+	freeze := keyedLabel{"[queue] freeze_label", c.FreezeLabel}
+	dashboard := keyedLabel{"[dashboard] label", c.DashboardLabel}
+	var found problems
+	differ := func(one keyedLabel, others ...keyedLabel) {
+		for _, other := range others {
+			if one.label.Is(other.label) {
+				found.add(errorf("%s and %s are one label, %q: each must be a label of its own", one.key, other.key, string(one.label)))
+			}
+		}
+	}
+	if c.IsolateLabel != "" {
+		differ(keyedLabel{"[batching] isolate_label", c.IsolateLabel}, freeze, dashboard)
+	}
+	for _, level := range slices.Sorted(maps.Keys(c.PriorityLevels)) {
+		differ(keyedLabel{fmt.Sprintf("[priority] levels: %q", level), c.PriorityLabel(level)}, queue, hotfix, freeze, dashboard)
+	}
+	return found.err()
 }
 
 type table struct {
@@ -457,15 +501,22 @@ func (t table) strs(key string, into *[]string) error {
 	return nil
 }
 
-// typedStrs reads a list of strings into a list of any string type.
-func typedStrs[T ~string](t table, key string, into *[]T) error {
+// names reads a list of names, of any string type: workflows, checks,
+// associations. A blank one names nothing, and what is waited on under it
+// never comes, so it is refused.
+func names[T ~string](t table, key string, into *[]T) error {
 	var values []string
-	if err := t.strs(key, &values); err != nil {
+	if err := t.strs(key, &values); err != nil || values == nil {
 		return err
 	}
+	named := make([]T, 0, len(values))
 	for _, value := range values {
-		*into = append(*into, T(value))
+		if strings.TrimSpace(value) == "" {
+			return errorf("[%s] %s: a name is empty", t.name, key)
+		}
+		named = append(named, T(value))
 	}
+	*into = named
 	return nil
 }
 
@@ -640,7 +691,7 @@ func parseNotify(t table, c *Config) error {
 	}
 	variable("webhook_secret", &c.NotifySecret)
 	variable("ntfy_token", &c.NotifyToken)
-	found.add(t.strs("events", &c.NotifyEvents))
+	found.add(names(t, "events", &c.NotifyEvents))
 	for _, event := range c.NotifyEvents {
 		if !slices.Contains(notify.EventKinds, event) {
 			found.add(errorf("[notify] events: %q is none of %s", event, joined(notify.EventKinds)))
