@@ -181,6 +181,9 @@ type Fake struct {
 	// as GitHub answers an expired token (401) or one without access (403).
 	RefusedTokens map[string]int
 
+	// Setup is the repository's settings, as `init` and `doctor` read them.
+	Setup Setup
+
 	Calls  []Call
 	nextID int64
 
