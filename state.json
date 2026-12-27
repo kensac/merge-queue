@@ -1,232 +1,177 @@
 {
   "batches": [
     {
-      "base": "ac5854e25e615e7ec087e78e4483fff4a85a16ed",
-      "branch": "merge-queue/batch-46",
+      "base": "14a8dfd92ac88a9cef5a8e4041a7a2c190910c47",
+      "branch": "merge-queue/batch-47",
       "commits": {
-        "110": "1dd2f986e5be462a83ce8e245ecb6a0380cbb9c8",
-        "99": "a36f122f750e2439ed6b77a0b9fb29e39b447bec"
+        "101": "62e313943343b04b54da96954ddd26ee7406cd70",
+        "102": "69dbc773b5a40c31cf62cfbf9ceb52338ec52f53",
+        "105": "735baa3eb9d87d14730b80e24b757271a9788590",
+        "106": "18dfac096d06348d959fb03685d5e349288fe2cc",
+        "108": "84ba5cc5787aaa2d0becd7eac612c6991bc3cb7d",
+        "110": "a06cad78e59150a2441ff5e9ee912e08ba4f9a7e",
+        "111": "22324a8f71bed683003ff780c286a222dad1b818",
+        "112": "b4bdc336a599849dc168185d6b8f89e75c2309e6",
+        "114": "95ab16cdf0033d6b35ef1c5571bd9c07847903f2",
+        "118": "f9277bdd273a838a03aa0739eb3b17daf48834a7",
+        "119": "b52179f9a50028910bcd18bc011d0460fdc7ba1d",
+        "95": "03c0e01ef36ab772ce261857c3f2fd7aa77a07b5",
+        "99": "1f18cfecedcfa0e17fa8c0c20a12af7f629955ed"
       },
-      "created_at": "2026-12-27T13:50:20+00:00",
-      "head": "a36f122f750e2439ed6b77a0b9fb29e39b447bec",
-      "id": 46,
+      "created_at": "2026-12-27T13:57:17+00:00",
+      "head": "f9277bdd273a838a03aa0739eb3b17daf48834a7",
+      "id": 47,
       "prs": [
+        102,
         110,
-        99
+        99,
+        95,
+        106,
+        108,
+        111,
+        112,
+        114,
+        119,
+        101,
+        105,
+        118
       ],
-      "why": "both ready entries"
+      "why": "all 24 ready entries"
     }
   ],
-  "dashboard_digest": "94f0472bf7f6e411",
-  "dashboard_times_digest": "c5be7b04e94943ca",
-  "dashboard_written_at": "2026-12-27T13:51:24+00:00",
+  "dashboard_digest": "952abe629921ba58",
+  "dashboard_times_digest": "57b97253cee0c3bd",
+  "dashboard_written_at": "2026-12-27T13:57:17+00:00",
   "entries": {
-    "100": {
-      "batch_limit": null,
-      "comment_id": 8121574949,
-      "enqueued_at": "2026-12-27T13:50:20+00:00",
-      "head": "380c0652588160c4990ba385d391d67d6ec3b7c6",
-      "pr": 100,
-      "priority": 0,
-      "status_digest": "dfc5c16eeb3aa441"
-    },
     "101": {
       "batch_limit": null,
       "comment_id": 8121575317,
       "enqueued_at": "2026-12-27T13:46:06+00:00",
       "head": "d5784476c1cd7ff2b2eee2d23b4b07d3f990a87e",
+      "own_checks_superseded": true,
       "pr": 101,
       "priority": 0,
-      "status_digest": "aa3adb8a5d8b539f"
+      "status_digest": "d96648a60b77fd21"
     },
     "102": {
       "batch_limit": null,
       "comment_id": 8121098436,
       "enqueued_at": "2026-12-27T13:10:25+00:00",
       "head": "eac8b01f924c84b1c54f37474c5b40e964026815",
+      "own_checks_superseded": true,
       "pr": 102,
       "priority": 0,
-      "status_digest": "cbeef49c343b0af9"
-    },
-    "103": {
-      "batch_limit": null,
-      "comment_id": 8121197594,
-      "enqueued_at": "2026-12-27T13:46:06+00:00",
-      "head": "07ae123b5fd338906eb93709af74682a59d1b741",
-      "pr": 103,
-      "priority": 0,
-      "status_digest": "5002e96d2ae391bf"
+      "status_digest": "d96648a60b77fd21"
     },
     "105": {
       "batch_limit": null,
       "comment_id": 8121576084,
       "enqueued_at": "2026-12-27T13:46:06+00:00",
       "head": "2ea9f36fb232336f2681f47c7aa15f8811aa3d01",
+      "own_checks_superseded": true,
       "pr": 105,
       "priority": 0,
-      "status_digest": "e70d432780b890a0"
+      "status_digest": "d96648a60b77fd21"
     },
     "106": {
       "batch_limit": null,
       "comment_id": 8121403461,
       "enqueued_at": "2026-12-27T13:25:57+00:00",
       "head": "26fa7bfc58863c6075a8d3a2892ad950d4b0c261",
+      "own_checks_superseded": true,
       "pr": 106,
       "priority": 0,
-      "status_digest": "da43cc2b92aaa6e9"
+      "status_digest": "d96648a60b77fd21"
     },
     "108": {
       "batch_limit": null,
       "comment_id": 8121403856,
       "enqueued_at": "2026-12-27T13:25:57+00:00",
       "head": "64556aafd5f18961d52ac0241acabbd8b5b49b05",
+      "own_checks_superseded": true,
       "pr": 108,
       "priority": 0,
-      "status_digest": "cc98014966e4237d"
-    },
-    "109": {
-      "batch_limit": null,
-      "comment_id": 8121472462,
-      "enqueued_at": "2026-12-27T13:29:29+00:00",
-      "head": "5a3dbc90d4aca7c281004b56034114862b56c66e",
-      "pr": 109,
-      "priority": 0,
-      "status_digest": "ef48bfdfbacf8744"
+      "status_digest": "d96648a60b77fd21"
     },
     "110": {
       "batch_limit": null,
       "comment_id": 8121098820,
       "enqueued_at": "2026-12-27T13:10:25+00:00",
       "head": "389733342fd74955cfb89f763995cc028053e92b",
+      "own_checks_superseded": true,
       "pr": 110,
       "priority": 0,
-      "status_digest": "ae7a4bddaaf51307"
+      "status_digest": "d96648a60b77fd21"
     },
     "111": {
       "batch_limit": null,
       "comment_id": 8121404572,
       "enqueued_at": "2026-12-27T13:25:57+00:00",
       "head": "f0f141a8af39bd4a96fc8ab4cae1c7ad3a7b55fe",
+      "own_checks_superseded": true,
       "pr": 111,
       "priority": 0,
-      "status_digest": "5c583f66db71b534"
+      "status_digest": "d96648a60b77fd21"
     },
     "112": {
       "batch_limit": null,
       "comment_id": 8121405006,
       "enqueued_at": "2026-12-27T13:25:57+00:00",
       "head": "084dc1346003277dd3ccfd4fe8fcbfe47297e2cf",
+      "own_checks_superseded": true,
       "pr": 112,
       "priority": 0,
-      "status_digest": "e03ed514856cafde"
-    },
-    "113": {
-      "batch_limit": null,
-      "comment_id": 8121405417,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "3d7480831052da209d7856ee435cab960154c7c8",
-      "pr": 113,
-      "priority": 0,
-      "status_digest": "1c411f1f8c93a237"
+      "status_digest": "d96648a60b77fd21"
     },
     "114": {
       "batch_limit": null,
       "comment_id": 8121405785,
       "enqueued_at": "2026-12-27T13:25:57+00:00",
       "head": "70067bc22ae015028cfb8b13f0b5e18c1516b2f8",
+      "own_checks_superseded": true,
       "pr": 114,
       "priority": 0,
-      "status_digest": "95dcfeb4df17d666"
+      "status_digest": "d96648a60b77fd21"
     },
     "118": {
       "batch_limit": null,
       "comment_id": 8121811156,
       "enqueued_at": "2026-12-27T13:46:06+00:00",
       "head": "0febaef1ddff3416e5ed25791e96078cd10a2cc5",
+      "own_checks_superseded": true,
       "pr": 118,
       "priority": 0,
-      "status_digest": "5ea0a75c86cb77be"
+      "status_digest": "d96648a60b77fd21"
     },
     "119": {
       "batch_limit": null,
       "comment_id": 8121696421,
       "enqueued_at": "2026-12-27T13:40:30+00:00",
       "head": "4e4d44b966273ca7b7be16e071c38a1bfa3acfa4",
+      "own_checks_superseded": true,
       "pr": 119,
       "priority": 0,
-      "status_digest": "f06a3f15f4e3fabb"
-    },
-    "91": {
-      "batch_limit": null,
-      "comment_id": 8121469068,
-      "enqueued_at": "2026-12-27T13:29:29+00:00",
-      "head": "888bdef4791568e099e0a01f49dedeb4003e8ba3",
-      "pr": 91,
-      "priority": 0,
-      "status_digest": "19747fe71650cc2f"
-    },
-    "93": {
-      "batch_limit": null,
-      "comment_id": 8121400911,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "a40473e5e62db379b9adc0dbe4fcf535fbd1acdb",
-      "pr": 93,
-      "priority": 0,
-      "status_digest": "f74a2fae7434e963"
-    },
-    "94": {
-      "batch_limit": null,
-      "comment_id": 8121401306,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "784c853664ea7f42a4079b6efefe13a8fadfa1ec",
-      "pr": 94,
-      "priority": 0,
-      "status_digest": "c7c47e26e95f25b8"
+      "status_digest": "d96648a60b77fd21"
     },
     "95": {
       "batch_limit": null,
       "comment_id": 8121401688,
       "enqueued_at": "2026-12-27T13:25:57+00:00",
       "head": "c2ae712d82d1242b112f221d3dcbd4566fe98601",
+      "own_checks_superseded": true,
       "pr": 95,
       "priority": 0,
-      "status_digest": "15c4c9cc96a65b75"
-    },
-    "96": {
-      "batch_limit": null,
-      "comment_id": 8121196558,
-      "enqueued_at": "2026-12-27T13:46:06+00:00",
-      "head": "81304130b309b076f1f794fc629e9c90ec251f44",
-      "pr": 96,
-      "priority": 0,
-      "status_digest": "8d1c3915992e4e22"
-    },
-    "97": {
-      "batch_limit": null,
-      "comment_id": 8121470432,
-      "enqueued_at": "2026-12-27T13:29:29+00:00",
-      "head": "189953be2aabc477e8384a9101be71f4357bdb8f",
-      "pr": 97,
-      "priority": 0,
-      "status_digest": "a287f7919b7afae4"
-    },
-    "98": {
-      "batch_limit": null,
-      "comment_id": 8121402418,
-      "enqueued_at": "2026-12-27T13:46:06+00:00",
-      "head": "626a03cdfc405f1d7a050837ecbffc965105581f",
-      "pr": 98,
-      "priority": 0,
-      "status_digest": "1f364b0805140463"
+      "status_digest": "d96648a60b77fd21"
     },
     "99": {
       "batch_limit": null,
       "comment_id": 8121196906,
       "enqueued_at": "2026-12-27T13:15:34+00:00",
       "head": "2646d6516be2e3fe8b994a10eaa95ae1b5f92ea2",
+      "own_checks_superseded": true,
       "pr": 99,
       "priority": 0,
-      "status_digest": "ae7a4bddaaf51307"
+      "status_digest": "d96648a60b77fd21"
     }
   },
   "history": [
@@ -667,6 +612,105 @@
       "queued_at": "2026-12-27T13:40:30+00:00",
       "reason": "new commits were pushed after it was queued; label it again to requeue",
       "title": "Suggest the key a configuration meant, group the reference by goal, and add tested recipes for the common setups"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 91,
+      "queued_at": "2026-12-27T13:29:29+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Say what to do next in every message a user reads, and name the configured base, labels and keys"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 93,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Obey /queue only from those who may label, run no hooks while building, and keep what authors name out of markup and workflow commands"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 94,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Do not hold a batch that cannot grow, read a hand-edited state without crashing, and work out lanes and stacks once a reconcile"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 96,
+      "queued_at": "2026-12-27T13:46:06+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Keep the whole window of history, name authors without mentioning them, and escape check names on the dashboard"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 97,
+      "queued_at": "2026-12-27T13:29:29+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Tell of a landing only once the base moved, escape Slack's text, remember the lane command's answers, and show testbudget's build errors and timeouts"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 98,
+      "queued_at": "2026-12-27T13:46:06+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Authorise before answering an unknown command, watch every batch's verdict, and run the lane command once for a pull request"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 100,
+      "queued_at": "2026-12-27T13:50:20+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Tell a rate limit from a hidden source, write the dashboard only over its own issue, and bound the waits between attempts"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 103,
+      "queued_at": "2026-12-27T13:46:06+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Open the README with who the queue is for and a five-step quickstart, and test what it shows against the code"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 107,
+      "queued_at": "2026-12-27T13:57:17+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Suggest the key a configuration meant, group the reference by goal, and add tested recipes for the common setups"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 109,
+      "queued_at": "2026-12-27T13:29:29+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Complete an unrecorded landing before withdrawing its merged pull requests, stop tests replacing a batch pull request, and check every invariant where it could not be seen"
+    },
+    {
+      "at": "2026-12-27T13:57:17+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 113,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "it does not apply cleanly; rebase it onto main and label it again",
+      "title": "Tell a refused state write from a lost race, see a moved workflow, and build batches with no hooks"
     }
   ],
   "landed": [
@@ -731,6 +775,6 @@
       "pr": 92
     }
   ],
-  "next_batch": 47,
+  "next_batch": 48,
   "version": 1
 }
