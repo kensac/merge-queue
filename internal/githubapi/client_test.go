@@ -383,3 +383,103 @@ func TestAnUnchangedAnswerIsAskedForByItsETag(t *testing.T) {
 		t.Fatalf("rate limit = %d of %d", remaining, limit)
 	}
 }
+
+// A paged list asked again is unchanged a page at a time: the 304 for page
+// one carries no Link header, and page two is found from the one kept with
+// the answer.
+func TestAnUnchangedPageStillLeadsToTheNextPage(t *testing.T) {
+	t.Parallel()
+	notModified := 0
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		etag := `"page-` + page + `"`
+		if r.Header.Get("If-None-Match") == etag {
+			notModified++
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		if page == "" {
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s/items?page=2>; rel="next"`, r.Host))
+			_, _ = fmt.Fprint(w, `[1, 2]`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `[3]`)
+	})
+	for round := range 2 {
+		var got []int
+		err := githubapi.Paginate(context.Background(), c, "/items", "", func(n int) error { got = append(got, n); return nil })
+		if err != nil || !slices.Equal(got, []int{1, 2, 3}) {
+			t.Fatalf("round %d: got = %v, err = %v", round, got, err)
+		}
+	}
+	if notModified != 2 {
+		t.Fatalf("%d pages were answered as unchanged, want both pages of the second round", notModified)
+	}
+}
+
+// The answer kept for a GET is given back only for a 304. A changed answer
+// replaces it, and an error is the error: never the answer GitHub gave
+// before it.
+func TestAKeptAnswerIsReplacedByAChangedOneAndNeverStandsInForAnError(t *testing.T) {
+	t.Parallel()
+	type reply struct {
+		status int
+		etag   string
+		body   string
+	}
+	replies := []reply{
+		{http.StatusOK, `"v1"`, `{"n": 1}`},
+		{http.StatusOK, `"v2"`, `{"n": 2}`},
+		{http.StatusNotModified, "", ""},
+		{http.StatusNotFound, "", `{"message": "Not Found"}`},
+		{http.StatusNotModified, "", ""},
+	}
+	var asked []string
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		next := replies[len(asked)]
+		asked = append(asked, r.Header.Get("If-None-Match"))
+		if next.etag != "" {
+			w.Header().Set("ETag", next.etag)
+		}
+		w.WriteHeader(next.status)
+		_, _ = fmt.Fprint(w, next.body)
+	})
+	read := func() (int, error) {
+		out := struct{ N int }{N: -1}
+		err := c.Get(context.Background(), "/x", &out)
+		return out.N, err
+	}
+	for i, want := range []struct{ n, status int }{{1, 0}, {2, 0}, {2, 0}, {-1, http.StatusNotFound}, {2, 0}} {
+		if n, err := read(); n != want.n || githubapi.StatusOf(err) != want.status {
+			t.Fatalf("read %d: n = %d, err = %v; want n = %d, status %d", i, n, err, want.n, want.status)
+		}
+	}
+	if want := []string{"", `"v1"`, `"v2"`, `"v2"`, `"v2"`}; !slices.Equal(asked, want) {
+		t.Fatalf("If-None-Match sent = %q, want %q", asked, want)
+	}
+}
+
+// A 5xx on a GET with a kept answer is retried and then returned, like any
+// other.
+func TestAServerErrorOnAGetWithAKeptAnswerIsTheError(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls++; calls > 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = fmt.Fprint(w, `{"n": 1}`)
+	})
+	out := struct{ N int }{}
+	if err := c.Get(context.Background(), "/x", &out); err != nil || out.N != 1 {
+		t.Fatalf("out = %+v, err = %v", out, err)
+	}
+	out.N = -1
+	err := c.Get(context.Background(), "/x", &out)
+	if githubapi.StatusOf(err) != http.StatusInternalServerError || out.N != -1 || calls != 1+c.Attempts {
+		t.Fatalf("out = %+v, err = %v, calls = %d", out, err, calls)
+	}
+}
