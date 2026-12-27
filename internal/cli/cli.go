@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,11 +52,18 @@ actions:
 flags:
 `
 
+// maxWatchMinutes is the first --watch-minutes a time.Duration cannot hold
+// (about 292 years). A watch that long or longer, or one that is not a
+// number, would overflow into a deadline already past, and every run would
+// hand over to the next at once.
+const maxWatchMinutes = float64(math.MaxInt64) / float64(time.Minute)
+
 type options struct {
-	action         string
-	dryRun         bool
-	config         string
-	assumeLabelled string
+	action string
+	dryRun bool
+	config string
+	// assumeLabelled are --assume-labelled's pull requests.
+	assumeLabelled map[domain.PullRequestNumber]bool
 	watchMinutes   float64
 	// reconcileWorkflow is the workflow a command dispatches; "" is the
 	// calling one.
@@ -68,7 +76,8 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	var o options
 	flags.BoolVar(&o.dryRun, "dry-run", false, "log every write instead of making it")
 	flags.StringVar(&o.config, "config", config.DefaultPath, "the configuration, relative to the checkout")
-	flags.StringVar(&o.assumeLabelled, "assume-labelled", "",
+	var assumeLabelled string
+	flags.StringVar(&assumeLabelled, "assume-labelled", "",
 		"with --dry-run: plan as if these pull requests (N,N) carried the queue label")
 	flags.StringVar(&o.reconcileWorkflow, "reconcile-workflow", "",
 		"with command: the workflow file to dispatch to reconcile (default: the calling workflow)")
@@ -95,13 +104,40 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	if flags.NArg() > 0 {
 		return o, fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
 	}
-	if o.assumeLabelled != "" && !o.dryRun {
+	if assumeLabelled != "" && !o.dryRun {
 		return o, errors.New("--assume-labelled only makes sense with --dry-run")
+	}
+	var err error
+	if o.assumeLabelled, err = pullRequestNumbers(assumeLabelled); err != nil {
+		return o, fmt.Errorf("--assume-labelled: %w", err)
 	}
 	if o.watchMinutes < 0 {
 		return o, errors.New("--watch-minutes must not be negative")
 	}
+	// The flag package reads "NaN" and "Inf" as numbers; infinity is past
+	// the maximum too.
+	if math.IsNaN(o.watchMinutes) || o.watchMinutes >= maxWatchMinutes {
+		return o, fmt.Errorf("--watch-minutes: %v is not a time the queue can watch for", o.watchMinutes)
+	}
 	return o, nil
+}
+
+// pullRequestNumbers reads a list of pull request numbers (N,N), allowing
+// spaces and empty parts.
+func pullRequestNumbers(list string) (map[domain.PullRequestNumber]bool, error) {
+	numbers := map[domain.PullRequestNumber]bool{}
+	for part := range strings.SplitSeq(list, ",") {
+		if part = strings.TrimSpace(part); part == "" {
+			continue
+		}
+		// GitHub numbers pull requests from one.
+		number, err := strconv.Atoi(part)
+		if err != nil || number < 1 {
+			return nil, fmt.Errorf("%q is not a pull request number", part)
+		}
+		numbers[domain.PullRequestNumber(number)] = true
+	}
+	return numbers, nil
 }
 
 // Main runs the command line and returns the exit code.
@@ -130,7 +166,7 @@ func Main(ctx context.Context, args []string, env Env) int {
 	case "check-setup":
 		return checkSetup(o, env)
 	}
-	built, err := build(o, env)
+	built, err := build(ctx, o, env)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "Error: %v\n", err)
 		return 1
@@ -255,14 +291,24 @@ func calling(env Env) string {
 	return setupcheck.CallingWorkflowFrom(env.Dir, env.Getenv("GITHUB_WORKFLOW_REF"))
 }
 
-func checkSetup(o options, env Env) int {
+// loadConfig reads --config, which is relative to the checkout unless
+// absolute. Its error names the file as the person gave it.
+func loadConfig(o options, env Env) (config.Config, error) {
 	path := o.config
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(env.Dir, path)
 	}
 	c, err := config.Load(path)
 	if err != nil {
-		fmt.Fprintf(env.Stdout, "Error: %s: %v\n", o.config, err)
+		return c, fmt.Errorf("%s: %w", o.config, err)
+	}
+	return c, nil
+}
+
+func checkSetup(o options, env Env) int {
+	c, err := loadConfig(o, env)
+	if err != nil {
+		fmt.Fprintf(env.Stdout, "Error: %v\n", err)
 		return 1
 	}
 	found := setupcheck.Problems(env.Dir, &c, calling(env))
@@ -278,15 +324,13 @@ type built struct {
 	config   *config.Config
 }
 
-func build(o options, env Env) (*built, error) {
-	ctx := context.Background()
-	path := o.config
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(env.Dir, path)
-	}
-	c, err := config.Load(path)
+// build makes the executor the configuration and the environment describe.
+// ctx bounds the questions it asks `gh` when the environment names no token
+// or repository.
+func build(ctx context.Context, o options, env Env) (*built, error) {
+	c, err := loadConfig(o, env)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", o.config, err)
+		return nil, err
 	}
 	repository, err := repositoryName(ctx, env)
 	if err != nil {
@@ -310,17 +354,6 @@ func build(o options, env Env) (*built, error) {
 	if pullRequestToken != "" {
 		pullRequestClient = githubapi.New(pullRequestToken, repository, apiURL)
 	}
-	assumeLabelled := map[domain.PullRequestNumber]bool{}
-	for part := range strings.SplitSeq(o.assumeLabelled, ",") {
-		if part = strings.TrimSpace(part); part == "" {
-			continue
-		}
-		number, err := strconv.Atoi(part)
-		if err != nil {
-			return nil, fmt.Errorf("--assume-labelled: %q is not a pull request number", part)
-		}
-		assumeLabelled[domain.PullRequestNumber(number)] = true
-	}
 	// A person's token starts workflows with its pushes, so nothing needs
 	// dispatching after a landing; the workflow token's start none.
 	c.LandingStartsWorkflows = !onActions
@@ -340,8 +373,8 @@ func build(o options, env Env) (*built, error) {
 				Base: c.Base, QueueLabels: c.QueueLabels(), BatchBranchPrefix: c.BatchBranchPrefix,
 				RequirementSources: c.RequirementSources, FallbackRequirements: c.FallbackRequirements,
 				CheckWorkflows: c.CheckWorkflows, RunnerConcurrency: c.RunnerConcurrency,
-				ConcurrentBatches: c.ConcurrentBatches, AssumeLabelled: assumeLabelled,
-				ReadChangedFiles: len(c.IsolatePaths) > 0 || len(c.LanePaths) > 0 || c.LaneCommand != "",
+				ConcurrentBatches: c.ConcurrentBatches, AssumeLabelled: o.assumeLabelled,
+				ReadChangedFiles: c.NeedsChangedFiles(),
 			},
 		},
 		Git:                 gitrepo.New(env.Dir, !onActions),

@@ -123,7 +123,7 @@ func (w *world) executor(dryRun bool) *executor.Executor {
 				RequirementSources: c.RequirementSources, FallbackRequirements: c.FallbackRequirements,
 				CheckWorkflows: c.CheckWorkflows, RunnerConcurrency: c.RunnerConcurrency,
 				ConcurrentBatches: c.ConcurrentBatches, AssumeLabelled: w.assumeLabelled,
-				ReadChangedFiles: len(c.IsolatePaths) > 0 || len(c.LanePaths) > 0 || c.LaneCommand != "",
+				ReadChangedFiles: c.NeedsChangedFiles(),
 			},
 		},
 		Git:                 gitrepo.New(w.remote.Clone, false),
