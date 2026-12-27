@@ -295,6 +295,30 @@ func TestGraphQLErrorsAreErrors(t *testing.T) {
 	}
 }
 
+// GraphQL is under the API root unless the client is told where it is, as
+// on GitHub Enterprise Server; an error names it the same either way.
+func TestGraphQLIsPostedToItsOwnURLWhenOneIsSet(t *testing.T) {
+	t.Parallel()
+	var paths []string
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		_, _ = fmt.Fprint(w, `{"data": {}, "errors": [{"message": "bad"}]}`)
+	})
+	_ = c.GraphQL(context.Background(), "query { viewer { login } }", nil, nil)
+	c.GraphQLURL = c.API + "/api/graphql"
+	c.API += "/api/v3"
+	err := c.GraphQL(context.Background(), "query { viewer { login } }", nil, nil)
+	if !slices.Equal(paths, []string{"POST /graphql", "POST /api/graphql"}) {
+		t.Fatalf("posted to %v", paths)
+	}
+	if err == nil || !strings.HasPrefix(err.Error(), "POST /graphql -> 200: ") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := c.Get(context.Background(), "/x", nil); err != nil || paths[2] != "GET /api/v3/x" {
+		t.Fatalf("a REST request went to %v, err = %v", paths, err)
+	}
+}
+
 func TestRequestsCarryTheTokenAndAPIVersion(t *testing.T) {
 	t.Parallel()
 	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {

@@ -296,8 +296,11 @@ func build(o options, env Env) (*built, error) {
 	if err != nil {
 		return nil, err
 	}
-	apiURL := env.Getenv("GITHUB_API_URL")
+	// GITHUB_GRAPHQL_URL is where Actions says GraphQL is, which on GitHub
+	// Enterprise Server is not under GITHUB_API_URL.
+	apiURL, graphQLURL := env.Getenv("GITHUB_API_URL"), env.Getenv("GITHUB_GRAPHQL_URL")
 	client := githubapi.New(token, repository, apiURL)
+	client.GraphQLURL = graphQLURL
 	onActions := env.Getenv("GITHUB_ACTIONS") == "true"
 	// MERGE_QUEUE_TOKEN opens batch pull requests and nothing else: its
 	// events start workflows, which the workflow token's do not. It has no
@@ -309,6 +312,7 @@ func build(o options, env Env) (*built, error) {
 	pullRequestClient := client
 	if pullRequestToken != "" {
 		pullRequestClient = githubapi.New(pullRequestToken, repository, apiURL)
+		pullRequestClient.GraphQLURL = graphQLURL
 	}
 	assumeLabelled := map[domain.PullRequestNumber]bool{}
 	for part := range strings.SplitSeq(o.assumeLabelled, ",") {

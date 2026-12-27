@@ -23,6 +23,10 @@ import (
 // DefaultAPI is GitHub's REST API root.
 const DefaultAPI = "https://api.github.com"
 
+// graphQLPath is the GraphQL endpoint under GitHub's API root, and what a
+// GraphQL request is called in logs and errors wherever it is sent.
+const graphQLPath = "/graphql"
+
 const (
 	// apiVersion is the REST API version the payloads here were written
 	// against, sent with every request so that GitHub answers in it.
@@ -129,6 +133,10 @@ type Client struct {
 	Token      string
 	Repository string
 	API        string
+	// GraphQLURL is the GraphQL endpoint when it is not API + "/graphql":
+	// GitHub Enterprise Server has REST under /api/v3 and GraphQL at
+	// /api/graphql. Actions gives it in GITHUB_GRAPHQL_URL.
+	GraphQLURL string
 	HTTP       *http.Client
 	Attempts   int
 	// Sleep waits between attempts, returning early with an error when ctx
@@ -237,10 +245,7 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 // request is Request; idempotent says whether the request may be sent again
 // after an answer that does not say whether GitHub applied it.
 func (c *Client) request(ctx context.Context, method, path string, body, out any, idempotent bool) (http.Header, error) {
-	target := path
-	if !strings.HasPrefix(path, "http") {
-		target = c.API + path
-	}
+	target := c.target(path)
 	var payload []byte
 	if body != nil {
 		var err error
@@ -293,6 +298,18 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 		}
 		return response.Header, nil
 	}
+}
+
+// target is the URL of a path: under the API root, unless it is a whole URL
+// already (a next page's link) or the GraphQL endpoint set apart.
+func (c *Client) target(path string) string {
+	switch {
+	case path == graphQLPath && c.GraphQLURL != "":
+		return c.GraphQLURL
+	case strings.HasPrefix(path, "http"):
+		return path
+	}
+	return c.API + path
 }
 
 // send makes one attempt at a request and reads its whole answer, asking
@@ -465,13 +482,13 @@ func (c *Client) graphQL(ctx context.Context, query string, variables map[string
 		Data   json.RawMessage `json:"data"`
 		Errors json.RawMessage `json:"errors"`
 	}
-	_, err := c.request(ctx, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": variables},
+	_, err := c.request(ctx, http.MethodPost, graphQLPath, map[string]any{"query": query, "variables": variables},
 		&payload, idempotent)
 	if err != nil {
 		return err
 	}
 	if len(payload.Errors) > 0 && string(payload.Errors) != "null" {
-		return &Error{Status: http.StatusOK, Method: http.MethodPost, Path: "/graphql", Body: string(payload.Errors)}
+		return &Error{Status: http.StatusOK, Method: http.MethodPost, Path: graphQLPath, Body: string(payload.Errors)}
 	}
 	if out == nil {
 		return nil
