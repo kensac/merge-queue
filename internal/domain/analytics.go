@@ -26,6 +26,25 @@ type Exit struct {
 	Author string `json:"author,omitempty"`
 }
 
+// wait is how long the entry was in the queue, from queued to leaving it;
+// false when either time is missing.
+func (e Exit) wait() (time.Duration, bool) { return between(e.QueuedAt, e.At) }
+
+// tested is how long the batch it landed in took, from formed to landed;
+// false when either time is missing.
+func (e Exit) tested() (time.Duration, bool) { return between(e.TestedSince, e.At) }
+
+// between is how long passed from one of the state's times to another;
+// false when either does not parse.
+func between(from, to string) (time.Duration, bool) {
+	start, errStart := time.Parse(time.RFC3339, from)
+	end, errEnd := time.Parse(time.RFC3339, to)
+	if errStart != nil || errEnd != nil {
+		return 0, false
+	}
+	return end.Sub(start), true
+}
+
 // The kinds of Exit.
 const (
 	ExitLanded    = "landed"
@@ -135,10 +154,8 @@ func Analyze(state *State, now time.Time, window time.Duration) Analytics {
 		case ExitLanded:
 			a.Landed++
 			batches[outcome.Batch] = outcome.BatchSize
-			queued, errQueued := time.Parse(time.RFC3339, outcome.QueuedAt)
-			landed, errLanded := time.Parse(time.RFC3339, outcome.At)
-			if errQueued == nil && errLanded == nil {
-				waits = append(waits, landed.Sub(queued))
+			if wait, ok := outcome.wait(); ok {
+				waits = append(waits, wait)
 			}
 		case ExitEvicted:
 			a.Evicted++
@@ -155,11 +172,8 @@ func Analyze(state *State, now time.Time, window time.Duration) Analytics {
 		}
 		a.MeanBatchSize = float64(total) / float64(a.Landings)
 	}
-	if len(waits) > 0 {
-		slices.Sort(waits)
-		a.MedianWait = waits[len(waits)/2]
-		a.P90Wait = waits[min(len(waits)-1, len(waits)*9/10)]
-	}
+	slices.Sort(waits)
+	a.MedianWait, a.P90Wait = percentile(waits, medianPercent), percentile(waits, p90Percent)
 	for _, flake := range state.Flakes {
 		if within(flake.At) {
 			a.Flakes[flake.Check] = FlakeCount{Count: a.Flakes[flake.Check].Count + 1, Last: flake.Batch}
@@ -208,6 +222,31 @@ func (a Analytics) FlakyChecks() string {
 		fmt.Fprintf(&b, "| %s | %d |\n", escapeCell(string(check)), a.Flakes[check].Count)
 	}
 	return b.String()
+}
+
+// The percentiles the analytics report.
+const (
+	medianPercent = 50
+	p90Percent    = 90
+)
+
+// percentile is the duration percent of the way through sorted ones, 0 for
+// none: the one at index n*percent/100, or the last. For the median that is
+// the upper of an even count's middle two. It is not the nearest rank, which
+// sits one lower whenever n*percent is a multiple of 100; the figures the
+// queue has always reported are these.
+func percentile(sorted []time.Duration, percent int) time.Duration {
+	if len(sorted) == 0 {
+		return 0
+	}
+	return sorted[min(len(sorted)-1, len(sorted)*percent/100)]
+}
+
+// median is the median of durations in any order, 0 for none.
+func median(durations []time.Duration) time.Duration {
+	sorted := slices.Clone(durations)
+	slices.Sort(sorted)
+	return percentile(sorted, medianPercent)
 }
 
 func sortedKeys[K ~string, V any](m map[K]V) []K {

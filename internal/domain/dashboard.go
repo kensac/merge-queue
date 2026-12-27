@@ -276,22 +276,11 @@ func batchDurations(state *State) []time.Duration {
 			continue
 		}
 		seen[exit.Batch] = true
-		formed, errFormed := time.Parse(time.RFC3339, exit.TestedSince)
-		landed, errLanded := time.Parse(time.RFC3339, exit.At)
-		if errFormed == nil && errLanded == nil && landed.After(formed) {
-			durations = append(durations, landed.Sub(formed))
+		if took, ok := exit.tested(); ok && took > 0 {
+			durations = append(durations, took)
 		}
 	}
 	return durations
-}
-
-func median(durations []time.Duration) time.Duration {
-	if len(durations) == 0 {
-		return 0
-	}
-	sorted := slices.Clone(durations)
-	slices.Sort(sorted)
-	return sorted[len(sorted)/2]
 }
 
 func (d *dashboard) batches() {
@@ -511,10 +500,8 @@ func (d *dashboard) landed() {
 	d.line("|---|--:|--:|--:|")
 	for _, exit := range landed {
 		inQueue := ""
-		queued, errQueued := time.Parse(time.RFC3339, exit.QueuedAt)
-		at, errAt := time.Parse(time.RFC3339, exit.At)
-		if errQueued == nil && errAt == nil {
-			inQueue = humanDuration(at.Sub(queued))
+		if wait, ok := exit.wait(); ok {
+			inQueue = humanDuration(wait)
 		}
 		ago := d.since(exit.At)
 		if ago != "" {
@@ -596,69 +583,79 @@ func (d *dashboard) windowSummary() {
 	d.line("")
 }
 
-// charts are the last ChartDays days' landings and median waits, as
-// GitHub renders mermaid.
-func (d *dashboard) charts() {
-	day := func(at string) (int, bool) {
-		when, err := time.Parse(time.RFC3339, at)
-		if err != nil {
-			return 0, false
-		}
-		today := d.now.UTC().Truncate(24 * time.Hour)
-		index := ChartDays - 1 - int(today.Sub(when.UTC().Truncate(24*time.Hour))/(24*time.Hour))
-		return index, index >= 0 && index < ChartDays
+// chartDay is one UTC day of the charts: the landings on it, and how long
+// each of them waited.
+type chartDay struct {
+	date     time.Time
+	landings int
+	waits    []time.Duration
+}
+
+// dailyLandings are the last ChartDays UTC days up to now's, oldest first,
+// with what landed on each, and whether anything landed on any.
+func dailyLandings(history []Exit, now time.Time) (days []chartDay, landed bool) {
+	today := now.UTC().Truncate(day)
+	days = make([]chartDay, ChartDays)
+	for i := range days {
+		days[i].date = today.AddDate(0, 0, i-(ChartDays-1))
 	}
-	landings := make([]int, ChartDays)
-	waits := make([][]time.Duration, ChartDays)
-	landed := false
-	for _, exit := range d.r.state.History {
-		index, inside := day(exit.At)
-		if exit.Kind != ExitLanded || !inside {
+	for _, exit := range history {
+		at, err := time.Parse(time.RFC3339, exit.At)
+		if exit.Kind != ExitLanded || err != nil {
+			continue
+		}
+		index := ChartDays - 1 - int(today.Sub(at.UTC().Truncate(day))/day)
+		if index < 0 || index >= ChartDays {
 			continue
 		}
 		landed = true
-		landings[index]++
-		queued, errQueued := time.Parse(time.RFC3339, exit.QueuedAt)
-		at, errAt := time.Parse(time.RFC3339, exit.At)
-		if errQueued == nil && errAt == nil {
-			waits[index] = append(waits[index], at.Sub(queued))
+		days[index].landings++
+		if wait, ok := exit.wait(); ok {
+			days[index].waits = append(days[index].waits, wait)
 		}
 	}
+	return days, landed
+}
+
+// charts are the last ChartDays days' landings and median waits, as
+// GitHub renders mermaid. A day on which nothing landed plots a wait of 0:
+// mermaid's xychart cannot leave a point out, so 0 stands for none.
+func (d *dashboard) charts() {
+	days, landed := dailyLandings(d.r.state.History, d.now)
 	if !landed {
 		return
 	}
-	labels := make([]string, ChartDays)
-	counts := make([]string, ChartDays)
-	minutes := make([]string, ChartDays)
-	most, longest := 1, 1
-	for i := range ChartDays {
-		date := d.now.UTC().Truncate(24*time.Hour).AddDate(0, 0, i-ChartDays+1)
-		labels[i] = `"` + date.Format("01-02") + `"`
-		counts[i] = strconv.Itoa(landings[i])
-		most = max(most, landings[i])
-		wait := int(median(waits[i]) / time.Minute)
-		minutes[i] = strconv.Itoa(wait)
-		longest = max(longest, wait)
+	labels := make([]string, len(days))
+	landings := make([]int, len(days))
+	minutes := make([]int, len(days))
+	for i, each := range days {
+		labels[i] = strconv.Quote(each.date.Format("01-02"))
+		landings[i] = each.landings
+		minutes[i] = int(median(each.waits) / time.Minute)
 	}
 	d.line("<details><summary><b>The last %d days</b></summary>", ChartDays)
 	d.line("")
-	d.line("```mermaid")
-	d.line("xychart-beta")
-	d.line(`    title "Pull requests landed per day"`)
-	d.line("    x-axis [%s]", strings.Join(labels, ", "))
-	d.line(`    y-axis "Landed" 0 --> %d`, most)
-	d.line("    bar [%s]", strings.Join(counts, ", "))
-	d.line("```")
-	d.line("")
-	d.line("```mermaid")
-	d.line("xychart-beta")
-	d.line(`    title "Median wait per day (minutes)"`)
-	d.line("    x-axis [%s]", strings.Join(labels, ", "))
-	d.line(`    y-axis "Minutes" 0 --> %d`, longest)
-	d.line("    line [%s]", strings.Join(minutes, ", "))
-	d.line("```")
-	d.line("")
+	d.chart("Pull requests landed per day", "Landed", "bar", labels, landings)
+	d.chart("Median wait per day (minutes)", "Minutes", "line", labels, minutes)
 	d.line("</details>")
+	d.line("")
+}
+
+// chart is one mermaid xychart of a value per label, drawn with mark (bar or
+// line). Its y-axis ends at the largest value, and at 1 when all are 0, so
+// the axis always spans something.
+func (d *dashboard) chart(title, axis, mark string, labels []string, values []int) {
+	plotted := make([]string, len(values))
+	for i, value := range values {
+		plotted[i] = strconv.Itoa(value)
+	}
+	d.line("```mermaid")
+	d.line("xychart-beta")
+	d.line("    title %q", title)
+	d.line("    x-axis [%s]", strings.Join(labels, ", "))
+	d.line("    y-axis %q 0 --> %d", axis, max(1, slices.Max(values)))
+	d.line("    %s [%s]", mark, strings.Join(plotted, ", "))
+	d.line("```")
 	d.line("")
 }
 
