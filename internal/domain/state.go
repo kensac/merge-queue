@@ -184,7 +184,8 @@ func (s *State) Clone() *State {
 	if err != nil {
 		panic(err) // a State always encodes
 	}
-	clone, err := DecodeState(data)
+	// Unchecked: a copy is as sound as its original, and no more.
+	clone, err := decodeState(data)
 	if err != nil {
 		panic(err)
 	}
@@ -235,8 +236,21 @@ func (s *State) Encode() ([]byte, error) {
 var ErrStateVersion = errors.New("unsupported merge queue state version")
 
 // DecodeState reads a state file. Fields it does not know are ignored: the
-// state outlives the code that wrote it.
+// state outlives the code that wrote it. A state the queue could not have
+// written is refused (ErrStateCorrupt).
 func DecodeState(data []byte) (*State, error) {
+	state, err := decodeState(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := state.check(); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
+// decodeState reads a state file without checking what it holds.
+func decodeState(data []byte) (*State, error) {
 	var probe struct {
 		Version json.RawMessage `json:"version"`
 	}
@@ -258,6 +272,12 @@ func DecodeState(data []byte) (*State, error) {
 			delete(state.Entries, number)
 		}
 	}
+	// A batch that holds no entry tests nothing, and the queue never writes
+	// one: it is dropped like a null entry. The planner then abandons what
+	// was built on it and deletes its branch as an orphan.
+	state.Batches = slices.DeleteFunc(state.Batches, func(batch *Batch) bool {
+		return batch == nil || len(batch.Entries) == 0
+	})
 	for _, batch := range state.Batches {
 		// A state written before Reruns counted one rerun per check run it
 		// lists, at least the attempts started.
@@ -266,4 +286,21 @@ func DecodeState(data []byte) (*State, error) {
 		}
 	}
 	return state, nil
+}
+
+// ErrStateCorrupt is a state file that reads as JSON but is not a state the
+// queue could have written: one edited by hand, or damaged.
+var ErrStateCorrupt = errors.New("the merge queue state is corrupt")
+
+// check refuses a state whose entry is filed under another pull request's
+// number: the queue finds an entry by the one and orders it by the other,
+// so it cannot tell which pull request was meant. An error names what to
+// repair in the state file.
+func (s *State) check() error {
+	for _, number := range s.QueuedEntries() {
+		if entry := s.Entries[number]; entry.PullRequest != number {
+			return fmt.Errorf("%w: the entry under %d says it is %s", ErrStateCorrupt, int(number), entry.PullRequest)
+		}
+	}
+	return nil
 }
