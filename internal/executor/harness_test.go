@@ -387,8 +387,8 @@ func testutilOK(dir string, args ...string) error {
 func (w *world) landed() []int {
 	var out []int
 	subjects := w.commitsOnMain()
-	for i := len(subjects) - 1; i >= 0; i-- {
-		if number := landedNumber(subjects[i]); number != "" {
+	for _, subject := range slices.Backward(subjects) {
+		if number := landedNumber(subject); number != "" {
 			n, _ := strconv.Atoi(number)
 			out = append(out, n)
 		}
