@@ -15,19 +15,10 @@
       "why": "the only ready entry"
     }
   ],
-  "dashboard_digest": "a87dff92d2486e20",
-  "dashboard_times_digest": "3187f84759609507",
-  "dashboard_written_at": "2026-12-27T13:00:06+00:00",
+  "dashboard_digest": "3050c5a8ff11d90a",
+  "dashboard_times_digest": "46f9a846b87cd71b",
+  "dashboard_written_at": "2026-12-27T13:05:18+00:00",
   "entries": {
-    "115": {
-      "batch_limit": null,
-      "comment_id": 8120902245,
-      "enqueued_at": "2026-12-27T13:00:06+00:00",
-      "head": "a63853437e44fac8cd0745d2d5a77bf2e3bf41de",
-      "pr": 115,
-      "priority": 1000,
-      "status_digest": "ff4c207dc0575919"
-    },
     "92": {
       "batch_limit": null,
       "comment_id": 8120901798,
@@ -35,7 +26,7 @@
       "head": "18db7fa8066279319f51f74bb5042039514e6e8f",
       "pr": 92,
       "priority": 0,
-      "status_digest": "ec55e539d2646b48"
+      "status_digest": "23b1ae8c6e3c7b2a"
     }
   },
   "history": [
@@ -375,6 +366,15 @@
       "queued_at": "2026-12-26T10:11:35+00:00",
       "tested_since": "2026-12-26T10:11:35+00:00",
       "title": "Send GraphQL mutations through Mutate, and test the rollup fallback and paged statuses"
+    },
+    {
+      "at": "2026-12-27T13:05:18+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 115,
+      "queued_at": "2026-12-27T13:00:06+00:00",
+      "reason": "the queue label was removed",
+      "title": "Cancel a pull request's own checks once it is batched, so this repository's CI runs once per change"
     }
   ],
   "landed": [
