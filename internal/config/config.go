@@ -548,7 +548,7 @@ func parseLanes(lanes table, c *Config) error {
 	}
 	c.LanePaths = map[string][]string{}
 	for name, value := range paths {
-		if name == "" || strings.ContainsAny(name, "+ \t") {
+		if name == "" || strings.ContainsAny(name, domain.LaneSeparator+" \t") {
 			errs = append(errs, errorf("[lanes] paths: %q cannot name a lane", name))
 			continue
 		}
