@@ -21,10 +21,14 @@ type BatchID int
 // CommitSHA is a commit's full object name.
 type CommitSHA string
 
+// shortSHALength is how many characters a commit's abbreviated name keeps:
+// git's default abbreviation, and what GitHub shows.
+const shortSHALength = 7
+
 // Short is the commit's abbreviated name.
 func (c CommitSHA) Short() string {
-	if len(c) > 7 {
-		return string(c[:7])
+	if len(c) > shortSHALength {
+		return string(c[:shortSHALength])
 	}
 	return string(c)
 }

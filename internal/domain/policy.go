@@ -18,13 +18,27 @@ type Ordering interface {
 // It returns a prefix of ready (formation never lets a later entry overtake
 // an earlier one; ordering is the Ordering's job) and honours each chosen
 // entry's SizeLimit. maxSize 0 is no limit.
+//
+// Bound is the formation's own bound on a batch's size, whatever is ready,
+// and how a batch says so in its Why; 0 and "" when it has none. A batch at
+// that bound cannot grow, so it is not held for more entries.
 type Formation interface {
 	Form(ready []*Entry, maxSize int) []*Entry
+	Bound() (size int, why string)
 }
 
+// The names of the orderings ([queue] ordering) and the formations
+// ([queue] formation).
+const (
+	OrderingPriorityFIFO = "priority-fifo"
+	OrderingFIFO         = "fifo"
+	FormationGreedy      = "greedy"
+	FormationSingle      = "single"
+)
+
 var (
-	orderings  = map[string]Ordering{"priority-fifo": PriorityThenFIFO{}, "fifo": FIFO{}}
-	formations = map[string]Formation{"greedy": Greedy{}, "single": Single{}}
+	orderings  = map[string]Ordering{OrderingPriorityFIFO: PriorityThenFIFO{}, OrderingFIFO: FIFO{}}
+	formations = map[string]Formation{FormationGreedy: Greedy{}, FormationSingle: Single{}}
 )
 
 // OrderingNamed is the ordering registered under name ([queue] ordering).
@@ -101,6 +115,9 @@ func (Greedy) Form(ready []*Entry, maxSize int) []*Entry {
 	return chosen
 }
 
+// Bound implements Formation: greedy has no bound of its own.
+func (Greedy) Bound() (int, string) { return 0, "" }
+
 // Single forms batches of one entry: the serial queue.
 type Single struct{}
 
@@ -110,6 +127,21 @@ func (Single) Form(ready []*Entry, _ int) []*Entry {
 		return nil
 	}
 	return ready[:1]
+}
+
+// Bound implements Formation: one entry, always.
+func (Single) Bound() (int, string) {
+	return 1, "one entry at a time (formation " + FormationSingle + ")"
+}
+
+// full reports whether a batch of these entries has no room for one more
+// under limit and each entry's own SizeLimit: the test Greedy makes of the
+// next entry, before that entry's own limit is known.
+func full(entries []*Entry, limit int) bool {
+	for _, entry := range entries {
+		limit = tighter(limit, entry.SizeLimit)
+	}
+	return limit != 0 && len(entries) >= limit
 }
 
 // tighter is the smaller of two size limits, where 0 and nil are none.

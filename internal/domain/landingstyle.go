@@ -22,5 +22,5 @@ func LandingStyleNamed(name string) (LandingStyle, error) {
 	case SquashLanding, MergeLanding:
 		return style, nil
 	}
-	return "", fmt.Errorf("unknown landing style %q; known: merge, squash", name)
+	return "", fmt.Errorf("unknown landing style %q; known: %s, %s", name, MergeLanding, SquashLanding)
 }

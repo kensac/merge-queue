@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -129,5 +130,61 @@ func TestAStateWithoutRerunAttemptsCountsItsRerunChecks(t *testing.T) {
 		"batches": [{"id": 1, "prs": [1], "reruns": [41, 43]}]}`))
 	if err != nil || decoded.Batches[0].Reruns != 2 || decoded.Batches[0].Attempt() != 3 {
 		t.Fatalf("decoded = %+v, err = %v", decoded.Batches[0], err)
+	}
+}
+
+// The state branch is edited by hand at times: a null where a batch or an
+// entry was is dropped, not a crash that stops every reconcile.
+func TestANullBatchOrEntryIsDropped(t *testing.T) {
+	t.Parallel()
+	decoded, err := domain.DecodeState([]byte(`{"version": 1, "next_batch": 3, "entries": {"1": null,
+		"2": {"pr": 2, "head": "h2"}}, "batches": [null, {"id": 2, "prs": [2], "reruns": [41]}, null]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Batches) != 1 || decoded.Batches[0].ID != 2 || decoded.Batches[0].Reruns != 1 {
+		t.Fatalf("batches = %+v", decoded.Batches)
+	}
+	if queued := decoded.QueuedEntries(); len(queued) != 1 || queued[0] != 2 {
+		t.Fatalf("entries = %v", queued)
+	}
+}
+
+// A pull request that landed squashed is closed, not merged, so it can be
+// reopened and land again: what is stacked on it adds to its newest landing.
+func TestTheLandedHeadIsTheNewestLanding(t *testing.T) {
+	t.Parallel()
+	state := domain.NewState()
+	state.Landed = []domain.LandedEntry{
+		{PullRequest: 1, Head: "first"}, {PullRequest: 2, Head: "other"}, {PullRequest: 1, Head: "second"},
+	}
+	if head := state.LandedHead(1); head != "second" {
+		t.Fatalf("landed head of #1 = %q", head)
+	}
+	if head := state.LandedHead(3); head != "" {
+		t.Fatalf("landed head of #3, which did not land = %q", head)
+	}
+}
+
+// Landed is bounded: one landing past MaxLanded drops the oldest, and what
+// is stacked on that one can no longer be queued on its landed head.
+func TestALandingPastTheBoundDropsTheOldestLanded(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	const landing = domain.MaxLanded + 1
+	for n := 1; n <= domain.MaxLanded; n++ {
+		f.state.Landed = append(f.state.Landed, domain.LandedEntry{
+			PullRequest: domain.PullRequestNumber(n), Head: domain.CommitSHA(fmt.Sprintf("h%d", n)),
+		})
+	}
+	f.queued(landing)
+	f.batch(&passed, landing)
+	plan, _ := f.plan()
+	landed := plan.State.Landed
+	if len(landed) != domain.MaxLanded || landed[0].PullRequest != 2 || landed[len(landed)-1].PullRequest != landing {
+		t.Fatalf("landed holds %d, from %s to %s", len(landed), landed[0].PullRequest, landed[len(landed)-1].PullRequest)
+	}
+	if head := plan.State.LandedHead(1); head != "" {
+		t.Fatalf("the oldest landing is still remembered, at %s", head)
 	}
 }
