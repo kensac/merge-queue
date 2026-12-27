@@ -157,7 +157,7 @@ func (n Notifier) send(ctx context.Context, destination Destination, items []Ite
 	var body []byte
 	switch destination.Kind {
 	case Slack:
-		body, _ = json.Marshal(map[string]string{"text": text})
+		body, _ = json.Marshal(map[string]string{"text": slackEscaper.Replace(text)})
 	case Discord:
 		// Discord would ping a mention; the queue only reports.
 		body, _ = json.Marshal(map[string]any{"content": fit(heading, lines, discordLimit), "allowed_mentions": map[string]any{"parse": []string{}}})
@@ -204,6 +204,13 @@ func (n Notifier) send(ctx context.Context, destination Destination, items []Ite
 	}
 	return nil
 }
+
+// slackEscaper makes text Slack shows as it is. Slack reads <!channel>,
+// <@U123> and <url|text> in a message as a ping or a link, and what happened
+// names things their authors chose (a conflicting path, a freezing issue's
+// title); the queue only reports. These three are the characters Slack says
+// to escape, and the only ones (https://api.slack.com/reference/surfaces/formatting#escaping).
+var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 func unset(variable string) error {
 	return fmt.Errorf("%s is not set in the action step's environment", variable)
