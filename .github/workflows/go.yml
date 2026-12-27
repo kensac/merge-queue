@@ -100,6 +100,11 @@ jobs:
     # -short skips the two sweeps of the queue's logic (random histories,
     # stopping after every write), which the Linux jobs run in full; every
     # other test runs, since git and paths are what differ here.
+    #
+    # The action's install step is tried here too, not in a job of its own:
+    # macOS runners are the scarcest, and with two macOS jobs to a run the
+    # second waited up to 35 minutes for one while a dozen pull requests
+    # were open, and every batch waits for this job.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -112,6 +117,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -short ./...
+      - uses: ./.github/actions/install
 
   release-files:
     # release/checksums.txt must be what this source builds, or the action
@@ -151,40 +157,14 @@ jobs:
           case "$out" in v2.*) ;; *) echo "::error::expected a v2 module version, got $out"; exit 1 ;; esac
 
   install:
-    # The action's install step on each runner it supports: the released
-    # binary when this commit is a release's source, a build otherwise.
+    # The action's install step on the Linux runners it supports; the
+    # other-systems job runs the same step on macOS and Windows.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: install
-        shell: bash
-        env:
-          ACTION_PATH: ${{ github.workspace }}
-          RELEASE_REPOSITORY: ${{ github.repository }}
-        run: scripts/install.sh
-      - if: steps.install.outputs.build == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - if: steps.install.outputs.build == 'true'
-        shell: bash
-        env:
-          BIN: ${{ steps.install.outputs.bin }}
-          VERSION: ${{ steps.install.outputs.version }}
-        run: CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$VERSION" -o "$BIN" ./cmd/merge-queue
-      - name: Run it
-        shell: bash
-        env:
-          BIN: ${{ steps.install.outputs.bin }}
-        run: |
-          version=$("$BIN" version)
-          echo "merge-queue $version"
-          if [ -f release/VERSION ] && [ "$(scripts/source-digest.sh)" = "$(cat release/source.sha256)" ]; then
-            test "$version" = "$(cat release/VERSION)"
-          fi
+      - uses: ./.github/actions/install
