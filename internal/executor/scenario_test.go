@@ -475,10 +475,6 @@ func TestUnderTheMergeLandingTheQueueRecoversFromAReconcileStoppingAfterAnyWrite
 	recoversFromStoppingAfterAnyWrite(t, domain.MergeLanding)
 }
 
-// thirdPullRequest is the pull request the sweep opens once batch 1 has its
-// batch pull request, which GitHub numbered 3.
-const thirdPullRequest = 4
-
 // recoversFromStoppingAfterAnyWrite sweeps the reconcile that does the most:
 // it lands batch 1 (moves the base, tells its pull requests, closes them,
 // deletes their branches and the batch's) and forms batch 2.
@@ -488,7 +484,7 @@ func recoversFromStoppingAfterAnyWrite(t *testing.T, landing domain.LandingStyle
 		w.openPullRequest(1, file("a.txt"), label)
 		w.openPullRequest(2, file("b.txt"), label)
 		w.reconcileOK()
-		w.openPullRequest(thirdPullRequest, file("c.txt"), label)
+		w.openPullRequest(3, file("c.txt"), label)
 		w.ci()
 	}
 	// The reference: the writes the next reconcile makes when nothing fails.
@@ -516,13 +512,13 @@ func recoversFromStoppingAfterAnyWrite(t *testing.T, landing domain.LandingStyle
 				w.gh.Fault = nil
 				w.invariants()
 				w.settle(6)
-				if got := w.landed(); !slices.Equal(got, []int{1, 2, thirdPullRequest}) {
+				if got := w.landed(); !slices.Equal(got, []int{1, 2, 3}) {
 					t.Fatalf("landed = %v", got)
 				}
 				if branches := w.batchBranches(); len(branches) != 0 {
 					t.Fatalf("batch branches left behind: %v", branches)
 				}
-				for _, number := range []int{1, 2, thirdPullRequest} {
+				for _, number := range []int{1, 2, 3} {
 					if comment := w.gh.Comment(number); strings.Contains(comment, "removed from the queue") {
 						t.Fatalf("#%d landed, and its status comment says it was removed:\n%s", number, comment)
 					}
