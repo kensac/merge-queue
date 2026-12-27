@@ -15,9 +15,9 @@
       "why": "the only ready entry"
     }
   ],
-  "dashboard_digest": "fb93006aff37c985",
-  "dashboard_times_digest": "c6ba6e7b108f1c6e",
-  "dashboard_written_at": "2026-12-27T13:10:25+00:00",
+  "dashboard_digest": "e735d5be5593f718",
+  "dashboard_times_digest": "7a32aaae7f5cbccd",
+  "dashboard_written_at": "2026-12-27T13:15:34+00:00",
   "entries": {
     "102": {
       "batch_limit": null,
@@ -26,7 +26,25 @@
       "head": "eac8b01f924c84b1c54f37474c5b40e964026815",
       "pr": 102,
       "priority": 0,
-      "status_digest": "0c900c8ca84cac49"
+      "status_digest": "97444c8828a17194"
+    },
+    "103": {
+      "batch_limit": null,
+      "comment_id": 8121197594,
+      "enqueued_at": "2026-12-27T13:15:34+00:00",
+      "head": "ecfe51b9d3a14c9ea7d08d8baa42966df9786852",
+      "pr": 103,
+      "priority": 0,
+      "status_digest": "1eb300fb0b63bfd6"
+    },
+    "107": {
+      "batch_limit": null,
+      "comment_id": 8121197976,
+      "enqueued_at": "2026-12-27T13:15:34+00:00",
+      "head": "498c2b3aceb4336344195687ddf2b73a84d98825",
+      "pr": 107,
+      "priority": 0,
+      "status_digest": "95713eda8932bef7"
     },
     "110": {
       "batch_limit": null,
@@ -35,7 +53,7 @@
       "head": "389733342fd74955cfb89f763995cc028053e92b",
       "pr": 110,
       "priority": 0,
-      "status_digest": "f8c0c2588047aa51"
+      "status_digest": "ac7f7a366a5e2d70"
     },
     "92": {
       "batch_limit": null,
@@ -44,7 +62,25 @@
       "head": "18db7fa8066279319f51f74bb5042039514e6e8f",
       "pr": 92,
       "priority": 0,
-      "status_digest": "077c9a5f53919184"
+      "status_digest": "cc5b8c5ee1f760bd"
+    },
+    "96": {
+      "batch_limit": null,
+      "comment_id": 8121196558,
+      "enqueued_at": "2026-12-27T13:15:34+00:00",
+      "head": "21cb87dbdae04eaadac43c7a32da61a336698bab",
+      "pr": 96,
+      "priority": 0,
+      "status_digest": "dd3f2e9f76f2564d"
+    },
+    "99": {
+      "batch_limit": null,
+      "comment_id": 8121196906,
+      "enqueued_at": "2026-12-27T13:15:34+00:00",
+      "head": "2646d6516be2e3fe8b994a10eaa95ae1b5f92ea2",
+      "pr": 99,
+      "priority": 0,
+      "status_digest": "acd1a5a8a580e82f"
     }
   },
   "history": [
