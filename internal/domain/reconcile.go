@@ -314,53 +314,56 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 	if r.landingPending() {
 		panic("NextLanding called before RecordLanding")
 	}
-	for !r.advanced && len(r.state.Batches) > 0 {
-		first := r.state.Batches[0]
-		if first.BatchBase != r.baseHead {
-			r.abandonFrom(0, fmt.Sprintf("%s moved to %s outside the queue", r.settings.Base, r.baseHead.Short()))
-			break
-		}
-		for index := 1; index < len(r.state.Batches); index++ {
-			if r.state.Batches[index].BatchBase != r.state.Batches[index-1].Candidate {
-				r.abandonFrom(index, "its batch base is no longer the batch before it")
-				break
-			}
-		}
-		// landing stays nil when the first batch waits, or when the queue is
-		// frozen: either way the chain is walked as far as it goes.
-		var landing *FastForwardBase
-		verdict, judged := r.snapshot.BatchVerdicts[first.ID]
-		switch {
-		case !judged:
-		case verdict.Outcome == Pending && len(verdict.Cancelled) > 0:
-			r.rerunCancelled(first, verdict)
-		case verdict.Outcome == Failed && r.retryFailed(first, verdict):
-		case verdict.Outcome == Failed:
-			switch stands, through := r.failureStands(0); {
-			case through > 0:
-				landing = r.landThrough(through, fmt.Sprintf("it failed, but batch %d, built on it, passed",
-					r.state.Batches[through].ID))
-			case stands:
-				r.bisect(first, verdict)
-			}
-		case verdict.Outcome == Passed:
-			landing = r.landThrough(0, "")
-		case r.settings.OptimisticLanding:
-			if through := r.passedBehind(0); through > 0 {
-				landing = r.landThrough(through, fmt.Sprintf("it is still testing, but batch %d, built on it, passed",
-					r.state.Batches[through].ID))
-			}
-		}
-		if landing != nil {
+	if !r.advanced && len(r.state.Batches) > 0 {
+		if landing := r.advanceFirst(); landing != nil {
 			return landing
 		}
-		break
 	}
 	// What follows acts on the batches behind the first, which a freeze does
 	// not stop testing.
 	r.failFast()
 	r.startSecondStages()
 	r.advanced = true
+	return nil
+}
+
+// advanceFirst checks the chain against the base head and acts on the first
+// batch's verdict. It returns the landing to make, or nil when the first
+// batch waits, was bisected, retried or abandoned, or the queue is frozen.
+func (r *Reconciliation) advanceFirst() *FastForwardBase {
+	first := r.state.Batches[0]
+	if first.BatchBase != r.baseHead {
+		r.abandonFrom(0, fmt.Sprintf("%s moved to %s outside the queue", r.settings.Base, r.baseHead.Short()))
+		return nil
+	}
+	for index := 1; index < len(r.state.Batches); index++ {
+		if r.state.Batches[index].BatchBase != r.state.Batches[index-1].Candidate {
+			r.abandonFrom(index, "its batch base is no longer the batch before it")
+			break
+		}
+	}
+	verdict, judged := r.snapshot.BatchVerdicts[first.ID]
+	switch {
+	case !judged:
+	case verdict.Outcome == Pending && len(verdict.Cancelled) > 0:
+		r.rerunCancelled(first, verdict)
+	case verdict.Outcome == Failed && r.retryFailed(first, verdict):
+	case verdict.Outcome == Failed:
+		switch stands, through := r.failureStands(0); {
+		case through > 0:
+			return r.landThrough(through, fmt.Sprintf("it failed, but batch %d, built on it, passed",
+				r.state.Batches[through].ID))
+		case stands:
+			r.bisect(first, verdict)
+		}
+	case verdict.Outcome == Passed:
+		return r.landThrough(0, "")
+	case r.settings.OptimisticLanding:
+		if through := r.passedBehind(0); through > 0 {
+			return r.landThrough(through, fmt.Sprintf("it is still testing, but batch %d, built on it, passed",
+				r.state.Batches[through].ID))
+		}
+	}
 	return nil
 }
 
