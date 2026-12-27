@@ -46,6 +46,9 @@ type derived struct {
 	// alone or "": both match globs against every changed file.
 	lanes      map[PullRequestNumber]Lane
 	isolations map[PullRequestNumber]string
+	// headOwners are this repository's pull requests by head branch,
+	// ascending, in any state: what a stacked pull request is stacked on.
+	headOwners map[BranchName][]PullRequestNumber
 }
 
 // remembered is the value kept for a pull request, worked out the first time
