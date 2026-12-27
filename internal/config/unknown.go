@@ -25,8 +25,9 @@ func unknownNames(data map[string]any) error {
 		}
 		// A key above the first [table] line belongs to no table.
 		if owners := tablesWith(name); len(owners) > 0 {
-			errs = append(errs, errorf("%s is set outside any table: it is a [%s] key, so put it under a [%s] line",
-				name, owners[0], owners[0]))
+			lines := "[" + strings.Join(owners, "] or [") + "]"
+			errs = append(errs, errorf("%s is set outside any table: it is a %s key, so put it under a %s line",
+				name, lines, lines))
 		} else {
 			errs = append(errs, errorf("%s is set outside any table: every key goes under its table's line, such as [checks]", name))
 		}

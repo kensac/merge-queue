@@ -48,6 +48,10 @@ func TestAnUnknownNameSaysWhatWasMeant(t *testing.T) {
 			"workflows = [\"ci.yml\"]\n",
 			[]string{"workflows is set outside any table: it is a [checks] key, so put it under a [checks] line"},
 		},
+		"a key of two tables above every table": {
+			"label = \"x\"\n" + checksSection,
+			[]string{"label is set outside any table: it is a [dashboard] or [queue] key, so put it under a [dashboard] or [queue] line"},
+		},
 		"an unknown key above every table": {
 			"zzz = 1\n" + checksSection,
 			[]string{"zzz is set outside any table: every key goes under its table's line"},
