@@ -20,9 +20,15 @@ documentation. If a change needs a new concept, add it there first.
   what the queue decides is a change here, shown by a golden plan.
 - `internal/executor`: reads a snapshot, steps the planner, applies its
   actions through the ports in `ports.go`.
-- `internal/githubapi`, `internal/gitrepo`, `internal/statestore`: the
-  adapters behind the ports.
+- `internal/githubapi`, `internal/gitrepo`, `internal/statestore`,
+  `internal/lanecommand`, `internal/notify`: the adapters behind the ports.
+- `internal/cli`: the command line. It reads flags and the environment and
+  wires the adapters to the executor.
+- `internal/config`, `internal/commands`, `internal/setupcheck`: the
+  configuration, the comment commands, and the check of a repository's
+  wiring.
 - `internal/fakegithub`: a fake GitHub over a real git repository, for tests.
+  `internal/testutil` builds the git repositories they use.
 
 ## Making a change
 
