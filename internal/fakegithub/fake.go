@@ -175,6 +175,9 @@ type Fake struct {
 	RefusedReruns []int64
 	// Cancelled lists the workflow runs cancelled.
 	Cancelled []int64
+	// FilesServed is the changed files last served for each pull request:
+	// what the queue last knew it to change.
+	FilesServed map[int][]string
 	// Protection lists the required checks classic branch protection
 	// reports for the base, or nil for an unprotected base.
 	Protection []string
@@ -224,6 +227,7 @@ func New(t testing.TB, bare string) *Fake {
 		PullRequests:       map[int]*PullRequest{},
 		Permissions:        map[string]string{},
 		CustomRoles:        map[string]string{},
+		FilesServed:        map[int][]string{},
 		Checks:             map[string][]*CheckRun{},
 		Statuses:           map[string][]*Status{},
 		Labels:             map[string]bool{},
@@ -1224,13 +1228,16 @@ func (f *Fake) pullFiles(match []string, query url.Values, _ []byte) answer {
 	return f.paginate("/repos/"+Repository+"/pulls/"+match[1]+"/files", query, items)
 }
 
-// changedFiles are the paths a pull request changes against its base branch.
+// changedFiles are the paths a pull request changes against its base branch,
+// noted as served.
 func (f *Fake) changedFiles(pullRequest *PullRequest) ([]string, error) {
 	changed, err := f.git("diff", "--name-only", "refs/heads/"+pullRequest.Base+"..."+pullRequest.Head)
 	if err != nil {
 		return nil, err
 	}
-	return strings.Fields(changed), nil
+	files := strings.Fields(changed)
+	f.FilesServed[pullRequest.Number] = files
+	return files, nil
 }
 
 func (f *Fake) listComments(match []string, query url.Values, _ []byte) answer {
