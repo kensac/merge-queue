@@ -33,8 +33,33 @@ func (p *Planner) Settings() Settings { return p.settings }
 
 // MaxRerunsPerBatch bounds how many attempts beyond the first the queue
 // starts for one batch whose checks were cancelled (Batch.Reruns), before it
-// abandons the batch and builds another.
+// abandons the batch and builds another. Three rides out a lost
+// runner or a run replaced in its concurrency group; checks still cancelled
+// after that are cancelled by something a rerun does not fix.
 const MaxRerunsPerBatch = 3
+
+// The colours of the labels the queue creates, from GitHub's default label
+// palette so they sit with a repository's own: green to go, red for the
+// urgent one, yellow for the ones that only reorder, blue for a freeze.
+const (
+	queueLabelColour    = "0e8a16"
+	hotfixLabelColour   = "b60205"
+	priorityLabelColour = "fbca04"
+	freezeLabelColour   = "1d76db"
+)
+
+// labelColour is the colour one of the queue's labels is created with.
+func (s Settings) labelColour(label LabelName) string {
+	switch {
+	case label == s.HotfixLabel:
+		return hotfixLabelColour
+	case slices.Contains(s.PriorityLabels(), label):
+		return priorityLabelColour
+	case label == s.FreezeLabel:
+		return freezeLabelColour
+	}
+	return queueLabelColour
+}
 
 // Reconciliation is one reconcile being planned. Two decisions depend on
 // what a write did, so it is planned in steps:
@@ -104,16 +129,7 @@ func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
 	// Missing labels are the configured names themselves, so they compare
 	// exactly.
 	for _, label := range snapshot.MissingLabels {
-		colour := "0e8a16"
-		switch {
-		case label == p.settings.HotfixLabel:
-			colour = "b60205"
-		case slices.Contains(p.settings.PriorityLabels(), label):
-			colour = "fbca04"
-		case label == p.settings.FreezeLabel:
-			colour = "1d76db"
-		}
-		r.act(CreateLabel{Label: label, Colour: colour})
+		r.act(CreateLabel{Label: label, Colour: p.settings.labelColour(label)})
 	}
 	return r
 }
@@ -507,6 +523,12 @@ func (r *Reconciliation) bisect(batch *Batch, verdict Verdict) {
 // and its entries batched again. A cancelled check whose workflow run is
 // still going waits for it to complete, as GitHub refuses to rerun it
 // before; one whose rerun GitHub accepted waits for that rerun's checks.
+//
+// Only the first batch is rerun. A cancelled batch behind it waits to be
+// first: checks are most often cancelled by a concurrency group shared with
+// the batch ahead, where rerunning the later batch would cancel the earlier
+// one in turn, and a rerun there would spend CI on a batch that is
+// abandoned if the one ahead fails.
 func (r *Reconciliation) rerunCancelled(batch *Batch, verdict Verdict) {
 	rerun, fromActions := r.rerunOf(verdict, verdict.Cancelled, batch.RerunChecks)
 	switch {

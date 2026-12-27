@@ -714,6 +714,12 @@ var scenarios = map[string]func(f *fixture){
 		batch.Retries, batch.FlakyCandidates = 1, []domain.CheckName{"a"}
 		f.batch(&passed, 2)
 	},
+	"a cancelled batch behind the first waits to be first": func(f *fixture) {
+		f.queued(1, 2)
+		f.batch(&pending, 1)
+		cancelled := cancelledBy("https://github.com/o/r/actions/runs/50/job/51")
+		f.batch(&cancelled, 2)
+	},
 	"a cancelled batch within the depth does not hold up a failed one": func(f *fixture) {
 		f.settings.PendingFailureDepth = 1
 		f.queued(1, 2)
