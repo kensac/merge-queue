@@ -300,7 +300,8 @@ entry's superseded own checks, dispatch a workflow.
 
 **Status comment.** The one comment the queue keeps on each pull request it
 holds, marked `<!-- merge-queue-status -->`: position, batch, CI link, or why
-the entry left. Rewritten only when its text changes.
+the entry left and what to do next for that reason, naming the base branch
+and the queue label. Rewritten only when its text changes.
 
 **Commit status.** The `merge-queue` commit status the queue sets on each
 entry's queued head: pending while queued, success when landed, failure when

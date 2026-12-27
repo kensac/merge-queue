@@ -67,8 +67,8 @@ func QueuedComment(view EntryView, repository string, queueLabel LabelName) stri
 }
 
 // DepartedComment is the status comment on a pull request that left the
-// queue without landing.
-func DepartedComment(reason DepartureReason, detail string) string {
+// queue without landing: why, and what to do about it (NextStep).
+func DepartedComment(reason DepartureReason, detail string, base BranchName, queueLabel LabelName) string {
 	if detail != "" {
 		detail = fmt.Sprintf(" (%s)", detail)
 	}
@@ -76,7 +76,7 @@ func DepartedComment(reason DepartureReason, detail string) string {
 		StatusCommentMarker,
 		fmt.Sprintf("**Merge queue:** removed from the queue: %s%s.", reason.Text(), detail),
 		"",
-		"Fix it and label it again, or comment `/queue`, to requeue.",
+		NextStep(reason, base, queueLabel),
 	}, "\n")
 }
 

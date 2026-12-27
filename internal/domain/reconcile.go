@@ -242,7 +242,10 @@ func (r *Reconciliation) removeEntry(number PullRequestNumber, reason DepartureR
 func (r *Reconciliation) announceDeparture(number PullRequestNumber, head CommitSHA, comment *CommentID,
 	reason DepartureReason, detail string,
 ) {
-	r.act(WriteStatusComment{Entry: number, Comment: comment, Body: DepartedComment(reason, detail)})
+	r.act(WriteStatusComment{
+		Entry: number, Comment: comment,
+		Body: DepartedComment(reason, detail, r.settings.Base, r.settings.QueueLabel),
+	})
 	if pullRequest := r.snapshot.PullRequests[number]; pullRequest != nil && pullRequest.State == PullRequestOpen {
 		if labels := pullRequest.LabelsAmong(r.settings.QueueLabels()...); len(labels) > 0 {
 			r.act(RemoveLabels{Entry: number, Labels: labels})

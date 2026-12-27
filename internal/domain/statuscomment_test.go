@@ -8,10 +8,12 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
-// The golden files are what the Python implementation (v1.x) wrote for the
-// same views. The queue rewrites a comment only when its text's digest
-// changes, so matching them byte for byte means switching implementations
-// rewrites no comment.
+// The queued and landed golden files are what the Python implementation
+// (v1.x) wrote for the same views. The queue rewrites a comment only when its
+// text's digest changes, so matching them byte for byte means switching
+// implementations rewrites no comment. A departed comment is written once,
+// as its entry leaves, and no digest of it is kept: its text is the queue's
+// own, ending with the next step for its reason (nextstep_test.go).
 func TestStatusCommentsMatchTheirGoldenText(t *testing.T) {
 	t.Parallel()
 	batch := &domain.Batch{ID: 4, Branch: "merge-queue/batch-4", BatchBase: domain.CommitSHA(strings.Repeat("a", 40)),
@@ -29,8 +31,8 @@ func TestStatusCommentsMatchTheirGoldenText(t *testing.T) {
 			"o/r", "ready-to-merge"),
 		"queued-ready.md": domain.QueuedComment(domain.EntryView{Position: 2, Total: 3, Summary: "Queued, position 2 of 3"},
 			"o/r", "ready-to-merge"),
-		"removed.md":       domain.DepartedComment(domain.EvictedFailedAlone, "failed: [check](https://ci/1)"),
-		"removed-plain.md": domain.DepartedComment(domain.WithdrawnUnlabelled, ""),
+		"removed.md":       domain.DepartedComment(domain.EvictedFailedAlone, "failed: [check](https://ci/1)", "main", "ready-to-merge"),
+		"removed-plain.md": domain.DepartedComment(domain.WithdrawnUnlabelled, "", "main", "ready-to-merge"),
 		"landed.md":        domain.LandedComment(batch, 9, "o/r", "main"),
 	}
 	for name, got := range cases {

@@ -23,10 +23,13 @@ type EvictionReason string
 const (
 	EvictedOwnChecksFailed EvictionReason = "a required check failed on the pull request's own head"
 	EvictedAdmissionRule   EvictionReason = "its title or body failed an admission rule"
-	EvictedConflict        EvictionReason = "it does not apply cleanly; rebase it onto main and label it again"
-	EvictedWorkflowChange  EvictionReason = "it changes .github/workflows, which the workflow token cannot push; merge it directly"
-	EvictedNoChanges       EvictionReason = "it has no changes left against main"
-	EvictedFailedAlone     EvictionReason = "its batch failed and it failed again when tested on its own"
+	// EvictedConflict and EvictedNoChanges name no branch: the base is
+	// configured, and an entry may conflict with, or add nothing to, the
+	// entries ahead of it in its batch rather than the base.
+	EvictedConflict       EvictionReason = "it does not apply cleanly; rebase it and label it again"
+	EvictedWorkflowChange EvictionReason = "it changes .github/workflows, which the workflow token cannot push; merge it directly"
+	EvictedNoChanges      EvictionReason = "it has no changes left to land"
+	EvictedFailedAlone    EvictionReason = "its batch failed and it failed again when tested on its own"
 )
 
 // DepartureReason is a WithdrawalReason or an EvictionReason.
