@@ -10,14 +10,28 @@ func (r *Reconciliation) stackedOn(pullRequest *PullRequest) PullRequestNumber {
 	if pullRequest == nil || pullRequest.BaseBranch == r.settings.Base || r.retargeted[pullRequest.Number] != 0 {
 		return 0
 	}
-	for _, number := range sortedNumbers(r.snapshot.PullRequests) {
-		parent := r.snapshot.PullRequests[number]
-		if number != pullRequest.Number && parent.HeadBranch == pullRequest.BaseBranch &&
-			parent.HeadRepository == r.snapshot.Repository {
+	// The lowest-numbered other pull request with that head branch.
+	for _, number := range r.headOwners()[pullRequest.BaseBranch] {
+		if number != pullRequest.Number {
 			return number
 		}
 	}
 	return 0
+}
+
+// headOwners indexes this repository's pull requests by head branch, once a
+// reconcile: stackedOn is asked for every pull request, often many times.
+func (r *Reconciliation) headOwners() map[BranchName][]PullRequestNumber {
+	if r.derived.headOwners == nil {
+		owners := map[BranchName][]PullRequestNumber{}
+		for _, number := range sortedNumbers(r.snapshot.PullRequests) {
+			if owner := r.snapshot.PullRequests[number]; owner.HeadRepository == r.snapshot.Repository {
+				owners[owner.HeadBranch] = append(owners[owner.HeadBranch], number)
+			}
+		}
+		r.derived.headOwners = owners
+	}
+	return r.derived.headOwners
 }
 
 // stackedOnHead is the pull request one that does not target the base is
@@ -41,19 +55,28 @@ func (r *Reconciliation) stackedOnHead(pullRequest *PullRequest) (parent PullReq
 // inStackOrder orders pull request numbers so that each comes after the one
 // it is stacked on, and otherwise by number.
 func (r *Reconciliation) inStackOrder(numbers []PullRequestNumber) []PullRequestNumber {
-	depth := func(number PullRequestNumber) int {
-		d := 0
-		for seen := map[PullRequestNumber]bool{}; !seen[number]; d++ {
-			seen[number] = true
-			if number = r.stackedOn(r.snapshot.PullRequests[number]); number == 0 {
-				return d
-			}
-		}
-		return d
+	// Worked out before sorting, not in each comparison.
+	depths := make(map[PullRequestNumber]int, len(numbers))
+	for _, number := range numbers {
+		depths[number] = r.stackDepth(number)
 	}
 	ordered := slices.Clone(numbers)
-	slices.SortStableFunc(ordered, func(a, b PullRequestNumber) int { return depth(a) - depth(b) })
+	slices.SortStableFunc(ordered, func(a, b PullRequestNumber) int { return depths[a] - depths[b] })
 	return ordered
+}
+
+// stackDepth is how many pull requests are below one in its stack. Pull
+// requests targeting each other's head branches are a cycle, counted once
+// around.
+func (r *Reconciliation) stackDepth(number PullRequestNumber) int {
+	depth := 0
+	for seen := map[PullRequestNumber]bool{}; !seen[number]; depth++ {
+		seen[number] = true
+		if number = r.stackedOn(r.snapshot.PullRequests[number]); number == 0 {
+			return depth
+		}
+	}
+	return depth
 }
 
 // withdrawStackedOn withdraws the entries stacked on one that left the

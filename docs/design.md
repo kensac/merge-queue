@@ -295,9 +295,10 @@ compare-and-swap on its blob, so two reconciles that read the same state
 cannot both write.
 
 **Snapshot.** What one reconcile reads from GitHub: the pull requests the
-state names or that carry a queue label, the base head, the
-CheckRequirements, each batch's verdict, which workflow runs of the
-batches' failed and cancelled checks are still going, which batch pull
+state names or that carry a queue label (with their changed files and
+command lanes when isolation or lanes need them), the freezes, the base
+head, the CheckRequirements, each batch's verdict, which workflow runs of
+the batches' failed and cancelled checks are still going, which batch pull
 requests exist, and the capacity. Never persisted.
 
 **Plan.** What a reconcile decides from a state and a snapshot: an ordered

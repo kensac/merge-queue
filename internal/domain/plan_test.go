@@ -509,6 +509,14 @@ var scenarios = map[string]func(f *fixture){
 		f.pullRequest(1, func(p *domain.PullRequest) { p.Labels = nil })
 		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
 	},
+	"a pull request stacked on one closed without landing is refused": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.State = domain.PullRequestClosed; p.Labels = nil })
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+	},
+	"two pull requests stacked on each other are both refused": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.BaseBranch = "branch-2" })
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+	},
 	"a stacked entry waits for the one it is stacked on to be ready": func(f *fixture) {
 		f.pullRequest(1, func(p *domain.PullRequest) { p.OwnVerdict = domain.Verdict{Outcome: domain.Pending} })
 		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
@@ -674,6 +682,19 @@ var scenarios = map[string]func(f *fixture){
 		f.state.Frozen = []domain.IssueNumber{9}
 		f.snapshot.Freezes = []domain.Freeze{{Issue: 9, Title: "Release 2.0 in progress"}}
 	},
+	"a second freeze is announced": func(f *fixture) {
+		f.queued(1)
+		f.state.Frozen = []domain.IssueNumber{9}
+		f.snapshot.Freezes = []domain.Freeze{
+			{Issue: 9, Title: "Release 2.0 in progress"}, {Issue: 12, Title: "Incident: checkout is down"},
+		}
+	},
+	"one of two freezes ending announces nothing": func(f *fixture) {
+		f.queued(1)
+		f.batch(&passed, 1)
+		f.state.Frozen = []domain.IssueNumber{9, 12}
+		f.snapshot.Freezes = []domain.Freeze{{Issue: 12, Title: "Incident: checkout is down"}}
+	},
 	"the last freeze ending unfreezes the queue": func(f *fixture) {
 		f.queued(1)
 		f.state.Frozen = []domain.IssueNumber{9}
@@ -831,10 +852,36 @@ var scenarios = map[string]func(f *fixture){
 		f.settings.BatchWait = 10 * time.Minute
 		f.queued(1, 2)
 	},
+	"a batch is held until its oldest entry, not its first, has waited": func(f *fixture) {
+		// #2 is served first, by its priority, and was queued after #1.
+		f.settings.BatchWait = 15 * time.Minute
+		f.settings.PriorityLevels = map[string]int{"high": 1}
+		f.settings.PriorityLabelPrefix = "priority:"
+		f.queued(1, 2)
+		f.snapshot.PullRequests[2].Labels = append(f.snapshot.PullRequests[2].Labels, "priority:high")
+	},
 	"a full batch does not wait": func(f *fixture) {
 		f.settings.BatchWait = 15 * time.Minute
 		f.settings.MaxBatchSize = 2
 		f.queued(1, 2, 3)
+	},
+	"an isolated entry does not wait": func(f *fixture) {
+		f.settings.BatchWait = 15 * time.Minute
+		f.settings.IsolateLabel = "merge-queue:isolate"
+		f.queued(1, 2)
+		f.snapshot.PullRequests[2].Labels = append(f.snapshot.PullRequests[2].Labels, "merge-queue:isolate")
+		f.snapshot.Capacity = 3
+	},
+	"the single formation does not wait": func(f *fixture) {
+		f.settings.BatchWait = 15 * time.Minute
+		f.settings.Formation = "single"
+		f.queued(1)
+	},
+	"an entry bisected to a batch of one does not wait": func(f *fixture) {
+		f.settings.BatchWait = 15 * time.Minute
+		f.queued(1)
+		one := 1
+		f.state.Entries[1].SizeLimit = &one
 	},
 	"a hotfix does not wait": func(f *fixture) {
 		f.settings.BatchWait = 15 * time.Minute
@@ -851,6 +898,14 @@ var scenarios = map[string]func(f *fixture){
 		two := 2
 		f.state.AdaptiveSize = &two
 		f.queued(1, 2, 3, 4, 5)
+		f.batch(&passed, 1, 2)
+	},
+	"the adaptive size is dropped once it reaches max_batch_size": func(f *fixture) {
+		f.settings.AdaptiveBatchSize = true
+		f.settings.MaxBatchSize = 3
+		two := 2
+		f.state.AdaptiveSize = &two
+		f.queued(1, 2)
 		f.batch(&passed, 1, 2)
 	},
 	"a batch formed after a landing builds on what landed": func(f *fixture) {

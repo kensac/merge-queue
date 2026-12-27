@@ -135,16 +135,27 @@ type Flake struct {
 	At      string              `json:"at"`
 }
 
-// MaxFlakes bounds State.Flakes.
+// MaxFlakes bounds State.Flakes, oldest dropped first. The value is a chosen
+// bound on the state file's size, not derived from anything: each flake is
+// a few lines of it, read and written whole every reconcile. Analytics count
+// the flakes of the last week (AnalyticsWindow); a week with more than this
+// many shows only the newest.
 const MaxFlakes = 200
 
-// MaxLanded bounds State.Landed.
+// MaxLanded bounds State.Landed, oldest dropped first. Like MaxFlakes it is a
+// chosen bound on the state file's size. It has to cover the landings
+// between an entry landing and a pull request stacked on it being queued:
+// past it LandedHead forgets the entry, and the stacked pull request is
+// refused as stacked on one that is not queued, until it is pointed at the
+// base by hand.
 const MaxLanded = 100
 
 // LandedHead is the head an entry landed at, or "" if it is not among the
-// most recent to land.
+// most recent to land. One that landed more than once (reopened after it
+// landed squashed) answers with its newest landing: that is what the base
+// holds.
 func (s *State) LandedHead(number PullRequestNumber) CommitSHA {
-	for _, landed := range s.Landed {
+	for _, landed := range slices.Backward(s.Landed) {
 		if landed.PullRequest == number {
 			return landed.Head
 		}

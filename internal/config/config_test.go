@@ -81,6 +81,8 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"long wait":            {checksSection + "[batching]\nwait = \"48h\"\nwait_reason = \"x\"\n", "between 0 and 24h"},
 		"levels":               {checksSection + "[priority]\nlevels = [\"high\"]\n", "must be a table"},
 		"level":                {checksSection + "[priority]\nlevels = { high = \"2\" }\n", "must be a whole number"},
+		"level too high":       {checksSection + "[priority]\nlevels = { high = 101 }\n", `"high" is 101, not between -100 and 100`},
+		"level too low":        {checksSection + "[priority]\nlevels = { low = -101 }\n", `"low" is -101, not between -100 and 100`},
 		"none level":           {checksSection + "[priority]\nlevels = { none = 2 }\n", "cannot name a level"},
 		"None level":           {checksSection + "[priority]\nlevels = { None = 2 }\n", "cannot name a level"},
 		"lanes both":           {checksSection + "[lanes]\ncommand = \"x\"\npaths = { web = [\"web/**\"] }\n", "both paths and command"},
@@ -132,8 +134,6 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"no base":        {checksSection + "[queue]\nbase = \"\"\n", "[queue] base must name a branch"},
 		"no label":       {checksSection + "[queue]\nlabel = \"\"\n", "label and hotfix_label must not be empty"},
 		"no state path":  {checksSection + "[queue]\nstate_path = \"\"\n", "state_branch and state_path must not be empty"},
-		"level too high": {checksSection + "[priority]\nlevels = { x = 500 }\n", `"x" is 500, not between -100 and 100`},
-		"level too low":  {checksSection + "[priority]\nlevels = { x = -101 }\n", `"x" is -101, not between -100 and 100`},
 		"spaced level":   {checksSection + "[priority]\nlevels = { \"a b\" = 1 }\n", `"a b" cannot name a level`},
 	}
 	for name, tc := range cases {

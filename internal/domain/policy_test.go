@@ -67,3 +67,17 @@ func TestAnUnknownPolicyNamesTheKnownOnes(t *testing.T) {
 		t.Fatal("a planner was made with an unknown formation")
 	}
 }
+
+func TestALandingStyleIsKnownByItsName(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]domain.LandingStyle{"squash": domain.SquashLanding, "merge": domain.MergeLanding} {
+		if style, err := domain.LandingStyleNamed(name); err != nil || style != want {
+			t.Errorf("LandingStyleNamed(%q) = %q, %v", name, style, err)
+		}
+	}
+	for _, name := range []string{"", "rebase", "Squash"} {
+		if _, err := domain.LandingStyleNamed(name); err == nil || !strings.Contains(err.Error(), "known: merge, squash") {
+			t.Errorf("LandingStyleNamed(%q) err = %v", name, err)
+		}
+	}
+}
