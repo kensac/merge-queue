@@ -178,8 +178,8 @@ func reconcile(ctx context.Context, o options, env Env, built *built) int {
 		if !env.Clock.Now().Before(deadline) {
 			break
 		}
-		if err := built.executor.WaitForFirstBatchVerdict(ctx, deadline); err != nil {
-			slog.Error("watching the first batch", "error", err)
+		if err := built.executor.WaitForBatchVerdict(ctx, deadline); err != nil {
+			slog.Error("watching the batches", "error", err)
 			return 1
 		}
 		failed = built.executor.ReconcileAndReport(ctx, env.Stdout, summary) || failed
