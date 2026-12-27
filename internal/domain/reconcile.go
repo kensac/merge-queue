@@ -806,9 +806,13 @@ type BatchCandidate struct {
 // batch branch. A
 // candidate that conflicts, changes workflows or has no changes is left out.
 type BuildBatch struct {
-	Batch      BatchID
-	Branch     BranchName
-	BatchBase  CommitSHA
+	Batch     BatchID
+	Branch    BranchName
+	BatchBase CommitSHA
+	// BaseHead is the base head the batch base descends from: the batch
+	// base itself, unless batches ahead are still testing. It lets a
+	// conflict say whether it is with the base branch or with them.
+	BaseHead   CommitSHA
 	Style      LandingStyle
 	Candidates []BatchCandidate
 }
@@ -874,7 +878,10 @@ func (r *Reconciliation) NextBatch() *BuildBatch {
 	}
 	id := r.state.NextBatchID
 	r.state.NextBatchID++
-	build := BuildBatch{Batch: id, Branch: r.settings.BatchBranch(id), BatchBase: batchBase, Style: r.settings.landingStyle()}
+	build := BuildBatch{
+		Batch: id, Branch: r.settings.BatchBranch(id), BatchBase: batchBase, BaseHead: r.baseHead,
+		Style: r.settings.landingStyle(),
+	}
 	for _, entry := range chosen {
 		pullRequest := r.snapshot.PullRequests[entry.PullRequest]
 		build.Candidates = append(build.Candidates, BatchCandidate{

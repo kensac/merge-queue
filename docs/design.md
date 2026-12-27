@@ -164,8 +164,8 @@ takes, unless `[capacity] concurrent_batches` sets it.
 **landing style** (`[queue] landing`) says:
 
 - `squash` (the default): the change of its pull request squashed onto the
-  batch so far, authored by the pull request's author, with its title and
-  number as the subject and its body as the message. The queue closes the
+  batch so far, authored by the author of its head commit, with its title
+  and number as the subject and its body as the message. The queue closes the
   pull request once it lands, with a link to the entry commit.
 - `merge`: a merge commit of the pull request's head into the batch so far,
   "Merge pull request #N from <branch>" with the title as its message. The
@@ -544,7 +544,9 @@ flowchart TB
   landing styles) and `TestLanesNeverShareABatch` (paths and a command)
   cover the rest.
 - **Invariant 7**: batches are built with `git merge --squash` in a throwaway
-  worktree (`internal/gitrepo`), which runs no hooks and no code.
+  worktree (`internal/gitrepo`), with every git hook turned off, so no code
+  runs: not the pull request's, and not a hook the runner's clone carries
+  (`TestBuildingRunsNoHookOfTheClone`).
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and
   `domain.CombineRequirements` refuses to return one (unit tests).
 - **Fuzzing**: everything read from text someone else wrote. The

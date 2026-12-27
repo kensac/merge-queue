@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +34,20 @@ func candidate(number int, heads map[int]string, body string) domain.BatchCandid
 		HeadBranch: domain.BranchName(fmt.Sprintf("feature-%d", number)),
 		Title:      fmt.Sprintf("Change %d", number), Body: body,
 	}
+}
+
+// stacked is the candidate of a pull request stacked on the entry whose
+// queued head is on.
+func stacked(number int, heads map[int]string, on string) domain.BatchCandidate {
+	c := candidate(number, heads, "")
+	c.StackedOn = domain.CommitSHA(on)
+	return c
+}
+
+// filesOf is the paths a commit changes, one a line.
+func filesOf(t *testing.T, r *testutil.Remote, commit string) string {
+	t.Helper()
+	return testutil.Git(t, r.Clone, "show", "--no-renames", "--name-status", "--format=", commit)
 }
 
 func build(t *testing.T, r *testutil.Remote, base string, workflows bool, candidates ...domain.BatchCandidate) built {
@@ -92,6 +108,104 @@ func TestEachPullRequestBecomesOneSquashedCommitWithItsTitle(t *testing.T) {
 	}
 }
 
+// GitHub's squash credits the pull request's author; the queue has only the
+// commits, and credits the author of the head commit. A suggestion a reviewer
+// committed last makes the two differ, and this is the rule the queue keeps.
+func TestASquashedEntryCommitIsAuthoredByItsHeadCommitsAuthor(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})
+	r.Write("one.txt", "one, as suggested\n")
+	testutil.Git(t, r.Work, "commit", "--quiet", "--all", "--author=Reviewer <reviewer@example.com>", "-m", "apply a suggestion")
+	heads := map[int]string{1: testutil.Git(t, r.Work, "rev-parse", "HEAD")}
+	testutil.Git(t, r.Work, "push", "--quiet", "--force", r.Bare, heads[1]+":refs/pull/1/head")
+	result := build(t, r, r.Base, false, candidate(1, heads, ""))
+	if got := testutil.Git(t, r.Clone, "log", "-1", "--format=%an|%ae|%cn", result.commits[1]); got !=
+		"Reviewer|reviewer@example.com|github-actions[bot]" {
+		t.Fatalf("author and committer = %q", got)
+	}
+}
+
+// A stacked entry's commit holds what its pull request adds to the one below
+// it, and nothing else: here #1 gained a commit after #2 was built on it, so
+// the two last shared #1's earlier head, and the change is taken from there.
+func TestAStackedEntryCommitHoldsOnlyWhatItAddsToTheEntryBelow(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	below := r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})
+	heads := map[int]string{2: r.PullRequest(2, below, map[string]string{"two.txt": "two\n"})}
+	heads[1] = r.PullRequest(1, below, map[string]string{"extra.txt": "extra\n"})
+	result := build(t, r, r.Base, false, candidate(1, heads, ""), stacked(2, heads, heads[1]))
+	if !slices.Equal(result.order, []int{1, 2}) {
+		t.Fatalf("order = %v, skipped = %+v", result.order, result.skipped)
+	}
+	if files := filesOf(t, r, result.commits[2]); files != "A\ttwo.txt" {
+		t.Fatalf("#2's entry commit changes %q", files)
+	}
+	if files := testutil.Git(t, r.Clone, "ls-tree", "--name-only", result.head); files != "extra.txt\none.txt\nshared.txt\ntwo.txt" {
+		t.Fatalf("the batch holds %q", files)
+	}
+}
+
+// The entry below landed as a squash, a commit the stacked pull request's
+// history does not contain. Merged whole, the stacked pull request would
+// conflict with its own earlier half; its change alone applies.
+func TestAStackedEntryAppliesOnceTheEntryBelowHasLandedSquashed(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	heads := map[int]string{1: r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})}
+	heads[2] = r.PullRequest(2, heads[1], map[string]string{"one.txt": "one\ntwo\n"})
+	landed := build(t, r, r.Base, false, candidate(1, heads, ""))
+	if whole := build(t, r, landed.head, false, candidate(2, heads, "")); whole.skipped[2].Reason != domain.EvictedConflict {
+		t.Fatalf("merged whole, #2 = %+v", whole)
+	}
+	result := build(t, r, landed.head, false, stacked(2, heads, heads[1]))
+	if !slices.Equal(result.order, []int{2}) {
+		t.Fatalf("order = %v, skipped = %+v", result.order, result.skipped)
+	}
+	if files := filesOf(t, r, result.commits[2]); files != "M\tone.txt" {
+		t.Fatalf("#2's entry commit changes %q", files)
+	}
+	if got := testutil.Git(t, r.Clone, "show", result.head+":one.txt"); got != "one\ntwo" {
+		t.Fatalf("one.txt = %q", got)
+	}
+}
+
+func TestAStackedEntryThatConflictsIsLeftOutAndTheRestStillBuild(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	heads := map[int]string{1: r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})}
+	heads[2] = r.PullRequest(2, heads[1], map[string]string{"shared.txt": "stacked\n"})
+	heads[3] = r.PullRequest(3, r.Base, map[string]string{"three.txt": "three\n"})
+	base := r.Advance(map[string]string{"shared.txt": "outside\n"})
+	result := build(t, r, base, false, candidate(1, heads, ""), stacked(2, heads, heads[1]), candidate(3, heads, ""))
+	if !slices.Equal(result.order, []int{1, 3}) {
+		t.Fatalf("order = %v", result.order)
+	}
+	if want := (skip{Reason: domain.EvictedConflict, Detail: "conflicts with the base branch in shared.txt"}); result.skipped[2] != want {
+		t.Fatalf("skipped = %+v", result.skipped)
+	}
+	// What the pick left behind was taken back before #3 was applied.
+	if files := filesOf(t, r, result.commits[3]); files != "A\tthree.txt" {
+		t.Fatalf("#3's entry commit changes %q", files)
+	}
+	if got := testutil.Git(t, r.Clone, "show", result.head+":shared.txt"); got != "outside" {
+		t.Fatalf("shared.txt = %q", got)
+	}
+}
+
+func TestAStackedEntryWhoseChangeTheBatchAlreadyHoldsHasNoChanges(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	heads := map[int]string{1: r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})}
+	heads[2] = r.PullRequest(2, heads[1], map[string]string{"two.txt": "two\n"})
+	first := build(t, r, r.Base, false, candidate(1, heads, ""), stacked(2, heads, heads[1]))
+	again := build(t, r, first.head, false, stacked(2, heads, heads[1]))
+	if again.skipped[2].Reason != domain.EvictedNoChanges || len(again.commits) != 0 || again.head != first.head {
+		t.Fatalf("again = %+v", again)
+	}
+}
+
 func TestAConflictingPullRequestIsLeftOutAndTheRestStillBuild(t *testing.T) {
 	t.Parallel()
 	r, heads := fixture(t)
@@ -143,10 +257,30 @@ func TestAPullRequestStackedOnOneLeftOutIsLeftOutToo(t *testing.T) {
 func TestAConflictWithTheBaseItselfSaysSo(t *testing.T) {
 	t.Parallel()
 	r, heads := fixture(t)
-	first := build(t, r, r.Base, false, candidate(2, heads, ""))
-	result := build(t, r, first.head, false, candidate(3, heads, ""))
+	base := r.Advance(map[string]string{"shared.txt": "outside\n"})
+	result := build(t, r, base, false, candidate(3, heads, ""))
 	if want := (skip{Reason: domain.EvictedConflict, Detail: "conflicts with the base branch in shared.txt"}); result.skipped[3] != want {
 		t.Fatalf("skipped = %+v", result.skipped)
+	}
+}
+
+// A batch base that is the candidate commit of a batch still testing is not
+// the base branch: rebasing on the base branch would find no conflict, and
+// requeueing would meet the same one.
+func TestAConflictWithABatchAheadDoesNotBlameTheBaseBranch(t *testing.T) {
+	t.Parallel()
+	r, heads := fixture(t)
+	ahead := build(t, r, r.Base, false, candidate(2, heads, ""))
+	outcome, err := gitrepo.New(r.Clone, false).BuildBatch(context.Background(), domain.BuildBatch{
+		Batch: 2, Branch: "merge-queue/batch-2", BatchBase: domain.CommitSHA(ahead.head), BaseHead: domain.CommitSHA(r.Base),
+		Style: domain.SquashLanding, Candidates: []domain.BatchCandidate{candidate(3, heads, "")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := skip{Reason: domain.EvictedConflict, Detail: "conflicts with pull requests in the batches ahead of it in shared.txt"}
+	if outcome.LeftOut[3] != want {
+		t.Fatalf("left out = %+v", outcome.LeftOut)
 	}
 }
 
@@ -177,6 +311,22 @@ func TestAWorkflowChangeIsFoundWhateverItsFileIsCalled(t *testing.T) {
 	}
 }
 
+// Git names a renamed file by its new path alone unless told not to, which
+// would hide that the pull request takes a file out of the workflows.
+func TestAWorkflowMovedOutOfItsDirectoryIsAWorkflowChange(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	const workflow = ".github/workflows/ci.yml"
+	base := r.Advance(map[string]string{workflow: "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n"})
+	testutil.Git(t, r.Work, "mv", workflow, "ci.yml")
+	heads := map[int]string{1: r.Commit("move the workflow")}
+	testutil.Git(t, r.Work, "push", "--quiet", r.Bare, heads[1]+":refs/pull/1/head")
+	refused := build(t, r, base, false, candidate(1, heads, ""))
+	if want := (skip{Reason: domain.EvictedWorkflowChange, Detail: workflow}); refused.skipped[1] != want {
+		t.Fatalf("refused = %+v", refused)
+	}
+}
+
 func TestAConflictNamesAFileWithASpaceWhole(t *testing.T) {
 	t.Parallel()
 	r := testutil.NewRemote(t)
@@ -188,6 +338,33 @@ func TestAConflictNamesAFileWithASpaceWhole(t *testing.T) {
 	want := skip{Reason: domain.EvictedConflict, Detail: "conflicts with pull requests ahead of it in this batch in a b.txt"}
 	if result.skipped[2] != want {
 		t.Fatalf("skipped = %+v", result.skipped)
+	}
+}
+
+// The detail goes into a status comment, which GitHub bounds: past a number
+// a person would read, the paths are counted, for a conflict and for a
+// workflow change alike.
+func TestADetailNamesSoManyPathsAndCountsTheRest(t *testing.T) {
+	t.Parallel()
+	const named, more = 20, 2
+	ours, theirs, workflows := map[string]string{}, map[string]string{}, map[string]string{}
+	var first []string
+	for i := range named + more {
+		name := fmt.Sprintf("file-%02d.txt", i)
+		ours[name], theirs[name] = "ours\n", "theirs\n"
+		workflows[".github/workflows/"+name] = "on: push\n"
+		if i < named {
+			first = append(first, name)
+		}
+	}
+	r := testutil.NewRemote(t)
+	heads := map[int]string{1: r.PullRequest(1, r.Base, ours), 2: r.PullRequest(2, r.Base, theirs), 3: r.PullRequest(3, r.Base, workflows)}
+	result := build(t, r, r.Base, false, candidate(1, heads, ""), candidate(2, heads, ""), candidate(3, heads, ""))
+	if want := "conflicts with pull requests ahead of it in this batch in " + strings.Join(first, ", ") + " and 2 more"; result.skipped[2].Detail != want {
+		t.Errorf("conflict detail = %q", result.skipped[2].Detail)
+	}
+	if want := ".github/workflows/" + strings.Join(first, ", .github/workflows/") + " and 2 more"; result.skipped[3].Detail != want {
+		t.Errorf("workflow detail = %q", result.skipped[3].Detail)
 	}
 }
 
@@ -222,6 +399,35 @@ func TestBuildingLeavesTheCheckoutUntouched(t *testing.T) {
 	}
 	if worktrees := testutil.Git(t, r.Clone, "worktree", "list"); strings.Count(worktrees, "\n") != 0 {
 		t.Fatalf("a worktree was left behind: %s", worktrees)
+	}
+}
+
+// A hook in the clone (a runner's, or a setup step's) is code the build
+// would run on every checkout, merge and commit. It runs none.
+func TestBuildingRunsNoHookOfTheClone(t *testing.T) {
+	t.Parallel()
+	r, heads := fixture(t)
+	hooks, marker := filepath.Join(r.Clone, ".git", "hooks"), filepath.Join(r.Clone, "hook-ran")
+	script := "#!/bin/sh\necho ran >>'" + filepath.ToSlash(marker) + "'\n"
+	if err := os.MkdirAll(hooks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, hook := range []string{"post-checkout", "post-merge", "prepare-commit-msg", "post-commit", "pre-push"} {
+		if err := os.WriteFile(filepath.Join(hooks, hook), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, landing := range []domain.LandingStyle{domain.SquashLanding, domain.MergeLanding} {
+		result := buildLanding(t, r, landing, r.Base, false, candidate(1, heads, ""), candidate(2, heads, ""))
+		if !slices.Equal(result.order, []int{1, 2}) {
+			t.Fatalf("%s: order = %v", landing, result.order)
+		}
+		if err := gitrepo.New(r.Clone, false).Push(context.Background(), domain.CommitSHA(result.head), "merge-queue/batch-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ran, err := os.ReadFile(marker); err == nil {
+		t.Fatalf("a hook ran: %s", ran)
 	}
 }
 

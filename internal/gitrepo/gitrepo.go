@@ -24,23 +24,37 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
-// WorkflowsDir is where GitHub reads workflows from; the workflow token
+// workflowsDir is where GitHub reads workflows from; the workflow token
 // cannot push a change to it.
-const WorkflowsDir = ".github/workflows/"
+const workflowsDir = ".github/workflows/"
 
-// Committer is the identity the queue commits as.
-var Committer = struct{ Name, Email string }{
+// committer is the identity the queue commits as.
+var committer = struct{ Name, Email string }{
 	"github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com",
+}
+
+// maxPathsNamed is how many paths an eviction's detail names before it counts
+// the rest. The detail is for a person to read in a status comment, and
+// GitHub refuses a comment over 65,536 characters: a conflict across a whole
+// repository would pass that and stop the reconcile that reports it.
+const maxPathsNamed = 20
+
+// namePaths lists paths for a person, counting those past maxPathsNamed.
+func namePaths(paths []string) string {
+	if len(paths) <= maxPathsNamed {
+		return strings.Join(paths, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(paths[:maxPathsNamed], ", "), len(paths)-maxPathsNamed)
 }
 
 // identity is a squash merge's identity: it needs one even though it commits
 // nothing, and a fresh runner has none configured.
 func identity() []string {
 	return []string{
-		"GIT_AUTHOR_NAME=" + Committer.Name,
-		"GIT_AUTHOR_EMAIL=" + Committer.Email,
-		"GIT_COMMITTER_NAME=" + Committer.Name,
-		"GIT_COMMITTER_EMAIL=" + Committer.Email,
+		"GIT_AUTHOR_NAME=" + committer.Name,
+		"GIT_AUTHOR_EMAIL=" + committer.Email,
+		"GIT_COMMITTER_NAME=" + committer.Name,
+		"GIT_COMMITTER_EMAIL=" + committer.Email,
 	}
 }
 
@@ -93,29 +107,41 @@ func New(dir string, canPushWorkflows bool) *Repository {
 	return &Repository{Dir: dir, Remote: "origin", CanPushWorkflows: canPushWorkflows, WaitDelay: DefaultWaitDelay}
 }
 
+// command is git with args in dir ("" for the clone), cut off from what the
+// machine it runs on could add to a build:
+//
+//   - no hook runs. The clone's hooks directory, or a core.hooksPath a
+//     runner sets, would otherwise run on the worktree's checkout, on each
+//     merge and on each commit;
+//   - git never waits at a prompt for credentials nobody is there to type.
 func (g *Repository) command(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
 	if dir == "" {
 		dir = g.Dir
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	// Without it a killed git whose helper still holds its output is waited
 	// for until the helper exits, and the cancelled reconcile with it.
 	cmd.WaitDelay = g.WaitDelay
 	return cmd
 }
 
-// Run runs git in dir ("" for the clone) and returns its trimmed output, or
+// run runs git in dir ("" for the clone) and returns its trimmed output, or
 // a CommandError with its stderr.
-func (g *Repository) Run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+func (g *Repository) run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	output, err := g.output(ctx, dir, env, args...)
 	return strings.TrimSpace(output), err
 }
 
-// output is Run's output untrimmed, for output whose spaces matter.
+// output is run's output untrimmed, for output whose spaces matter.
 func (g *Repository) output(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := g.command(ctx, dir, env, args...)
+	return capture(ctx, g.command(ctx, dir, env, args...), args)
+}
+
+// capture runs a git command and returns its output, or a CommandError
+// naming args with what git said.
+func capture(ctx context.Context, cmd *exec.Cmd, args []string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil && !leftAHelper(cmd, err) {
@@ -128,8 +154,8 @@ func (g *Repository) output(ctx context.Context, dir string, env []string, args 
 	return stdout.String(), nil
 }
 
-// Succeeds reports whether git succeeds.
-func (g *Repository) Succeeds(ctx context.Context, dir string, args ...string) bool {
+// succeeds reports whether git succeeds.
+func (g *Repository) succeeds(ctx context.Context, dir string, args ...string) bool {
 	// Its output is not read, so a helper holding it is never waited for.
 	return g.command(ctx, dir, nil, args...).Run() == nil
 }
@@ -142,29 +168,30 @@ func leftAHelper(cmd *exec.Cmd, err error) bool {
 	return errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState.Success()
 }
 
-// Fetch fetches refspecs from the remote.
-func (g *Repository) Fetch(ctx context.Context, refspecs ...string) error {
+// fetch fetches refspecs from the remote.
+func (g *Repository) fetch(ctx context.Context, refspecs ...string) error {
 	if len(refspecs) == 0 {
 		return nil
 	}
-	_, err := g.Run(ctx, "", nil, append([]string{"fetch", "--no-tags", "--quiet", g.Remote}, refspecs...)...)
+	_, err := g.run(ctx, "", nil, append([]string{"fetch", "--no-tags", "--quiet", g.Remote}, refspecs...)...)
 	return err
 }
 
-// HasCommit reports whether the commit is in the clone.
-func (g *Repository) HasCommit(ctx context.Context, commit domain.CommitSHA) bool {
-	return g.Succeeds(ctx, "", "cat-file", "-e", string(commit)+"^{commit}")
+// hasCommit reports whether the commit is in the clone.
+func (g *Repository) hasCommit(ctx context.Context, commit domain.CommitSHA) bool {
+	return g.succeeds(ctx, "", "cat-file", "-e", string(commit)+"^{commit}")
 }
 
 // Push implements the port: it force-pushes a commit to a branch of the
 // remote.
 func (g *Repository) Push(ctx context.Context, commit domain.CommitSHA, branch domain.BranchName) error {
-	_, err := g.Run(ctx, "", nil, "push", "--force", "--quiet", g.Remote, string(commit)+":refs/heads/"+string(branch))
+	_, err := g.run(ctx, "", nil, "push", "--force", "--quiet", g.Remote, string(commit)+":refs/heads/"+string(branch))
 	return err
 }
 
-// PullRequestRef is where a pull request's head is fetched to.
-func PullRequestRef(number domain.PullRequestNumber) string {
+// pullRequestRef is where a pull request's head is fetched to: a namespace of
+// the queue's own, so the fetch moves no branch of the clone.
+func pullRequestRef(number domain.PullRequestNumber) string {
 	return fmt.Sprintf("refs/merge-queue/pr/%d", number)
 }
 
@@ -191,154 +218,73 @@ func MergeCommitMessage(candidate domain.BatchCandidate) string {
 func (g *Repository) BuildBatch(ctx context.Context, build domain.BuildBatch) (domain.BuildOutcome, error) {
 	refspecs := make([]string, 0, len(build.Candidates)+1)
 	for _, candidate := range build.Candidates {
-		refspecs = append(refspecs, fmt.Sprintf("+refs/pull/%d/head:%s", candidate.Entry, PullRequestRef(candidate.Entry)))
-		if candidate.StackedOn != "" && !g.HasCommit(ctx, candidate.StackedOn) {
+		refspecs = append(refspecs, fmt.Sprintf("+refs/pull/%d/head:%s", candidate.Entry, pullRequestRef(candidate.Entry)))
+		if candidate.StackedOn != "" && !g.hasCommit(ctx, candidate.StackedOn) {
 			refspecs = append(refspecs, string(candidate.StackedOn))
 		}
 	}
-	if !g.HasCommit(ctx, build.BatchBase) {
+	if !g.hasCommit(ctx, build.BatchBase) {
 		refspecs = append(refspecs, string(build.BatchBase))
 	}
-	if err := g.Fetch(ctx, refspecs...); err != nil {
+	if err := g.fetch(ctx, refspecs...); err != nil {
 		return domain.BuildOutcome{}, fmt.Errorf("fetching batch %d's pull requests: %w", build.Batch, err)
 	}
-	worktree, err := os.MkdirTemp("", "merge-queue-")
-	if err != nil {
-		return domain.BuildOutcome{}, fmt.Errorf("building batch %d: %w", build.Batch, err)
-	}
-	defer func() {
-		_, _ = g.Run(context.WithoutCancel(ctx), "", nil, "worktree", "remove", "--force", worktree)
-		_ = os.RemoveAll(worktree)
-	}()
-	if _, err := g.Run(ctx, "", nil, "worktree", "add", "--detach", "--quiet", worktree, string(build.BatchBase)); err != nil {
-		return domain.BuildOutcome{}, err
-	}
-	outcome, err := g.applyCandidates(ctx, worktree, build)
+	outcome, err := g.buildInWorktree(ctx, build)
 	if err != nil {
 		return outcome, fmt.Errorf("building batch %d: %w", build.Batch, err)
 	}
 	return outcome, nil
 }
 
+// buildInWorktree applies the candidates in a worktree of its own at the
+// batch base, and removes it.
+func (g *Repository) buildInWorktree(ctx context.Context, build domain.BuildBatch) (domain.BuildOutcome, error) {
+	worktree, err := os.MkdirTemp("", "merge-queue-")
+	if err != nil {
+		return domain.BuildOutcome{}, fmt.Errorf("making a directory for its worktree: %w", err)
+	}
+	defer func() {
+		_, _ = g.run(context.WithoutCancel(ctx), "", nil, "worktree", "remove", "--force", worktree)
+		_ = os.RemoveAll(worktree)
+	}()
+	if _, err := g.run(ctx, "", nil, "worktree", "add", "--detach", "--quiet", worktree, string(build.BatchBase)); err != nil {
+		return domain.BuildOutcome{}, err
+	}
+	return g.applyCandidates(ctx, worktree, build)
+}
+
+// applyCandidates applies each candidate in the worktree in order. The
+// candidate commit is the last entry commit, or the batch base when nothing
+// applied.
 func (g *Repository) applyCandidates(ctx context.Context, worktree string, build domain.BuildBatch) (domain.BuildOutcome, error) {
 	outcome := domain.BuildOutcome{
+		Candidate:    build.BatchBase,
 		EntryCommits: map[domain.PullRequestNumber]domain.CommitSHA{},
 		LeftOut:      map[domain.PullRequestNumber]domain.LeftOut{},
 	}
-	reset := func() error {
-		_, err := g.Run(ctx, worktree, nil, "reset", "--hard", "--quiet", "HEAD")
-		return err
+	fetched, err := g.fetchedHeads(ctx, build.Candidates)
+	if err != nil {
+		return outcome, err
 	}
-	for _, candidate := range build.Candidates {
+	for i, candidate := range build.Candidates {
 		if below, leftOut := stackedOnLeftOut(build, candidate, outcome.LeftOut); leftOut {
 			outcome.LeftOut[candidate.Entry] = domain.LeftOut{
 				Reason: domain.WithdrawnStackLeft, Detail: fmt.Sprintf("it is stacked on %s", below),
 			}
 			continue
 		}
-		fetched, err := g.Run(ctx, "", nil, "rev-parse", PullRequestRef(candidate.Entry))
+		commit, leftOut, err := g.applyCandidate(ctx, worktree, build, candidate, fetched[i])
 		if err != nil {
 			return outcome, err
 		}
-		if domain.CommitSHA(fetched) != candidate.Head {
-			outcome.LeftOut[candidate.Entry] = domain.LeftOut{
-				Reason: domain.WithdrawnNewPush,
-				Detail: fmt.Sprintf("queued at %s, now at %s", candidate.Head.Short(), domain.CommitSHA(fetched).Short()),
-			}
+		if leftOut != nil {
+			outcome.LeftOut[candidate.Entry] = *leftOut
 			continue
 		}
-		head := string(candidate.Head)
-		if build.Style == domain.MergeLanding && g.Succeeds(ctx, worktree, "merge-base", "--is-ancestor", head, "HEAD") {
-			// Everything it has is already in the batch: nothing to merge.
-			outcome.LeftOut[candidate.Entry] = domain.LeftOut{Reason: domain.EvictedNoChanges}
-			continue
-		}
-		apply := []string{"merge", "--squash", "--quiet", head}
-		if build.Style == domain.SquashLanding && candidate.StackedOn != "" {
-			// Its change is what it adds to the entry it is stacked on, which
-			// may have landed as a squash its history does not contain: pick
-			// that change alone.
-			change, err := g.stackedChange(ctx, candidate)
-			if err != nil {
-				return outcome, err
-			}
-			apply = []string{"cherry-pick", "--no-commit", change}
-		}
-		if build.Style == domain.MergeLanding {
-			// Stop before committing, so the change can be checked as a
-			// squash's is; hooks never run (--no-verify on the commit).
-			apply = []string{"merge", "--no-ff", "--no-commit", "--quiet", head}
-		}
-		if output, err := g.Run(ctx, worktree, identity(), apply...); err != nil {
-			if ctx.Err() != nil {
-				// Git was stopped, which says nothing of whether the entry applies.
-				return outcome, err
-			}
-			slog.Info("entry does not apply", "batch", build.Batch, "entry", int(candidate.Entry), "git", output+err.Error())
-			conflicted, _ := g.changedPaths(ctx, worktree, "--diff-filter=U")
-			if err := reset(); err != nil {
-				return outcome, err
-			}
-			files := strings.Join(conflicted, ", ")
-			if files == "" {
-				files = "unknown files"
-			}
-			// Tell the author whether rebasing now would help: a pull request
-			// that applies to the batch base alone only conflicts with entries
-			// ahead of it, and needs a rebase once those land.
-			where := "the base branch"
-			if g.Succeeds(ctx, "", "merge-tree", "--write-tree", string(build.BatchBase), head) {
-				where = "pull requests ahead of it in this batch"
-			}
-			outcome.LeftOut[candidate.Entry] = domain.LeftOut{
-				Reason: domain.EvictedConflict, Detail: fmt.Sprintf("conflicts with %s in %s", where, files),
-			}
-			continue
-		}
-		changed, err := g.changedPaths(ctx, worktree, "--cached")
-		if err != nil {
-			return outcome, err
-		}
-		if len(changed) == 0 {
-			if err := reset(); err != nil {
-				return outcome, err
-			}
-			outcome.LeftOut[candidate.Entry] = domain.LeftOut{Reason: domain.EvictedNoChanges}
-			continue
-		}
-		var workflows []string
-		for _, path := range changed {
-			if strings.HasPrefix(path, WorkflowsDir) {
-				workflows = append(workflows, path)
-			}
-		}
-		if len(workflows) > 0 && !g.CanPushWorkflows {
-			if err := reset(); err != nil {
-				return outcome, err
-			}
-			outcome.LeftOut[candidate.Entry] = domain.LeftOut{
-				Reason: domain.EvictedWorkflowChange, Detail: strings.Join(workflows, ", "),
-			}
-			continue
-		}
-		if err := g.commitEntry(ctx, worktree, build.Style, candidate); err != nil {
-			return outcome, err
-		}
-		commit, err := g.Run(ctx, worktree, nil, "rev-parse", "HEAD")
-		if err != nil {
-			return outcome, err
-		}
-		outcome.EntryCommits[candidate.Entry] = domain.CommitSHA(commit)
+		outcome.EntryCommits[candidate.Entry] = commit
 		outcome.Applied = append(outcome.Applied, candidate.Entry)
-		slog.Info("applied entry", "style", string(build.Style), "batch", build.Batch, "entry", int(candidate.Entry), "commit", domain.CommitSHA(commit).Short())
-	}
-	outcome.Candidate = build.BatchBase
-	if len(outcome.Applied) > 0 {
-		head, err := g.Run(ctx, worktree, nil, "rev-parse", "HEAD")
-		if err != nil {
-			return outcome, err
-		}
-		outcome.Candidate = domain.CommitSHA(head)
+		outcome.Candidate = commit
+		slog.Info("applied entry", "style", string(build.Style), "batch", build.Batch, "entry", int(candidate.Entry), "commit", commit.Short())
 	}
 	return outcome, nil
 }
@@ -357,11 +303,165 @@ func stackedOnLeftOut(build domain.BuildBatch, candidate domain.BatchCandidate,
 	return 0, false
 }
 
+// fetchedHeads is the head the fetch found for each candidate's pull request,
+// in the candidates' order. One git process answers for them all.
+func (g *Repository) fetchedHeads(ctx context.Context, candidates []domain.BatchCandidate) ([]domain.CommitSHA, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	args := []string{"rev-parse"}
+	for _, candidate := range candidates {
+		args = append(args, pullRequestRef(candidate.Entry))
+	}
+	output, err := g.run(ctx, "", nil, args...)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(output, "\n")
+	if len(lines) != len(candidates) {
+		return nil, fmt.Errorf("git named %d commits for %d pull requests", len(lines), len(candidates))
+	}
+	heads := make([]domain.CommitSHA, len(lines))
+	for i, line := range lines {
+		heads[i] = domain.CommitSHA(line)
+	}
+	return heads, nil
+}
+
+// applyCandidate makes one candidate's entry commit on the worktree's HEAD,
+// or says why it is left out, leaving the worktree as it found it. fetched is
+// the head its pull request has now.
+func (g *Repository) applyCandidate(ctx context.Context, worktree string, build domain.BuildBatch,
+	candidate domain.BatchCandidate, fetched domain.CommitSHA,
+) (domain.CommitSHA, *domain.LeftOut, error) {
+	if fetched != candidate.Head {
+		return "", &domain.LeftOut{
+			Reason: domain.WithdrawnNewPush,
+			Detail: fmt.Sprintf("queued at %s, now at %s", candidate.Head.Short(), fetched.Short()),
+		}, nil
+	}
+	if build.Style == domain.MergeLanding && g.succeeds(ctx, worktree, "merge-base", "--is-ancestor", string(candidate.Head), "HEAD") {
+		// Everything it has is already in the batch: nothing to merge.
+		return "", &domain.LeftOut{Reason: domain.EvictedNoChanges}, nil
+	}
+	leftOut, err := g.stage(ctx, worktree, build, candidate)
+	if err != nil {
+		return "", nil, err
+	}
+	if leftOut != nil {
+		// Whatever was applied before it was found wanting is taken back.
+		if _, err := g.run(ctx, worktree, nil, "reset", "--hard", "--quiet", "HEAD"); err != nil {
+			return "", nil, err
+		}
+		return "", leftOut, nil
+	}
+	commit, err := g.commitEntry(ctx, worktree, build.Style, candidate)
+	return commit, nil, err
+}
+
+// stage applies a candidate's change to the worktree and its index without
+// committing it, and says why it cannot be an entry commit, if it cannot.
+func (g *Repository) stage(ctx context.Context, worktree string, build domain.BuildBatch, candidate domain.BatchCandidate) (*domain.LeftOut, error) {
+	apply, err := g.applyCommand(ctx, build.Style, candidate)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := g.run(ctx, worktree, identity(), apply...); err != nil {
+		if ctx.Err() != nil {
+			// Git was stopped, which says nothing of whether the entry applies.
+			return nil, err
+		}
+		slog.Info("entry does not apply", "batch", build.Batch, "entry", int(candidate.Entry), "error", err)
+		return g.conflict(ctx, worktree, build, candidate), nil
+	}
+	changed, err := g.changedPaths(ctx, worktree, "--cached")
+	if err != nil {
+		return nil, err
+	}
+	if len(changed) == 0 {
+		return &domain.LeftOut{Reason: domain.EvictedNoChanges}, nil
+	}
+	if workflows := workflowPaths(changed); len(workflows) > 0 && !g.CanPushWorkflows {
+		return &domain.LeftOut{Reason: domain.EvictedWorkflowChange, Detail: namePaths(workflows)}, nil
+	}
+	return nil, nil
+}
+
+// applyCommand is the git command that applies a candidate without
+// committing it, so that what it changes can be checked first.
+func (g *Repository) applyCommand(ctx context.Context, style domain.LandingStyle, candidate domain.BatchCandidate) ([]string, error) {
+	head := string(candidate.Head)
+	switch {
+	case style == domain.MergeLanding:
+		return []string{"merge", "--no-ff", "--no-commit", "--quiet", head}, nil
+	case style == domain.SquashLanding && candidate.StackedOn != "":
+		// Its change is what it adds to the entry it is stacked on, which
+		// may have landed as a squash its history does not contain: pick
+		// that change alone.
+		change, err := g.stackedChange(ctx, candidate)
+		if err != nil {
+			return nil, err
+		}
+		return []string{"cherry-pick", "--no-commit", change}, nil
+	default:
+		return []string{"merge", "--squash", "--quiet", head}, nil
+	}
+}
+
+// conflict is why a candidate that did not apply is left out: the files in
+// conflict in the worktree, and what it conflicts with.
+func (g *Repository) conflict(ctx context.Context, worktree string, build domain.BuildBatch, candidate domain.BatchCandidate) *domain.LeftOut {
+	files := "unknown files"
+	if conflicted, _ := g.changedPaths(ctx, worktree, "--diff-filter=U"); len(conflicted) > 0 {
+		files = namePaths(conflicted)
+	}
+	return &domain.LeftOut{
+		Reason: domain.EvictedConflict,
+		Detail: fmt.Sprintf("conflicts with %s in %s", g.conflictsWith(ctx, build, candidate), files),
+	}
+}
+
+// conflictsWith names what a candidate that did not apply conflicts with, so
+// that its author knows whether rebasing now would help. One that merges
+// with the batch base alone conflicts only with entries ahead of it in this
+// batch; one that merges with the base head, with a batch ahead that has not
+// landed. Either needs a rebase once those land, not before. Only what does
+// not merge with the base head conflicts with the base branch.
+func (g *Repository) conflictsWith(ctx context.Context, build domain.BuildBatch, candidate domain.BatchCandidate) string {
+	switch {
+	case g.merges(ctx, build.BatchBase, candidate.Head):
+		return "pull requests ahead of it in this batch"
+	case build.BaseHead != "" && build.BaseHead != build.BatchBase && g.merges(ctx, build.BaseHead, candidate.Head):
+		return "pull requests in the batches ahead of it"
+	default:
+		return "the base branch"
+	}
+}
+
+// merges reports whether two commits merge without a conflict. Nothing is
+// checked out: the merge is made in the object store alone.
+func (g *Repository) merges(ctx context.Context, ours, theirs domain.CommitSHA) bool {
+	return g.succeeds(ctx, "", "merge-tree", "--write-tree", string(ours), string(theirs))
+}
+
+// workflowPaths is the paths among changed that are workflows.
+func workflowPaths(changed []string) []string {
+	var workflows []string
+	for _, path := range changed {
+		if strings.HasPrefix(path, workflowsDir) {
+			workflows = append(workflows, path)
+		}
+	}
+	return workflows
+}
+
 // changedPaths is the paths git diff names in the worktree with args, each
 // exactly as it is in the tree: separated by NULs, git neither quotes a path
-// nor leaves one to be split on its spaces.
+// nor leaves one to be split on its spaces. A rename is named as the path it
+// removes and the path it adds: git would otherwise name only the new one, and
+// a workflow moved out of its directory would not be seen to change it.
 func (g *Repository) changedPaths(ctx context.Context, worktree string, args ...string) ([]string, error) {
-	output, err := g.output(ctx, worktree, nil, append([]string{"diff", "--name-only", "-z"}, args...)...)
+	output, err := g.output(ctx, worktree, nil, append([]string{"diff", "--name-only", "-z", "--no-renames"}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -377,11 +477,11 @@ func (g *Repository) changedPaths(ctx context.Context, worktree string, args ...
 // stackedChange is a commit holding what a stacked candidate adds to the
 // entry it is stacked on: its tree, on the commit the two last shared.
 func (g *Repository) stackedChange(ctx context.Context, candidate domain.BatchCandidate) (string, error) {
-	shared, err := g.Run(ctx, "", nil, "merge-base", string(candidate.Head), string(candidate.StackedOn))
+	shared, err := g.run(ctx, "", nil, "merge-base", string(candidate.Head), string(candidate.StackedOn))
 	if err != nil {
 		return "", fmt.Errorf("finding where %s left the entry it is stacked on: %w", candidate.Entry, err)
 	}
-	change, err := g.Run(ctx, "", identity(), "commit-tree", string(candidate.Head)+"^{tree}", "-p", shared,
+	change, err := g.run(ctx, "", identity(), "commit-tree", string(candidate.Head)+"^{tree}", "-p", shared,
 		"-m", "stacked change of "+candidate.Entry.String())
 	if err != nil {
 		return "", fmt.Errorf("isolating %s's stacked change: %w", candidate.Entry, err)
@@ -389,21 +489,31 @@ func (g *Repository) stackedChange(ctx context.Context, candidate domain.BatchCa
 	return change, nil
 }
 
-// commitEntry commits the applied candidate: as its author when squashed, as
-// the queue when merged (the merged commits keep their authors).
-func (g *Repository) commitEntry(ctx context.Context, worktree string, style domain.LandingStyle, candidate domain.BatchCandidate) error {
+// commitEntry commits the applied candidate and returns its entry commit: as
+// its author when squashed, as the queue when merged (the merged commits keep
+// their authors).
+func (g *Repository) commitEntry(ctx context.Context, worktree string, style domain.LandingStyle, candidate domain.BatchCandidate) (domain.CommitSHA, error) {
 	env := identity()
 	message := MergeCommitMessage(candidate)
 	if style != domain.MergeLanding {
-		author, err := g.Run(ctx, "", nil, "log", "-1", "--format=%an%x00%ae", string(candidate.Head))
+		author, err := g.run(ctx, "", nil, "log", "-1", "--format=%an%x00%ae", string(candidate.Head))
 		if err != nil {
-			return err
+			return "", err
 		}
 		name, email, _ := strings.Cut(author, "\x00")
 		env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email)
 		message = EntryCommitMessage(candidate)
 	}
-	// Whitespace only: a body line starting with # is kept, as GitHub keeps it.
-	_, err := g.Run(ctx, worktree, env, "commit", "--quiet", "--no-verify", "--cleanup=whitespace", "--message="+message)
-	return err
+	// Whitespace only: a body line starting with # is kept, as GitHub keeps
+	// it. The message is given on standard input, not as an argument: a
+	// failed commit would otherwise put a whole pull request body into its
+	// error, and so into the log and the job summary.
+	args := []string{"commit", "--quiet", "--no-verify", "--cleanup=whitespace", "--file=-"}
+	commit := g.command(ctx, worktree, env, args...)
+	commit.Stdin = strings.NewReader(message)
+	if _, err := capture(ctx, commit, args); err != nil {
+		return "", err
+	}
+	head, err := g.run(ctx, worktree, nil, "rev-parse", "HEAD")
+	return domain.CommitSHA(head), err
 }

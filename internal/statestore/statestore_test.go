@@ -91,6 +91,47 @@ func TestTheBranchStoreCreatesItsBranchOnTheFirstSave(t *testing.T) {
 	}
 }
 
+// The state branch and path are configuration, and reach GitHub in a URL: a
+// + in a query is a space unless escaped, and a space or a # ends a path.
+func TestTheBranchStoreReadsAndWritesNamesThatNeedEscaping(t *testing.T) {
+	t.Parallel()
+	for _, name := range []struct {
+		branch domain.BranchName
+		path   string
+	}{
+		{"queue+state", "state.json"},
+		{"queue&state=1", "state.json"},
+		{"merge-queue/state", "queue state#b?c.json"},
+	} {
+		_, _, store := branchStore(t, name.branch)
+		named := func() *statestore.Branch {
+			s := store()
+			s.Path = name.path
+			return s
+		}
+		version := saveAndReload(t, named(), "", 2)
+		saveAndReload(t, named(), version, 3)
+	}
+}
+
+// A state path in a directory keeps its slashes, and only they go unescaped.
+func TestTheBranchStoreEscapesEachSegmentOfItsPath(t *testing.T) {
+	t.Parallel()
+	var asked string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.RequestURI
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	store := &statestore.Branch{API: githubapi.New("token", "o/r", server.URL), Branch: "queue+state", Path: "queue state/a#b.json"}
+	if _, version, err := store.Load(context.Background()); err != nil || version != "" {
+		t.Fatalf("version = %q, err = %v", version, err)
+	}
+	if want := "/repos/o/r/contents/queue%20state/a%23b.json?ref=queue%2Bstate"; asked != want {
+		t.Fatalf("asked for %s, want %s", asked, want)
+	}
+}
+
 // A state branch made by hand, or one whose file moved to another path,
 // holds no state file: the first save writes it there.
 func TestTheBranchStoreWritesItsFileOnAStateBranchThatHasNone(t *testing.T) {
@@ -161,8 +202,64 @@ func TestTheBranchStoreReportsAStateBranchGitHubRefuses(t *testing.T) {
 	t.Parallel()
 	_, _, store := branchStore(t, "merge-queue..state")
 	_, err := store().Save(context.Background(), domain.NewState(), "", "first")
-	if err == nil || errors.Is(err, domain.ErrStateConflict) || githubapi.StatusOf(err) != 422 {
+	if err == nil || errors.Is(err, domain.ErrStateConflict) || githubapi.StatusOf(err) != http.StatusUnprocessableEntity {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// GitHub answers a write it will not take (a ruleset covering the state
+// branch, say) as it answers a lost race. With the file still as this
+// reconcile read it, nobody else wrote: the refusal is an error to report.
+func TestTheBranchStoreReportsAWriteGitHubRefusesWithNobodyElseWriting(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, gh, store := branchStore(t, "merge-queue/state")
+	version := saveAndReload(t, store(), "", 2)
+	gh.Fault = func(call fakegithub.Call, _ int) fakegithub.Failure {
+		if call.Method == http.MethodPut {
+			return fakegithub.Failure{Status: http.StatusConflict}
+		}
+		return fakegithub.Failure{}
+	}
+	state := domain.NewState()
+	state.NextBatchID = 3
+	_, err := store().Save(ctx, state, version, "refused")
+	if err == nil || errors.Is(err, domain.ErrStateConflict) || githubapi.StatusOf(err) != http.StatusConflict ||
+		!strings.Contains(err.Error(), "writing the state file on merge-queue/state") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A write GitHub applied but answered with a 5xx is sent again, naming the
+// blob it has just replaced. The refusal that gets is this save's own doing.
+func TestTheBranchStoreKnowsItsOwnWriteWhenTheAnswerWasLost(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, fileExists := range []bool{true, false} {
+		remote, gh, store := branchStore(t, "merge-queue/state")
+		version := ""
+		if fileExists {
+			version = saveAndReload(t, store(), "", 2)
+		} else {
+			testutil.Git(t, remote.Bare, "update-ref", "refs/heads/merge-queue/state", remote.Base)
+		}
+		lost := false
+		gh.Fault = func(call fakegithub.Call, _ int) fakegithub.Failure {
+			if call.Method != http.MethodPut || lost {
+				return fakegithub.Failure{}
+			}
+			lost = true
+			return fakegithub.Failure{Status: http.StatusBadGateway, Applied: true}
+		}
+		state := domain.NewState()
+		state.NextBatchID = 3
+		saved, err := store().Save(ctx, state, version, "answer lost")
+		if err != nil || !lost {
+			t.Fatalf("file existed: %v: lost = %v, err = %v", fileExists, lost, err)
+		}
+		if loaded, current, err := store().Load(ctx); err != nil || current != saved || loaded.NextBatchID != 3 {
+			t.Fatalf("file existed: %v: loaded %+v at %q, err = %v; saved %q", fileExists, loaded, current, err, saved)
+		}
 	}
 }
 
@@ -200,6 +297,38 @@ func TestTheFirstSaveRetriesTheTreeAndCommitButNotTheRef(t *testing.T) {
 		"POST /repos/o/r/git/trees", "POST /repos/o/r/git/trees",
 		"POST /repos/o/r/git/commits", "POST /repos/o/r/git/commits",
 		"POST /repos/o/r/git/refs",
+	}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("calls = %v", calls)
+	}
+}
+
+// The version of a first save is worked out, not read back: a read that
+// races the new ref finds nothing, and would report no version at all.
+func TestTheFirstSaveKnowsItsVersionWithoutReadingItBack(t *testing.T) {
+	t.Parallel()
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprint(w, `{"sha": "object"}`)
+	}))
+	t.Cleanup(server.Close)
+	api := githubapi.New("token", "o/r", server.URL)
+	api.Sleep = func(context.Context, time.Duration) error { return nil }
+	store := &statestore.Branch{API: api, Branch: "merge-queue/state", Path: "state.json"}
+
+	version, err := store.Save(context.Background(), domain.NewState(), "", "first")
+	if err != nil || version == "" {
+		t.Fatalf("version = %q, err = %v", version, err)
+	}
+	want := []string{
+		"GET /repos/o/r/git/ref/heads/merge-queue/state",
+		"POST /repos/o/r/git/trees", "POST /repos/o/r/git/commits", "POST /repos/o/r/git/refs",
 	}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("calls = %v", calls)
