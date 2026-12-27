@@ -92,8 +92,19 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		changed = changed || removed
 	}
 	if command == commands.Status {
-		if _, err := e.RefreshStatusComment(ctx, number); err != nil {
+		queued, err := e.RefreshStatusComment(ctx, number)
+		if err != nil {
 			return err
+		}
+		if !queued {
+			// No status comment to rewrite: without a reply, whoever asked
+			// would get a reaction and no status.
+			err := e.writeCommand(fmt.Sprintf("reply that %s is not queued", number), func() error {
+				return e.GitHub.ReplyToComment(ctx, number, commands.NotQueuedReply(e.settings().QueueLabel))
+			})
+			if err != nil {
+				return err
+			}
 		}
 	}
 	err = e.writeCommand(fmt.Sprintf("acknowledge /queue %s on %s", command, number), func() error {

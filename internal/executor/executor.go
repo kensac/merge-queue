@@ -590,6 +590,10 @@ func (e *Executor) RefreshStatusComment(ctx context.Context, number domain.PullR
 		return false, nil
 	}
 	body := domain.QueuedComment(view, e.GitHub.Repository(), e.settings().QueueLabel)
+	if e.DryRun {
+		slog.Info("dry run: would write the status comment", "entry", int(number), "summary", view.Summary)
+		return true, nil
+	}
 	if _, err := e.GitHub.WriteStatusComment(ctx, number, entry.StatusComment, body); err != nil {
 		return false, err
 	}
