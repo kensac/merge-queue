@@ -41,6 +41,11 @@ type Env struct {
 const usage = `usage: merge-queue <action> [flags]
 
 actions:
+  init         write this repository's configuration and the workflow that
+               runs the queue
+  doctor       check everything the queue needs, and say how to fix what is
+               wrong
+  help         print this, with examples
   run          reconcile once
   event        reconcile for an Actions event
   command      apply the /queue command in an issue_comment event, or the
@@ -107,6 +112,9 @@ func parse(args []string, stderr io.Writer) (options, error) {
 // Main runs the command line and returns the exit code.
 func Main(ctx context.Context, args []string, env Env) int {
 	slog.SetDefault(slog.New(slog.NewTextHandler(env.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	if code, handled := onboarding(ctx, args, env); handled {
+		return code
+	}
 	o, err := parse(args, env.Stderr)
 	if err != nil {
 		if !errors.Is(err, flag.ErrHelp) {

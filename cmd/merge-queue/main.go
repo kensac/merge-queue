@@ -1,5 +1,7 @@
 // Command merge-queue runs the merge queue.
 //
+//	merge-queue init              write a repository's configuration and workflow
+//	merge-queue doctor            check everything the queue needs
 //	merge-queue run [--dry-run]   one reconcile run
 //	merge-queue event             reconcile for an Actions event
 //	merge-queue command           apply the /queue command in an issue_comment event
