@@ -55,3 +55,73 @@ func TestTheMedianLeavesItsDurationsInTheirOrder(t *testing.T) {
 		t.Errorf("the median sorted its argument: %v", waits)
 	}
 }
+
+// Every table of the dashboard and the job summary writes its times with
+// humanDuration: to the minute, never "0m", and in whole days from two.
+func TestADurationIsWrittenToTheMinuteAndInDaysFromTwo(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		duration time.Duration
+		want     string
+	}{
+		{-time.Minute, "-"},
+		{0, "-"},
+		{time.Second, "1m"},
+		{59 * time.Second, "1m"},
+		{time.Minute, "1m"},
+		{59*time.Minute + 59*time.Second, "59m"},
+		{time.Hour, "1h 0m"},
+		{90 * time.Minute, "1h 30m"},
+		{day - time.Second, "23h 59m"},
+		{day, "1 day"},
+		{2*day - time.Minute, "1 day"},
+		{2 * day, "2 days"},
+		{3*day - time.Second, "2 days"},
+		{AnalyticsWindow, "7 days"},
+	}
+	for _, tc := range cases {
+		if got := humanDuration(tc.duration); got != tc.want {
+			t.Errorf("humanDuration(%s) = %q, want %q", tc.duration, got, tc.want)
+		}
+	}
+}
+
+// The dashboard's badge and its flaky checks section say "this week" in
+// words, where the summary below them prints the window.
+func TestTheAnalyticsWindowIsTheWeekTheDashboardNames(t *testing.T) {
+	t.Parallel()
+	if AnalyticsWindow != 7*day {
+		t.Fatalf("the analytics sum up %s, and the dashboard calls it this week", humanDuration(AnalyticsWindow))
+	}
+}
+
+// A batch's ETA is what is left of how long recent batches took: none
+// without a recent batch or a time it was formed, "any minute" once it has
+// taken that long, and nothing at all in the render that leaves times out.
+func TestABatchsETAIsWhatIsLeftOfTheTypicalDuration(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 14, 12, 0, 0, 0, time.UTC)
+	formed := func(ago time.Duration) *Batch {
+		return &Batch{ID: 1, CreatedAt: now.Add(-ago).Format(time.RFC3339)}
+	}
+	cases := map[string]struct {
+		batch   *Batch
+		typical time.Duration
+		render  dashboardRender
+		want    string
+	}{
+		"time left":                        {batch: formed(4 * time.Minute), typical: 10 * time.Minute, render: renderFull, want: "~6m"},
+		"a minute left":                    {batch: formed(9 * time.Minute), typical: 10 * time.Minute, render: renderFull, want: "any minute"},
+		"just over a minute left":          {batch: formed(9*time.Minute - time.Second), typical: 10 * time.Minute, render: renderFull, want: "~1m"},
+		"longer than is typical":           {batch: formed(time.Hour), typical: 10 * time.Minute, render: renderFull, want: "any minute"},
+		"no batch landed recently":         {batch: formed(4 * time.Minute), typical: 0, render: renderFull, want: "-"},
+		"a batch formed no one knows when": {batch: &Batch{ID: 1}, typical: 10 * time.Minute, render: renderTimes, want: "-"},
+		"the render without times":         {batch: formed(4 * time.Minute), typical: 10 * time.Minute, render: renderStable, want: ""},
+	}
+	for name, tc := range cases {
+		d := &dashboard{now: now, render: tc.render}
+		if got := d.eta(tc.batch, tc.typical); got != tc.want {
+			t.Errorf("%s: eta = %q, want %q", name, got, tc.want)
+		}
+	}
+}

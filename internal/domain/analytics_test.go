@@ -13,8 +13,8 @@ func history() *domain.State {
 		{PullRequest: 1, Kind: domain.ExitLanded, QueuedAt: "2026-01-01T00:00:00Z", At: "2026-01-01T00:20:00Z", Batch: 1, BatchSize: 2},
 		{PullRequest: 2, Kind: domain.ExitLanded, QueuedAt: "2026-01-01T00:05:00Z", At: "2026-01-01T00:20:00Z", Batch: 1, BatchSize: 2},
 		{PullRequest: 3, Kind: domain.ExitLanded, QueuedAt: "2026-01-01T00:00:00Z", At: "2026-01-01T02:00:00Z", Batch: 2, BatchSize: 1},
-		{PullRequest: 4, Kind: domain.ExitEvicted, Reason: string(domain.EvictedConflict), At: "2026-01-01T01:00:00Z"},
-		{PullRequest: 5, Kind: domain.ExitWithdrawn, Reason: string(domain.WithdrawnClosed), At: "2026-01-01T01:00:00Z"},
+		{PullRequest: 4, Kind: domain.ExitEvicted, Reason: domain.EvictedConflict.Text(), At: "2026-01-01T01:00:00Z"},
+		{PullRequest: 5, Kind: domain.ExitWithdrawn, Reason: domain.WithdrawnClosed.Text(), At: "2026-01-01T01:00:00Z"},
 		// Outside the window.
 		{PullRequest: 6, Kind: domain.ExitLanded, QueuedAt: "2025-12-01T00:00:00Z", At: "2025-12-01T00:20:00Z", Batch: 9, BatchSize: 1},
 	}
@@ -31,6 +31,45 @@ func TestAnalyticsSumUpTheWindow(t *testing.T) {
 		t.Fatalf("analytics = %+v", a)
 	}
 	golden(t, "analytics", a.Markdown())
+}
+
+// The window takes an exit that left exactly a window ago and one leaving
+// now; it leaves out one a second older, one stamped after now, and one
+// whose time does not parse. A flake's last batch is its newest in the
+// window.
+func TestAnalyticsCountWhatLeftWithinTheWindowEdgesIncluded(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC)
+	stamp := func(ago time.Duration) string { return now.Add(-ago).Format(time.RFC3339) }
+	evicted := func(n int, at string) domain.Exit {
+		return domain.Exit{PullRequest: domain.PullRequestNumber(n), Kind: domain.ExitEvicted,
+			Reason: domain.EvictedConflict.Text(), At: at}
+	}
+	state := domain.NewState()
+	state.History = []domain.Exit{
+		evicted(1, stamp(domain.AnalyticsWindow+time.Second)),
+		evicted(2, stamp(domain.AnalyticsWindow)),
+		evicted(3, stamp(0)),
+		evicted(4, stamp(-time.Second)),
+		evicted(5, "yesterday"),
+	}
+	state.Flakes = []domain.Flake{
+		{Check: "e2e", Batch: 2, At: stamp(domain.AnalyticsWindow + time.Second)},
+		{Check: "e2e", Batch: 3, At: stamp(domain.AnalyticsWindow)},
+		{Check: "e2e", Batch: 5, At: stamp(time.Hour)},
+		{Check: "lint", Batch: 5, At: stamp(time.Hour)},
+		{Check: "e2e", Batch: 8, At: stamp(-time.Second)},
+	}
+	a := domain.Analyze(state, now, domain.AnalyticsWindow)
+	if a.Evicted != 2 || a.Evictions[domain.EvictedConflict.Text()] != 2 {
+		t.Errorf("%d evictions in the window, want those of #2 and #3: %+v", a.Evicted, a)
+	}
+	if want := (domain.FlakeCount{Count: 2, Last: 5}); a.Flakes["e2e"] != want || a.Flakes["lint"].Count != 1 {
+		t.Errorf("flakes = %+v", a.Flakes)
+	}
+	if a.MedianWait != 0 || a.P90Wait != 0 || a.MeanBatchSize != 0 {
+		t.Errorf("waits and batch sizes with no landing: %+v", a)
+	}
 }
 
 // exitsBefore is count landings, a minute apart, the newest ago before the

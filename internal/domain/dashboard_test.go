@@ -111,7 +111,7 @@ func (w *dashboardWorld) history() {
 		}
 	}
 	w.state.History = append(w.state.History, domain.Exit{PullRequest: 9, Kind: domain.ExitEvicted,
-		Reason: string(domain.EvictedConflict), QueuedAt: at(5 * time.Hour), At: at(4 * time.Hour), Title: "Rename | things", Author: "carol"})
+		Reason: domain.EvictedConflict.Text(), QueuedAt: at(5 * time.Hour), At: at(4 * time.Hour), Title: "Rename | things", Author: "carol"})
 	w.state.Flakes = []domain.Flake{{Check: "test", Batch: 33, At: at(30 * time.Hour)}}
 	slices.SortStableFunc(w.state.History, func(a, b domain.Exit) int { return strings.Compare(a.At, b.At) })
 }
@@ -316,6 +316,32 @@ func TestTickedBoxesAreReadOnceEachAndUnknownOnesSetApart(t *testing.T) {
 	}
 }
 
+// GitHub's web editor submits a body with CRLF line ends: the boxes are read
+// the same, and unticking them keeps the line ends.
+func TestTickedBoxesAreReadFromABodyWithCRLFLineEnds(t *testing.T) {
+	t.Parallel()
+	body := strings.Join([]string{
+		"### Controls",
+		"",
+		"- [x] Reconcile now <!-- mq:action=reconcile -->",
+		"- [ ] Freeze the queue <!-- mq:action=freeze -->",
+		"- [X] Requeue #9 <!-- mq:action=requeue pr=9 -->",
+		"- [x] Launch <!-- mq:action=launch -->",
+		"",
+	}, "\r\n")
+	ticked, unknown := domain.TickedBoxes(body)
+	if want := []domain.Box{{Action: "reconcile"}, {Action: "requeue", PullRequest: 9}}; !slices.Equal(ticked, want) {
+		t.Errorf("ticked = %v", ticked)
+	}
+	if want := []string{"- [x] Launch <!-- mq:action=launch -->"}; !slices.Equal(unknown, want) {
+		t.Errorf("unknown = %q", unknown)
+	}
+	want := strings.NewReplacer("[x]", "[ ]", "[X]", "[ ]").Replace(body)
+	if unticked := domain.UntickBoxes(body); unticked != want {
+		t.Errorf("unticked = %q, want %q", unticked, want)
+	}
+}
+
 func TestEveryBoxTheDashboardOffersIsOneItReads(t *testing.T) {
 	t.Parallel()
 	w := newDashboardWorld()
@@ -333,7 +359,7 @@ func TestEveryBoxTheDashboardOffersIsOneItReads(t *testing.T) {
 func TestTheDashboardOffersToRequeueOnlyAPullRequestWhoseNewestExitIsAnEviction(t *testing.T) {
 	t.Parallel()
 	evicted := func(reason domain.EvictionReason, ago time.Duration) domain.Exit {
-		return domain.Exit{PullRequest: 5, Kind: domain.ExitEvicted, Reason: string(reason),
+		return domain.Exit{PullRequest: 5, Kind: domain.ExitEvicted, Reason: reason.Text(),
 			QueuedAt: at(ago + 10*time.Minute), At: at(ago), Title: "Change 5", Author: "alice"}
 	}
 	cases := map[string]struct {
@@ -344,7 +370,7 @@ func TestTheDashboardOffersToRequeueOnlyAPullRequestWhoseNewestExitIsAnEviction(
 			{PullRequest: 5, Kind: domain.ExitLanded, QueuedAt: at(40 * time.Minute), At: at(20 * time.Minute),
 				Batch: 2, BatchSize: 1, TestedSince: at(30 * time.Minute), Title: "Change 5", Author: "alice"}}},
 		"evicted-then-withdrawn": {history: []domain.Exit{evicted(domain.EvictedConflict, 50*time.Minute),
-			{PullRequest: 5, Kind: domain.ExitWithdrawn, Reason: string(domain.WithdrawnClosed),
+			{PullRequest: 5, Kind: domain.ExitWithdrawn, Reason: domain.WithdrawnClosed.Text(),
 				QueuedAt: at(40 * time.Minute), At: at(20 * time.Minute), Title: "Change 5", Author: "alice"}}},
 		"evicted-twice": {history: []domain.Exit{evicted(domain.EvictedConflict, 50*time.Minute),
 			evicted(domain.EvictedFailedAlone, 20*time.Minute)}, want: domain.EvictedFailedAlone.Text()},
