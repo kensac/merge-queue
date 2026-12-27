@@ -16,17 +16,13 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/statestore"
 )
 
-func commentEvent(number int, body string, association string, labels ...string) executor.CommentEvent {
+func commentEvent(number int, body string, association string) executor.CommentEvent {
 	var event executor.CommentEvent
+	event.Action = "created"
 	event.Issue.Number = number
 	event.Issue.PullRequest = &struct {
 		URL string `json:"url"`
 	}{}
-	for _, label := range labels {
-		event.Issue.Labels = append(event.Issue.Labels, struct {
-			Name string `json:"name"`
-		}{label})
-	}
 	event.Comment.ID = 99
 	event.Comment.Body = body
 	event.Comment.AuthorAssociation = association
@@ -67,7 +63,7 @@ func TestDequeueRemovesTheQueueLabelsTheEventDidNotSeeAndDispatches(t *testing.T
 	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"}, "ready-to-merge", "bug")
-	event := commentEvent(7, "/queue dequeue", "MEMBER", "bug")
+	event := commentEvent(7, "/queue dequeue", "MEMBER")
 	if err := w.command(w.executor(false), event, "q.yml"); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +82,7 @@ func TestAPriorityChangeRemovesTheLevelTheEventDidNotSee(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "[priority]\nlevels = { high = 10, low = -10 }\n")
 	w.openPullRequest(2, file("b.txt"), "ready-to-merge", "priority:low")
-	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER", "ready-to-merge"), "q.yml")
+	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER"), "q.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,11 +125,82 @@ func TestStatusRewritesTheCommentFromTheSavedStateWithoutSavingIt(t *testing.T) 
 	}
 }
 
+// A dry run of /queue status reads what the comment would say and writes
+// neither it nor the commit status.
+func TestADryRunOfStatusWritesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(7, map[string]string{"a.txt": "a\n"}, "ready-to-merge")
+	state := domain.NewState()
+	state.Entries[7] = &domain.Entry{PullRequest: 7, QueuedHead: domain.CommitSHA(w.gh.PullRequests[7].Head), QueuedAt: "2026-01-01T00:00:00+00:00"}
+	dryRun := w.executor(true)
+	dryRun.Store = statestore.NewMemory(state)
+	before := len(w.gh.Writes())
+	if err := w.command(dryRun, commentEvent(7, "/queue status", "OWNER"), "q.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if writes := w.gh.Writes()[before:]; len(writes) != 0 {
+		t.Fatalf("a dry run wrote: %v", writes)
+	}
+}
+
+// A dry run of a command that changes labels changes none, acknowledges
+// nothing and dispatches nothing.
+func TestADryRunOfALabelCommandWritesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(7, map[string]string{"a.txt": "a\n"}, "ready-to-merge")
+	before := len(w.gh.Writes())
+	for _, body := range []string{"/queue hotfix", "/queue dequeue"} {
+		if err := w.command(w.executor(true), commentEvent(7, body, "OWNER"), "q.yml"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if writes := w.gh.Writes()[before:]; len(writes) != 0 {
+		t.Fatalf("a dry run wrote: %v", writes)
+	}
+	if labels := w.gh.PullRequests[7].Labels; !slices.Equal(labels, []string{"ready-to-merge"}) {
+		t.Fatalf("labels = %v", labels)
+	}
+}
+
+// Only a comment being made is a command: an old /queue comment edited or
+// deleted, in a workflow that runs for those too, is not applied again.
+func TestAnEditedOrDeletedCommandCommentIsNotApplied(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(7, map[string]string{"a.txt": "a\n"})
+	for _, action := range []string{"edited", "deleted"} {
+		event := commentEvent(7, "/queue", "OWNER")
+		event.Action = action
+		if err := w.command(w.executor(false), event, "q.yml"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if writes := w.gh.Writes(); len(writes) != 0 {
+		t.Fatalf("writes = %v", writes)
+	}
+}
+
 func TestAnUnauthorisedCommandChangesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"})
 	if err := w.command(w.executor(false), commentEvent(7, "/queue", "NONE"), "q.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if writes := w.gh.Writes(); len(writes) != 0 {
+		t.Fatalf("writes = %v", writes)
+	}
+}
+
+// An unknown command is answered with a comment, so it is answered only for
+// an author who may command: anyone can comment on a public repository.
+func TestAnUnknownCommandFromAnUnauthorisedAuthorIsNotAnswered(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(7, map[string]string{"a.txt": "a\n"})
+	if err := w.command(w.executor(false), commentEvent(7, "/queue launch", "NONE"), "q.yml"); err != nil {
 		t.Fatal(err)
 	}
 	if writes := w.gh.Writes(); len(writes) != 0 {
@@ -213,7 +280,7 @@ func TestAPriorityCommandMovesAPullRequestUpTheQueue(t *testing.T) {
 	w := newWorld(t, "[priority]\nlevels = { high = 10, low = -10 }\n[capacity]\nmax_batch_size = 1\nmax_batch_size_reason = \"one at a time\"\n")
 	w.openPullRequest(1, file("a.txt"), label)
 	w.openPullRequest(2, file("b.txt"), "priority:low")
-	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER", "priority:low"), "merge-queue.yml")
+	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER"), "merge-queue.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +325,7 @@ func TestAPriorityCommandMatchesLevelsAndLabelsWithoutRegardToCase(t *testing.T)
 	t.Parallel()
 	w := newWorld(t, "[priority]\nlevels = { P0 = 10, low = -10 }\n")
 	w.openPullRequest(1, file("a.txt"), "Priority:LOW")
-	err := w.command(w.executor(false), commentEvent(1, "/queue priority p0", "OWNER", "Priority:LOW"), "merge-queue.yml")
+	err := w.command(w.executor(false), commentEvent(1, "/queue priority p0", "OWNER"), "merge-queue.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +362,7 @@ func TestFreezingAnIssueStopsLandingUntilItIsUnfrozen(t *testing.T) {
 		t.Fatalf("reconcile:\n%s", w.output)
 	}
 	w.expectComment(1, "The queue is frozen by #50 (Release 2.0 in progress)")
-	unfreeze := commentEvent(50, "/queue unfreeze", "OWNER", "merge-queue:freeze")
+	unfreeze := commentEvent(50, "/queue unfreeze", "OWNER")
 	unfreeze.Issue.PullRequest = nil
 	if err := w.command(w.executor(false), unfreeze, "merge-queue.yml"); err != nil {
 		t.Fatal(err)

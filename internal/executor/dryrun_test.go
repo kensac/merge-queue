@@ -105,13 +105,13 @@ func TestADryRunOfACommandWritesNothing(t *testing.T) {
 	comments := map[string]executor.CommentEvent{
 		"/queue on a pull request not queued": commentEvent(2, "/queue", "OWNER"),
 		"/queue hotfix":                       commentEvent(2, "/queue hotfix", "MEMBER"),
-		"/queue priority":                     commentEvent(1, "/queue priority high", "OWNER", label),
-		"/queue priority with no such level":  commentEvent(1, "/queue priority urgent", "OWNER", label),
-		"/queue dequeue":                      commentEvent(1, "/queue dequeue", "OWNER", label),
-		"/queue status":                       commentEvent(1, "/queue status", "OWNER", label),
-		"an unknown command":                  commentEvent(1, "/queue sideways", "OWNER", label),
+		"/queue priority":                     commentEvent(1, "/queue priority high", "OWNER"),
+		"/queue priority with no such level":  commentEvent(1, "/queue priority urgent", "OWNER"),
+		"/queue dequeue":                      commentEvent(1, "/queue dequeue", "OWNER"),
+		"/queue status":                       commentEvent(1, "/queue status", "OWNER"),
+		"an unknown command":                  commentEvent(1, "/queue sideways", "OWNER"),
 		"/queue freeze on an issue":           onIssue(commentEvent(51, "/queue freeze", "OWNER")),
-		"/queue unfreeze on an issue":         onIssue(commentEvent(50, "/queue unfreeze", "OWNER", "merge-queue:freeze")),
+		"/queue unfreeze on an issue":         onIssue(commentEvent(50, "/queue unfreeze", "OWNER")),
 	}
 	for name, event := range comments {
 		before := w.outside()

@@ -10,16 +10,22 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
+// The actions of GitHub's webhook events the queue acts on, as the event
+// payload's "action" spells them. A comment is a command when it is made, a
+// dashboard's boxes are ticked by an edit.
+const (
+	actionCreated = "created"
+	actionEdited  = "edited"
+)
+
 // CommentEvent is the part of an issue_comment event a command needs.
 type CommentEvent struct {
-	Issue struct {
+	Action string `json:"action"`
+	Issue  struct {
 		Number      int `json:"number"`
 		PullRequest *struct {
 			URL string `json:"url"`
 		} `json:"pull_request"`
-		Labels []struct {
-			Name string `json:"name"`
-		} `json:"labels"`
 	} `json:"issue"`
 	Comment struct {
 		ID                int64  `json:"id"`
@@ -41,13 +47,30 @@ type CommentEvent struct {
 // sees it. A label the workflow token changes starts no workflow, so a change
 // dispatches workflow, the calling one, to reconcile now rather than at the
 // next scheduled one. Only authors with one of associations may command.
+//
+// Only a comment being made is a command. A workflow that does not filter
+// issue_comment by type also runs for edits and deletions, and those would
+// apply an old command again: deleting a /queue comment would requeue.
 func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, associations []string,
 	workflow string,
 ) error {
+	if event.Action != actionCreated {
+		return nil
+	}
 	number := domain.PullRequestNumber(event.Issue.Number)
 	invocation, isCommand, err := commands.Parse(event.Comment.Body)
 	if event.Issue.PullRequest == nil && (err != nil || !invocation.Command.OnIssues()) {
 		return nil // only freezing applies to an issue
+	}
+	if !isCommand {
+		return nil
+	}
+	// Before anything is written: a reply to an unknown command is a comment
+	// too, and anyone who can comment could have the queue post one each time.
+	if !commands.Authorised(event.Comment.AuthorAssociation, associations) {
+		slog.Warn("ignoring /queue from an author without write access", "entry", int(number),
+			"user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation)
+		return nil
 	}
 	var unknown *commands.UnknownError
 	if errors.As(err, &unknown) {
@@ -56,14 +79,6 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		})
 	}
 	command := invocation.Command
-	if !isCommand {
-		return nil
-	}
-	if !commands.Authorised(event.Comment.AuthorAssociation, associations) {
-		slog.Warn("ignoring /queue from an author without write access", "entry", int(number),
-			"user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation)
-		return nil
-	}
 	change, err := commands.LabelChangeOf(invocation, e.settings())
 	var unknownLevel *commands.UnknownLevelError
 	if errors.As(err, &unknownLevel) {
@@ -72,24 +87,12 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		})
 	}
 	// The labels the event saw are those of when the comment was made, and
-	// another command or a person may have changed them since, so the change
-	// is made whatever they were: adding a label it has, or removing one it
-	// does not, changes nothing.
-	changed := len(change.Add) > 0
-	if len(change.Add) > 0 {
-		err := e.writeCommand(fmt.Sprintf("add labels %v to %s", change.Add, number), func() error {
-			return e.GitHub.AddLabels(ctx, number, change.Add)
-		})
-		if err != nil {
-			return err
-		}
-	}
-	for _, label := range change.Remove {
-		removed, err := e.removeLabel(ctx, number, label, fmt.Sprintf("remove label %s from %s", label, number))
-		if err != nil {
-			return err
-		}
-		changed = changed || removed
+	// another command or a person may have changed them since, so the event
+	// does not carry them here and the change is made whatever they were:
+	// adding a label it has, or removing one it does not, changes nothing.
+	changed, err := e.applyLabelChange(ctx, number, change, "")
+	if err != nil {
+		return err
 	}
 	if command == commands.Status {
 		if _, err := e.RefreshStatusComment(ctx, number); err != nil {
@@ -108,19 +111,37 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 	return nil
 }
 
-// removeLabel removes a label from a pull request, reporting whether it
-// carried it; in a dry run, that it would be removed.
-func (e *Executor) removeLabel(ctx context.Context, number domain.PullRequestNumber, label domain.LabelName,
-	description string,
+// applyLabelChange makes a command's change to the labels of one pull
+// request or issue, reporting whether it changed any: labels added count as
+// a change, labels removed only if it carried them (in a dry run, that they
+// would be removed). why ends each write's description, to say what asked.
+func (e *Executor) applyLabelChange(ctx context.Context, number domain.PullRequestNumber,
+	change commands.LabelChange, why string,
 ) (bool, error) {
-	removed := e.DryRun
-	err := e.writeCommand(description, func() (err error) {
-		removed, err = e.GitHub.RemoveLabel(ctx, number, label)
-		return err
-	})
-	return removed, err
+	changed := len(change.Add) > 0
+	if changed {
+		err := e.writeCommand(fmt.Sprintf("add labels %v to %s%s", change.Add, number, why), func() error {
+			return e.GitHub.AddLabels(ctx, number, change.Add)
+		})
+		if err != nil {
+			return false, err
+		}
+	}
+	for _, label := range change.Remove {
+		removed := e.DryRun
+		err := e.writeCommand(fmt.Sprintf("remove label %s from %s%s", label, number, why), func() (err error) {
+			removed, err = e.GitHub.RemoveLabel(ctx, number, label)
+			return err
+		})
+		if err != nil {
+			return false, err
+		}
+		changed = changed || removed
+	}
+	return changed, nil
 }
 
+// writeCommand makes one write of a command, or in a dry run logs it.
 func (e *Executor) writeCommand(description string, write func() error) error {
 	if e.DryRun {
 		slog.Info("dry run: would " + description)
