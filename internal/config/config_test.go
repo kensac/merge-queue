@@ -100,8 +100,41 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"required none":        {checksSection + "required = []\n", "at least one check"},
 		"required stage": {checksSection + "required = [\"ci\"]\nsecond_stage_workflows = [\"e2e.yml\"]\nsecond_stage_checks = [\"e2e\"]\n",
 			"e2e is not in required"},
-		"second stage": {checksSection + "second_stage_workflows = [\"e2e.yml\"]\n", "go together"},
-		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
+		"second stage":        {checksSection + "second_stage_workflows = [\"e2e.yml\"]\n", "go together"},
+		"glob":                {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
+		"state on the base":   {checksSection + "[queue]\nstate_branch = \"main\"\n", "state_branch must not be the base"},
+		"base a batch branch": {checksSection + "[queue]\nbase = \"merge-queue/batch-1\"\n", "base must not look like a batch branch"},
+		"no prefix":           {checksSection + "[queue]\nbatch_branch_prefix = \"\"\n", "[queue] batch_branch_prefix must not be empty"},
+		"negative retries":    {checksSection + "retries = -1\nretries_reason = \"x\"\n", "[checks] retries must be 0 or a positive integer, not -1"},
+		"negative depth": {checksSection + "pending_failure_depth = -1\npending_failure_depth_reason = \"x\"\n",
+			"[checks] pending_failure_depth must be 0 or a positive integer, not -1"},
+		"zero batch size": {checksSection + "[capacity]\nmax_batch_size = 0\nmax_batch_size_reason = \"x\"\n",
+			"[capacity] max_batch_size must be a positive integer, not 0"},
+		"zero batches": {checksSection + "[capacity]\nconcurrent_batches = 0\nconcurrent_batches_reason = \"x\"\n",
+			"[capacity] concurrent_batches must be a positive integer, not 0"},
+		// The key is set, so it carries its reason, whatever its value.
+		"zero retries, no reason": {checksSection + "retries = 0\n", "retries needs retries_reason"},
+		"empty workflow":          {"[checks]\nworkflows = [\"\"]\n", "[checks] workflows: a name is empty"},
+		"blank required":          {checksSection + "required = [\"ci\", \" \"]\n", "[checks] required: a name is empty"},
+		"empty fallback":          {checksSection + "fallback = [\"\"]\n", "[checks] fallback: a name is empty"},
+		"empty dispatch":          {checksSection + "after_land_dispatch = [\"\"]\n", "[checks] after_land_dispatch: a name is empty"},
+		"empty second stage":      {checksSection + "second_stage_workflows = [\"\"]\nsecond_stage_checks = [\"\"]\n", "[checks] second_stage_checks: a name is empty"},
+		"unknown association":     {checksSection + "[queue]\ncommand_associations = [\"maintainer\"]\n", `[queue] command_associations: "MAINTAINER" is none of`},
+		"isolate and freeze": {checksSection + "[batching]\nisolate_label = \"Merge-Queue:Freeze\"\n",
+			`[batching] isolate_label and [queue] freeze_label are one label, "Merge-Queue:Freeze"`},
+		"isolate and dashboard": {checksSection + "[batching]\nisolate_label = \"merge-queue:dashboard\"\n",
+			`[batching] isolate_label and [dashboard] label are one label`},
+		"priority and freeze": {checksSection + "[priority]\nlabel_prefix = \"merge-queue:\"\nlevels = { freeze = 1 }\n",
+			`[priority] levels: "freeze" and [queue] freeze_label are one label, "merge-queue:freeze"`},
+		"priority and queue": {checksSection + "[priority]\nlabel_prefix = \"ready-to-\"\nlevels = { merge = 1 }\n",
+			`[priority] levels: "merge" and [queue] label are one label`},
+		"unknown source": {checksSection + "sources = [\"nowhere\"]\n", `unknown source "nowhere"; known: protection, branch, rulesets`},
+		"no base":        {checksSection + "[queue]\nbase = \"\"\n", "[queue] base must name a branch"},
+		"no label":       {checksSection + "[queue]\nlabel = \"\"\n", "label and hotfix_label must not be empty"},
+		"no state path":  {checksSection + "[queue]\nstate_path = \"\"\n", "state_branch and state_path must not be empty"},
+		"level too high": {checksSection + "[priority]\nlevels = { x = 500 }\n", `"x" is 500, not between -100 and 100`},
+		"level too low":  {checksSection + "[priority]\nlevels = { x = -101 }\n", `"x" is -101, not between -100 and 100`},
+		"spaced level":   {checksSection + "[priority]\nlevels = { \"a b\" = 1 }\n", `"a b" cannot name a level`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -112,6 +145,65 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 				t.Fatalf("err = %v, want one saying %q", err, tc.says)
 			}
 		})
+	}
+}
+
+// GitHub reports an author's association in capitals, and commands.Authorised
+// compares with what is loaded.
+func TestCommandAssociationsAreLoadedInCapitals(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "[queue]\ncommand_associations = [\"member\", \"Owner\"]\n")
+	if err != nil || !slices.Equal(c.CommandAssociations, []string{"MEMBER", "OWNER"}) {
+		t.Fatalf("associations = %v, err = %v", c.CommandAssociations, err)
+	}
+}
+
+// A typo in each of several tables is one edit to fix, and the same file is
+// refused with the same words on every run.
+func TestUnknownKeysInSeveralTablesAreAllReportedInAStableOrder(t *testing.T) {
+	t.Parallel()
+	text := "notify = 1\n[queue]\nx = 1\n[capacity]\nz = 1\ny = 1\n[lanes]\npaths = { b = 1, \"a+\" = [], c = 2 }\n"
+	const want = `unknown keys in [queue]: "x"
+unknown keys in [capacity]: "y", "z"
+[notify] must be a table
+[lanes] paths: "a+" cannot name a lane
+[lanes] paths: b must be a list of globs
+[lanes] paths: c must be a list of globs`
+	for range 20 {
+		_, err := config.ParseTOML(text)
+		if err == nil || err.Error() != want {
+			t.Fatalf("err = %v\nwant\n%s", err, want)
+		}
+	}
+}
+
+// 0 is the documented default of both, so writing it out, as when turning
+// reruns off and keeping the reason's line, loads.
+func TestRetriesAndPendingFailureDepthMayBeZero(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "retries = 0\nretries_reason = \"off for now\"\n" +
+		"pending_failure_depth = 0\npending_failure_depth_reason = \"off for now\"\n")
+	if err != nil || c.FailedCheckRetries != 0 || c.PendingFailureDepth != 0 {
+		t.Fatalf("retries = %d, depth = %d, err = %v", c.FailedCheckRetries, c.PendingFailureDepth, err)
+	}
+}
+
+// Testing hotfixes alone is a choice, not a mistake: the isolate label may
+// be a label that queues.
+func TestTheIsolateLabelMayBeALabelThatQueues(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "[batching]\nisolate_label = \"ready-to-merge:hotfix\"\n")
+	if err != nil || !c.IsolateLabel.Is(c.HotfixLabel) {
+		t.Fatalf("isolate label = %q, err = %v", c.IsolateLabel, err)
+	}
+}
+
+// An empty list is how commands are turned off for everyone.
+func TestNoCommandAssociationsLoads(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "[queue]\ncommand_associations = []\n")
+	if err != nil || len(c.CommandAssociations) != 0 {
+		t.Fatalf("associations = %v, err = %v", c.CommandAssociations, err)
 	}
 }
 

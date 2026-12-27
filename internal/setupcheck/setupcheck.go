@@ -37,104 +37,208 @@ func CallingWorkflowFrom(root, ref string) string {
 	return filepath.Join(root, match[1])
 }
 
-// trigger matches an event as a trigger in any of the forms `on:` takes: a
-// mapping key, a block or flow list item, or the bare value.
-func trigger(event string) *regexp.Regexp {
-	return regexp.MustCompile(`(?m)^\s*["']?on["']?\s*:\s*(?:` + event + `\s*$|\[[^\]]*\b` + event + `\b)` +
-		`|^\s+(?:-\s*)?` + event + `\s*(?::|$)`)
-}
+// A step running the action in command mode.
+var commandMode = regexp.MustCompile(`(?m)^\s+mode\s*:\s*["']?command["']?\s*(?:#.*)?$`)
 
-var (
-	dispatchTrigger = trigger("workflow_dispatch")
-	commentTrigger  = trigger("issue_comment")
-	// A step running the action in command mode.
-	commandMode = regexp.MustCompile(`(?m)^\s+mode\s*:\s*["']?command["']?\s*(?:#.*)?$`)
+// The events the queue's workflows are asked about.
+const (
+	dispatchEvent = "workflow_dispatch"
+	commentEvent  = "issue_comment"
+	issuesEvent   = "issues"
+	// editedType is the type of issues event a ticked box on the dashboard
+	// arrives as.
+	editedType = "edited"
 )
 
 // Dispatchable reports whether a workflow's text has a workflow_dispatch trigger.
-func Dispatchable(text string) bool { return dispatchTrigger.MatchString(text) }
+func Dispatchable(text string) bool { return readOn(text).triggersOn(dispatchEvent) }
 
 // HandlesCommands reports whether a workflow that receives comments applies
 // them in command mode.
 func HandlesCommands(text string) bool {
-	return !commentTrigger.MatchString(text) || commandMode.MatchString(text)
+	return !readOn(text).triggersOn(commentEvent) || commandMode.MatchString(text)
 }
-
-var (
-	onKey       = regexp.MustCompile(`^["']?on["']?\s*:\s*(.*)$`)
-	issuesEntry = regexp.MustCompile(`^(\s+)(?:-\s*)?issues\s*(?::\s*(.*))?$`)
-)
 
 // ActsOnDashboardEdits reports whether a workflow triggers on edits of
 // issues (issues, with edited among its types if it names any) and applies
 // them in command mode, as the dashboard's boxes need.
 func ActsOnDashboardEdits(text string) bool {
-	if !commandMode.MatchString(text) {
-		return false
+	return commandMode.MatchString(text) && readOn(text).onIssueEdits()
+}
+
+// onBlock is what a workflow's top-level `on:` holds. The queue has no YAML
+// parser and needs only the events named there and the types of one of
+// them, so it reads the block by its lines: a key anywhere else in the file
+// is not taken for a trigger, and a form of `on:` YAML allows is not refused.
+type onBlock struct {
+	// inline is the value beside `on:`: an event, or a flow list or mapping
+	// of them, which may also start on the next line.
+	inline string
+	// lines are otherwise the lines under it, up to the next top-level key,
+	// without comments and blank lines.
+	lines []string
+}
+
+var (
+	onKey = regexp.MustCompile(`^["']?on["']?\s*:\s*(.*)$`)
+	word  = regexp.MustCompile(`[A-Za-z_]+`)
+)
+
+// readOn is the workflow's `on:` block; empty when it has none.
+func readOn(text string) onBlock {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	for i := range lines {
+		lines[i] = uncommented(lines[i])
 	}
-	lines := strings.Split(text, "\n")
 	for i, line := range lines {
 		match := onKey.FindStringSubmatch(line)
 		if match == nil {
 			continue
 		}
-		if inline := strings.TrimSpace(match[1]); inline != "" && !strings.HasPrefix(inline, "#") {
-			return regexp.MustCompile(`\bissues\b`).MatchString(inline)
+		var under []string
+		for _, line := range lines[i+1:] {
+			// A list's items may sit at the key's own indentation.
+			if line != "" && indentOf(line) == 0 && !strings.HasPrefix(line, "-") {
+				break
+			}
+			if line != "" {
+				under = append(under, line)
+			}
 		}
-		// The block under on:, up to the next top-level key.
-		for j := i + 1; j < len(lines) && (lines[j] == "" || strings.HasPrefix(lines[j], " ") ||
-			strings.HasPrefix(strings.TrimSpace(lines[j]), "#")); j++ {
-			entry := issuesEntry.FindStringSubmatch(lines[j])
-			if entry == nil {
-				continue
-			}
-			if inline := strings.TrimSpace(entry[2]); inline != "" && !strings.HasPrefix(inline, "#") {
-				return inline == "{}" || strings.Contains(inline, "edited")
-			}
-			// Its types, if it names them, on the lines indented under it.
-			for k := j + 1; k < len(lines) && (lines[k] == "" ||
-				len(lines[k])-len(strings.TrimLeft(lines[k], " ")) > len(entry[1])); k++ {
-				if strings.Contains(lines[k], "types") {
-					block := lines[k]
-					for m := k + 1; m < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[m]), "-"); m++ {
-						block += lines[m]
-					}
-					return strings.Contains(block, "edited")
-				}
-			}
-			return true
+		if match[1] != "" {
+			return onBlock{inline: listValue(match[1], under)}
 		}
+		if len(under) > 0 {
+			if first := strings.TrimSpace(under[0]); strings.HasPrefix(first, "[") || strings.HasPrefix(first, "{") {
+				return onBlock{inline: listValue(first, under[1:])}
+			}
+		}
+		return onBlock{lines: under}
+	}
+	return onBlock{}
+}
+
+// uncommented is a line without its comment and trailing space. A # starts
+// a comment at the start of the line or after a space, outside quotes.
+func uncommented(line string) string {
+	var quote rune
+	for i, char := range line {
+		switch {
+		case quote != 0:
+			if char == quote {
+				quote = 0
+			}
+		case char == '"' || char == '\'':
+			quote = char
+		case char == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t'):
+			return strings.TrimRight(line[:i], " \t")
+		}
+	}
+	return strings.TrimRight(line, " \t\r")
+}
+
+func indentOf(line string) int { return len(line) - len(strings.TrimLeft(line, " ")) }
+
+// listValue is a list begun in value with the lines it runs on to: a flow
+// list or mapping until its brackets close, or the items of a block list.
+func listValue(value string, following []string) string {
+	block := value == ""
+	for _, line := range following {
+		item := strings.TrimSpace(line)
+		open := strings.Count(value, "[")+strings.Count(value, "{") > strings.Count(value, "]")+strings.Count(value, "}")
+		if runsOn := open || block && strings.HasPrefix(item, "-"); !runsOn {
+			break
+		}
+		value += " " + item
+	}
+	return value
+}
+
+// outermost is a flow value without what its entries hold, so that a branch
+// or an input is not taken for an event: {push: {branches: [main]}} is
+// {push: }.
+func outermost(flow string) string {
+	var kept strings.Builder
+	depth := 0
+	for _, char := range flow {
+		switch char {
+		case '[', '{':
+			depth++
+		case ']', '}':
+			depth--
+		}
+		if depth > 1 {
+			char = ' '
+		}
+		kept.WriteRune(char)
+	}
+	return kept.String()
+}
+
+// entry reads one line of a block: its key, without a list item's dash or
+// quotes, and the value beside it.
+func entry(line string) (key, value string) {
+	key, value, _ = strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "-"), ":")
+	return strings.Trim(strings.TrimSpace(key), `"'`), strings.TrimSpace(value)
+}
+
+// event is an event's entry among the block's own, at the block's first
+// indentation, with the lines indented under it.
+func (b onBlock) event(name string) (value string, under []string, found bool) {
+	if len(b.lines) == 0 {
+		return "", nil, false
+	}
+	indent := indentOf(b.lines[0])
+	for i, line := range b.lines {
+		key, value := entry(line)
+		if indentOf(line) != indent || key != name {
+			continue
+		}
+		end := i + 1
+		for end < len(b.lines) && indentOf(b.lines[end]) > indent {
+			end++
+		}
+		return value, b.lines[i+1 : end], true
+	}
+	return "", nil, false
+}
+
+// triggersOn reports whether the event is a trigger, in any of the forms
+// `on:` takes: a mapping key, a block or flow list item, or the bare value.
+func (b onBlock) triggersOn(name string) bool {
+	if b.inline != "" {
+		return slices.Contains(word.FindAllString(outermost(b.inline), -1), name)
+	}
+	_, _, found := b.event(name)
+	return found
+}
+
+// onIssueEdits reports whether edits of issues are a trigger: issues, with
+// edited among its types if it names any.
+func (b onBlock) onIssueEdits() bool {
+	if b.inline != "" {
+		return b.triggersOn(issuesEvent)
+	}
+	value, under, found := b.event(issuesEvent)
+	if !found {
 		return false
 	}
-	return false
+	names := func(types string) bool { return slices.Contains(word.FindAllString(types, -1), editedType) }
+	if value != "" {
+		return value == "{}" || names(listValue(value, under))
+	}
+	for i, line := range under {
+		if key, types := entry(line); key == "types" {
+			return names(listValue(types, under[i+1:]))
+		}
+	}
+	return true
 }
 
 // Problems is what is wrong with the calling repository's setup; empty when
 // nothing is. workflow is the calling workflow's path, or "".
 func Problems(root string, c *config.Config, workflow string) []string {
-	var found []string
-	named := slices.Concat(c.CheckWorkflows, c.AfterLandingWorkflows, c.SecondStageWorkflows)
-	for _, name := range named {
-		if _, err := os.Stat(filepath.Join(root, Workflows, name)); err != nil {
-			found = append(found, fmt.Sprintf("%s/%s is named in the configuration and does not exist", Workflows, name))
-		}
-	}
-	dispatched := []struct {
-		workflows []string
-		why       string
-	}{
-		{c.AfterLandingWorkflows, "after landing"},
-		{c.SecondStageWorkflows, "on batch branches for the second stage"},
-	}
-	for _, each := range dispatched {
-		for _, name := range each.workflows {
-			text, err := os.ReadFile(filepath.Join(root, Workflows, name))
-			if err == nil && !Dispatchable(string(text)) {
-				found = append(found, fmt.Sprintf("%s/%s is dispatched %s and has no workflow_dispatch",
-					Workflows, name, each.why))
-			}
-		}
-	}
+	found := workflowProblems(root, c)
 	if c.Dashboard {
 		switch acting, labelled := dashboardEditsHandled(root, string(c.DashboardLabel)); {
 		case !acting:
@@ -171,11 +275,54 @@ func Problems(root string, c *config.Config, workflow string) []string {
 			"with `mode: command` to apply comment commands")
 	}
 	// The calling workflow filters events before a runner is spent, by these
-	// names, quoted as YAML strings.
+	// names.
 	names := []string{string(c.QueueLabel), string(c.HotfixLabel), c.BatchBranchPrefix}
 	for _, name := range names {
-		if !strings.Contains(text, "'"+name+"'") {
+		if !strings.Contains(text, quoted(name)) {
 			found = append(found, fmt.Sprintf("%s does not filter events by '%s'", relative, name))
+		}
+	}
+	return found
+}
+
+// quoted is a name as a workflow's expressions write it: a string in single
+// quotes, as in contains(github.event.pull_request.labels.*.name, 'name').
+func quoted(name string) string { return "'" + name + "'" }
+
+// workflowProblems is what is wrong with the workflows the configuration
+// names: one that is no file, and one the queue dispatches that cannot be
+// dispatched. Each file is read once, however many keys name it.
+func workflowProblems(root string, c *config.Config) []string {
+	var found []string
+	// The text of each workflow that exists.
+	texts := map[string]string{}
+	missing := map[string]bool{}
+	for _, name := range slices.Concat(c.CheckWorkflows, c.AfterLandingWorkflows, c.SecondStageWorkflows) {
+		if _, read := texts[name]; read || missing[name] {
+			continue
+		}
+		// A name that is a directory fails to read, as one that is nothing.
+		text, err := os.ReadFile(filepath.Join(root, Workflows, name))
+		if err != nil {
+			missing[name] = true
+			found = append(found, fmt.Sprintf("%s/%s is named in the configuration and does not exist", Workflows, name))
+			continue
+		}
+		texts[name] = string(text)
+	}
+	dispatched := []struct {
+		workflows []string
+		why       string
+	}{
+		{c.AfterLandingWorkflows, "after landing"},
+		{c.SecondStageWorkflows, "on batch branches for the second stage"},
+	}
+	for _, each := range dispatched {
+		for _, name := range each.workflows {
+			if text, exists := texts[name]; exists && !Dispatchable(text) {
+				found = append(found, fmt.Sprintf("%s/%s is dispatched %s and has no %s",
+					Workflows, name, each.why, dispatchEvent))
+			}
 		}
 	}
 	return found
@@ -185,7 +332,7 @@ func Problems(root string, c *config.Config, workflow string) []string {
 // edits, and whether one that does lets them through by its label: either it
 // does not filter by the issue's labels at all, since the queue drops an edit
 // of an issue without the dashboard's label itself, or it names the label,
-// quoted as a YAML string like the calling workflow's names. A workflow that
+// quoted like the calling workflow's names. A workflow that
 // filters by the issue's labels and does not name it, as the example does once
 // [dashboard] label is renamed, drops every ticked box.
 func dashboardEditsHandled(root, label string) (acting, labelled bool) {
@@ -203,7 +350,7 @@ func dashboardEditsHandled(root, label string) (acting, labelled bool) {
 		}
 		acting = true
 		text := string(data)
-		if !strings.Contains(text, issueLabels) || strings.Contains(text, "'"+label+"'") {
+		if !strings.Contains(text, issueLabels) || strings.Contains(text, quoted(label)) {
 			return true, true
 		}
 	}

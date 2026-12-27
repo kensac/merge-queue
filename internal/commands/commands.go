@@ -5,11 +5,15 @@
 //	/queue hotfix     enqueue at the front (adds the hotfix label)
 //	/queue priority L enqueue at priority level L of [priority] levels, or
 //	                  `none` to drop the priority (adds or removes its label)
-//	/queue dequeue    leave the queue (removes both labels); `remove` also works
+//	/queue dequeue    leave the queue (removes both labels)
 //	/queue status     refresh the status comment
 //	/queue freeze     freeze the queue: it lands nothing while this issue or
 //	                  pull request carries the freeze label
 //	/queue unfreeze   remove the freeze label from this issue or pull request
+//
+// Some commands answer to other words too: `/queue enqueue` is `/queue`,
+// `remove` and `cancel` are `dequeue`, and `thaw` is `unfreeze`. A reply
+// names only the words above.
 //
 // Labels stay the single source of truth: a command only changes labels,
 // outside the queue's concurrency group, and the reconcile it dispatches then
@@ -73,7 +77,25 @@ type UnknownError struct{ Argument string }
 
 func (e *UnknownError) Error() string {
 	return fmt.Sprintf("Unknown queue command `%s`. Use /queue, /queue hotfix, /queue priority <level>, /queue dequeue, /queue status, /queue freeze or /queue unfreeze.",
-		e.Argument)
+		echoed(e.Argument))
+}
+
+// maxEchoedArgument is how many characters of a commenter's word a reply
+// shows back: enough to show a mistyped command or level whole. The word is
+// as long as its writer likes, up to the 65536 characters GitHub allows a
+// comment, and the reply is posted as the queue.
+const maxEchoedArgument = 40
+
+// echoed is a commenter's word as a reply shows it back inside a code span:
+// cut to maxEchoedArgument characters, and with no backtick, which would
+// close the span and let the rest of the word be rendered, a mention
+// included.
+func echoed(argument string) string {
+	argument = strings.ReplaceAll(argument, "`", "'")
+	if characters := []rune(argument); len(characters) > maxEchoedArgument {
+		return string(characters[:maxEchoedArgument]) + "…"
+	}
+	return argument
 }
 
 // Parse is the command on the comment's first line; ok is false if the
@@ -114,7 +136,7 @@ func (e *UnknownLevelError) Error() string {
 	if e.Level == "" {
 		return fmt.Sprintf("`/queue priority` needs a level. Use one of: %s.", known)
 	}
-	return fmt.Sprintf("Unknown priority `%s`. Use /queue priority with one of: %s.", e.Level, known)
+	return fmt.Sprintf("Unknown priority `%s`. Use /queue priority with one of: %s.", echoed(e.Level), known)
 }
 
 // LabelChange is what a command does to a pull request's labels.

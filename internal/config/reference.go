@@ -2,21 +2,27 @@ package config
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+
+	"github.com/kensac/merge-queue/v2/internal/domain"
+	"github.com/kensac/merge-queue/v2/internal/notify"
 )
 
 // Key documents one configuration key, for docs/configuration.md.
 type Key struct {
 	Table, Name string
-	// Default is how the default reads, or "" for none.
+	// Default is how the default reads: a TOML value, or a word (none,
+	// measured, required, all) where the key has none.
 	Default string
 	Doc     string
 	// Reasoned: a number that needs Name_reason beside it.
 	Reasoned bool
 }
 
-// Reference documents every key, in the order of the reference. A test
-// fails on a key the parser knows that is not here, so none goes undocumented.
+// Reference documents every key, in the order of the reference. It is also
+// the list of keys the parser accepts, so none goes undocumented; a test
+// fails on a key here that the parser does not read.
 var Reference = []Key{
 	{"queue", "base", `"main"`, "The branch the queue lands on.", false},
 	{"queue", "label", `"ready-to-merge"`, "Queues a pull request; removing it dequeues it.", false},
@@ -29,10 +35,10 @@ var Reference = []Key{
 	{"queue", "formation", `"greedy"`, "`greedy` batches every ready entry it may; `single` tests one at a time.", false},
 	{"queue", "hotfix_preempts", "false", "A hotfix abandons the batches in flight to be tested first. Off, it is first in line for the next batch.", false},
 	{"queue", "delete_head_branch", "true", "Delete a landed pull request's head branch, if it is in this repository.", false},
-	{"queue", "command_associations", `["OWNER", "MEMBER", "COLLABORATOR"]`, "`/queue` comments are honoured from these author associations only.", false},
+	{"queue", "command_associations", `["OWNER", "MEMBER", "COLLABORATOR"]`, "`/queue` comments are honoured from these author associations only, of GitHub's " + codeList(authorAssociations) + ".", false},
 	{"queue", "freeze_label", `"merge-queue:freeze"`, "While an open issue or pull request carries it (`/queue freeze`), the queue tests but lands nothing.", false},
 
-	{"capacity", "runner_concurrency", "20", "The runner jobs the plan runs at once. Batches tested at once are this over the jobs one batch's workflows run, measured each reconcile.", true},
+	{"capacity", "runner_concurrency", strconv.Itoa(defaultRunnerConcurrency), "The runner jobs the plan runs at once. Batches tested at once are this over the jobs one batch's workflows run, measured each reconcile.", true},
 	{"capacity", "concurrent_batches", "measured", "Batches tested at once, instead of measuring them.", true},
 	{"capacity", "max_batch_size", "none", "Most pull requests in one batch. Unset, bisection bounds what a failed batch costs.", true},
 
@@ -41,7 +47,7 @@ var Reference = []Key{
 	{"checks", "fallback", "none", "Required checks used only when no source reports any.", false},
 	{"checks", "required", "none", "The required checks, listed instead of read from protection, for a repository without it. Not with `sources` or `fallback`.", false},
 	{"checks", "after_land_dispatch", "none", "Workflows dispatched on the base after a landing, since a fast-forward with the workflow token starts none. Each needs a `workflow_dispatch` trigger.", false},
-	{"checks", "retries", "0", "Reruns of a failed batch's failed checks before it is bisected; checks that then pass are recorded as flakes. At most 5.", true},
+	{"checks", "retries", "0", "Reruns of a failed batch's failed checks before it is bisected; checks that then pass are recorded as flakes. At most " + strconv.Itoa(MaxFailedCheckRetries) + ".", true},
 	{"checks", "optimistic", "false", "A later batch that passed lands the batches before it, whose candidates it holds.", false},
 	{"checks", "pending_failure_depth", "0", "A failed batch waits while one of this many batches behind it may still pass and land it.", true},
 	{"checks", "second_stage_workflows", "none", "Dispatched on a batch branch once every other required check passed there. With `second_stage_checks`.", false},
@@ -49,13 +55,13 @@ var Reference = []Key{
 
 	{"admission", "reject_patterns", "none", "Refuse a pull request whose title or body (its commit message on the base) matches one of these RE2 patterns.", false},
 
-	{"batching", "wait", "none", "Hold a batch smaller than the bound this long for more entries, as a Go duration (`10m`).", true},
+	{"batching", "wait", "none", "Hold a batch smaller than the bound this long for more entries, as a Go duration (`10m`). At most `" + wholeHours(MaxBatchWait) + "`.", true},
 	{"batching", "own_checks", `"await"`, "`await` batches a pull request once its own required checks passed; `concurrent` batches it unless they failed, testing its batch alongside them; `supersede` does too, and cancels its own runs of `[checks] workflows` once it is batched, freeing their runners for the batch.", false},
 	{"batching", "adaptive", "false", "Halve the batch size bound after a failed batch; grow it by one per landing.", false},
 	{"batching", "isolate_label", "none", "A pull request carrying it is tested in a batch of its own.", false},
 	{"batching", "isolate_paths", "none", "A pull request changing a path matching one of these globs (`**` spans directories) is tested alone.", false},
 
-	{"priority", "levels", "none", "Named priority levels and their numbers, like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`. Level names, like labels, are matched without regard to case, so two that differ only in case are refused.", false},
+	{"priority", "levels", "none", "Named priority levels and their numbers, from " + strconv.Itoa(domain.MinPriorityLevel) + " to " + strconv.Itoa(domain.MaxPriorityLevel) + ", like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`. Level names, like labels, are matched without regard to case, so two that differ only in case are refused.", false},
 	{"priority", "label_prefix", `"priority:"`, "A level's label is this and its name.", false},
 
 	{"lanes", "paths", "none", "Lanes by glob, like `{ web = [\"web/**\"] }`. A batch only holds one lane's pull requests.", false},
@@ -70,7 +76,12 @@ var Reference = []Key{
 	{"notify", "ntfy_token", "none", "The environment variable holding an ntfy access token. Unset in the action step, ntfy is sent nothing and the reconcile warns.", false},
 	{"notify", "webhook", "none", "The environment variable holding a URL that receives signed JSON.", false},
 	{"notify", "webhook_secret", "none", "The environment variable holding the secret signing the webhook's body (`X-Merge-Queue-Signature-256`). Unset in the action step, the webhook is sent nothing and the reconcile warns.", false},
-	{"notify", "events", "all", "The events sent: `landed`, `evicted`, `flaky`, `frozen`, `unfrozen`.", false},
+	{"notify", "events", "all", "The events sent: " + codeList(notify.EventKinds) + ".", false},
+}
+
+// codeList sets values as code, for a key's documentation.
+func codeList(values []string) string {
+	return "`" + strings.Join(values, "`, `") + "`"
 }
 
 // Known is every key the parser accepts, by table.
@@ -101,12 +112,11 @@ func ReferenceMarkdown() string {
 	return b.String()
 }
 
+// defaultCell sets a default that is a TOML value as code, and leaves one
+// that is a word as prose.
 func defaultCell(value string) string {
 	switch value {
-	case "", "none", "measured", "required", "all":
-		if value == "" {
-			value = "none"
-		}
+	case "none", "measured", "required", "all":
 		return value
 	}
 	return "`" + value + "`"
