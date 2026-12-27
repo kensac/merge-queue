@@ -36,6 +36,20 @@ func candidate(number int, heads map[int]string, body string) domain.BatchCandid
 	}
 }
 
+// stacked is the candidate of a pull request stacked on the entry whose
+// queued head is on.
+func stacked(number int, heads map[int]string, on string) domain.BatchCandidate {
+	c := candidate(number, heads, "")
+	c.StackedOn = domain.CommitSHA(on)
+	return c
+}
+
+// filesOf is the paths a commit changes, one a line.
+func filesOf(t *testing.T, r *testutil.Remote, commit string) string {
+	t.Helper()
+	return testutil.Git(t, r.Clone, "show", "--no-renames", "--name-status", "--format=", commit)
+}
+
 func build(t *testing.T, r *testutil.Remote, base string, workflows bool, candidates ...domain.BatchCandidate) built {
 	t.Helper()
 	return buildLanding(t, r, domain.SquashLanding, base, workflows, candidates...)
@@ -91,6 +105,86 @@ func TestEachPullRequestBecomesOneSquashedCommitWithItsTitle(t *testing.T) {
 	}
 	if parent := testutil.Git(t, r.Clone, "rev-parse", result.commits[2]+"^"); parent != result.commits[1] {
 		t.Fatalf("#2's parent is %s, not #1's commit", parent)
+	}
+}
+
+// A stacked entry's commit holds what its pull request adds to the one below
+// it, and nothing else: here #1 gained a commit after #2 was built on it, so
+// the two last shared #1's earlier head, and the change is taken from there.
+func TestAStackedEntryCommitHoldsOnlyWhatItAddsToTheEntryBelow(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	below := r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})
+	heads := map[int]string{2: r.PullRequest(2, below, map[string]string{"two.txt": "two\n"})}
+	heads[1] = r.PullRequest(1, below, map[string]string{"extra.txt": "extra\n"})
+	result := build(t, r, r.Base, false, candidate(1, heads, ""), stacked(2, heads, heads[1]))
+	if !slices.Equal(result.order, []int{1, 2}) {
+		t.Fatalf("order = %v, skipped = %+v", result.order, result.skipped)
+	}
+	if files := filesOf(t, r, result.commits[2]); files != "A\ttwo.txt" {
+		t.Fatalf("#2's entry commit changes %q", files)
+	}
+	if files := testutil.Git(t, r.Clone, "ls-tree", "--name-only", result.head); files != "extra.txt\none.txt\nshared.txt\ntwo.txt" {
+		t.Fatalf("the batch holds %q", files)
+	}
+}
+
+// The entry below landed as a squash, a commit the stacked pull request's
+// history does not contain. Merged whole, the stacked pull request would
+// conflict with its own earlier half; its change alone applies.
+func TestAStackedEntryAppliesOnceTheEntryBelowHasLandedSquashed(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	heads := map[int]string{1: r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})}
+	heads[2] = r.PullRequest(2, heads[1], map[string]string{"one.txt": "one\ntwo\n"})
+	landed := build(t, r, r.Base, false, candidate(1, heads, ""))
+	if whole := build(t, r, landed.head, false, candidate(2, heads, "")); whole.skipped[2].Reason != domain.EvictedConflict {
+		t.Fatalf("merged whole, #2 = %+v", whole)
+	}
+	result := build(t, r, landed.head, false, stacked(2, heads, heads[1]))
+	if !slices.Equal(result.order, []int{2}) {
+		t.Fatalf("order = %v, skipped = %+v", result.order, result.skipped)
+	}
+	if files := filesOf(t, r, result.commits[2]); files != "M\tone.txt" {
+		t.Fatalf("#2's entry commit changes %q", files)
+	}
+	if got := testutil.Git(t, r.Clone, "show", result.head+":one.txt"); got != "one\ntwo" {
+		t.Fatalf("one.txt = %q", got)
+	}
+}
+
+func TestAStackedEntryThatConflictsIsLeftOutAndTheRestStillBuild(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	heads := map[int]string{1: r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})}
+	heads[2] = r.PullRequest(2, heads[1], map[string]string{"shared.txt": "stacked\n"})
+	heads[3] = r.PullRequest(3, r.Base, map[string]string{"three.txt": "three\n"})
+	base := r.Advance(map[string]string{"shared.txt": "outside\n"})
+	result := build(t, r, base, false, candidate(1, heads, ""), stacked(2, heads, heads[1]), candidate(3, heads, ""))
+	if !slices.Equal(result.order, []int{1, 3}) {
+		t.Fatalf("order = %v", result.order)
+	}
+	if want := (skip{Reason: domain.EvictedConflict, Detail: "conflicts with the base branch in shared.txt"}); result.skipped[2] != want {
+		t.Fatalf("skipped = %+v", result.skipped)
+	}
+	// What the pick left behind was taken back before #3 was applied.
+	if files := filesOf(t, r, result.commits[3]); files != "A\tthree.txt" {
+		t.Fatalf("#3's entry commit changes %q", files)
+	}
+	if got := testutil.Git(t, r.Clone, "show", result.head+":shared.txt"); got != "outside" {
+		t.Fatalf("shared.txt = %q", got)
+	}
+}
+
+func TestAStackedEntryWhoseChangeTheBatchAlreadyHoldsHasNoChanges(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	heads := map[int]string{1: r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})}
+	heads[2] = r.PullRequest(2, heads[1], map[string]string{"two.txt": "two\n"})
+	first := build(t, r, r.Base, false, candidate(1, heads, ""), stacked(2, heads, heads[1]))
+	again := build(t, r, first.head, false, stacked(2, heads, heads[1]))
+	if again.skipped[2].Reason != domain.EvictedNoChanges || len(again.commits) != 0 || again.head != first.head {
+		t.Fatalf("again = %+v", again)
 	}
 }
 
