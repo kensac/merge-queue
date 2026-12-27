@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/kensac/merge-queue/v2/internal/config"
@@ -113,25 +112,31 @@ func ActsOnDashboardEdits(text string) bool {
 // nothing is. workflow is the calling workflow's path, or "".
 func Problems(root string, c *config.Config, workflow string) []string {
 	var found []string
-	named := slices.Concat(c.CheckWorkflows, c.AfterLandingWorkflows, c.SecondStageWorkflows)
-	for _, name := range named {
-		if _, err := os.Stat(filepath.Join(root, Workflows, name)); err != nil {
-			found = append(found, fmt.Sprintf("%s/%s is named in the configuration and does not exist", Workflows, name))
+	// Each problem names the key that names the workflow, where it is fixed,
+	// and what goes wrong while it stands.
+	named := []struct {
+		key       string
+		workflows []string
+		// dispatched is when the queue dispatches them, or "" if it never does.
+		dispatched string
+	}{
+		{"[checks] workflows", c.CheckWorkflows, ""},
+		{"[checks] after_land_dispatch", c.AfterLandingWorkflows, "after a landing"},
+		{"[checks] second_stage_workflows", c.SecondStageWorkflows, "on batch branches for the second stage"},
+	}
+	for _, each := range named {
+		for _, name := range each.workflows {
+			if _, err := os.Stat(filepath.Join(root, Workflows, name)); err != nil {
+				found = append(found, fmt.Sprintf("%s/%s, named in %s, does not exist", Workflows, name, each.key))
+			}
 		}
 	}
-	dispatched := []struct {
-		workflows []string
-		why       string
-	}{
-		{c.AfterLandingWorkflows, "after landing"},
-		{c.SecondStageWorkflows, "on batch branches for the second stage"},
-	}
-	for _, each := range dispatched {
+	for _, each := range named {
 		for _, name := range each.workflows {
 			text, err := os.ReadFile(filepath.Join(root, Workflows, name))
-			if err == nil && !Dispatchable(string(text)) {
-				found = append(found, fmt.Sprintf("%s/%s is dispatched %s and has no workflow_dispatch",
-					Workflows, name, each.why))
+			if each.dispatched != "" && err == nil && !Dispatchable(string(text)) {
+				found = append(found, fmt.Sprintf("%s/%s (%s) is dispatched %s and has no workflow_dispatch trigger: "+
+					"add `workflow_dispatch:` under its `on:`", Workflows, name, each.key, each.dispatched))
 			}
 		}
 	}
@@ -160,22 +165,30 @@ func Problems(root string, c *config.Config, workflow string) []string {
 		relative = workflow
 	}
 	relative = filepath.ToSlash(relative)
-	// A run watching a batch hands over to a fresh run by dispatching it.
+	// A run watching a batch hands over to a fresh run by dispatching it, and
+	// a command dispatches it to reconcile the label it changed.
 	if !Dispatchable(text) {
-		found = append(found, relative+" has no workflow_dispatch to hand over to")
+		found = append(found, relative+" has no workflow_dispatch trigger, which the watch hands over through "+
+			"and a /queue command starts a reconcile with: add `workflow_dispatch:` under its `on:`")
 	}
 	// Comment commands are applied in command mode, outside the concurrency
 	// group, or a superseded run loses them.
 	if !HandlesCommands(text) {
 		found = append(found, relative+" triggers on issue_comment and runs no step "+
-			"with `mode: command` to apply comment commands")
+			"with `mode: command` to apply comment commands (see the command job in examples/merge-queue.yml)")
 	}
 	// The calling workflow filters events before a runner is spent, by these
 	// names, quoted as YAML strings.
-	names := []string{string(c.QueueLabel), string(c.HotfixLabel), c.BatchBranchPrefix}
-	for _, name := range names {
-		if !strings.Contains(text, "'"+name+"'") {
-			found = append(found, fmt.Sprintf("%s does not filter events by '%s'", relative, name))
+	names := []struct{ key, name string }{
+		{"[queue] label", string(c.QueueLabel)},
+		{"[queue] hotfix_label", string(c.HotfixLabel)},
+		{"[queue] batch_branch_prefix", c.BatchBranchPrefix},
+	}
+	for _, each := range names {
+		if !strings.Contains(text, "'"+each.name+"'") {
+			found = append(found, fmt.Sprintf("%s does not filter events by '%s' (%s): its `if:` must name it, "+
+				"quoted like that, or the events it filters by another name never start a reconcile",
+				relative, each.name, each.key))
 		}
 	}
 	return found

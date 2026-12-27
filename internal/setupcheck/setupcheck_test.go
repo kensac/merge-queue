@@ -71,7 +71,7 @@ func TestAConfiguredWorkflowThatDoesNotExistIsAProblem(t *testing.T) {
 	t.Parallel()
 	c := parse(t, "[checks]\nworkflows = [\"ci.yml\", \"scan.yml\"]\n")
 	dir := repository(t, map[string]string{"ci.yml": "on: pull_request\n"})
-	want := []string{".github/workflows/scan.yml is named in the configuration and does not exist"}
+	want := []string{".github/workflows/scan.yml, named in [checks] workflows, does not exist"}
 	if found := setupcheck.Problems(dir, c, ""); !slices.Equal(found, want) {
 		t.Fatalf("problems = %v", found)
 	}
@@ -83,7 +83,8 @@ func TestAWorkflowDispatchedAfterLandingMustBeDispatchable(t *testing.T) {
 	dir := repository(t, map[string]string{
 		"ci.yml": "on: pull_request\n", "build.yml": "on:\n  push:\n", "deploy.yml": "on:\n  workflow_dispatch:\n",
 	})
-	want := []string{".github/workflows/build.yml is dispatched after landing and has no workflow_dispatch"}
+	want := []string{".github/workflows/build.yml ([checks] after_land_dispatch) is dispatched after a landing and has no " +
+		"workflow_dispatch trigger: add `workflow_dispatch:` under its `on:`"}
 	if found := setupcheck.Problems(dir, c, ""); !slices.Equal(found, want) {
 		t.Fatalf("problems = %v", found)
 	}
@@ -98,8 +99,9 @@ func TestASecondStageWorkflowMustExistAndBeDispatchable(t *testing.T) {
 		"load.yml": "on:\n  push:\n", "smoke.yml": "on:\n  workflow_dispatch:\n",
 	})
 	want := []string{
-		".github/workflows/e2e.yml is named in the configuration and does not exist",
-		".github/workflows/load.yml is dispatched on batch branches for the second stage and has no workflow_dispatch",
+		".github/workflows/e2e.yml, named in [checks] second_stage_workflows, does not exist",
+		".github/workflows/load.yml ([checks] second_stage_workflows) is dispatched on batch branches for the second " +
+			"stage and has no workflow_dispatch trigger: add `workflow_dispatch:` under its `on:`",
 	}
 	if found := setupcheck.Problems(dir, c, ""); !slices.Equal(found, want) {
 		t.Fatalf("problems = %v", found)
@@ -110,7 +112,8 @@ func TestTheCallingWorkflowMustFilterByTheConfiguredNames(t *testing.T) {
 	t.Parallel()
 	c := parse(t, "[queue]\nlabel = \"queue-me\"\n[checks]\nworkflows = [\"ci.yml\"]\n")
 	dir := repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": caller(t)})
-	want := []string{".github/workflows/merge-queue.yml does not filter events by 'queue-me'"}
+	want := []string{".github/workflows/merge-queue.yml does not filter events by 'queue-me' ([queue] label): its `if:` must name " +
+		"it, quoted like that, or the events it filters by another name never start a reconcile"}
 	if found := setupcheck.Problems(dir, c, filepath.Join(dir, ".github/workflows/merge-queue.yml")); !slices.Equal(found, want) {
 		t.Fatalf("problems = %v", found)
 	}
@@ -139,7 +142,8 @@ func TestTheCallingWorkflowMustBeDispatchableToHandOver(t *testing.T) {
 	c := parse(t, "[checks]\nworkflows = [\"ci.yml\"]\n")
 	text := strings.Replace(caller(t), "  workflow_dispatch:\n", "", 1)
 	dir := repository(t, map[string]string{"ci.yml": "", "merge-queue.yml": text})
-	want := []string{".github/workflows/merge-queue.yml has no workflow_dispatch to hand over to"}
+	want := []string{".github/workflows/merge-queue.yml has no workflow_dispatch trigger, which the watch hands over through " +
+		"and a /queue command starts a reconcile with: add `workflow_dispatch:` under its `on:`"}
 	if found := setupcheck.Problems(dir, c, filepath.Join(dir, ".github/workflows/merge-queue.yml")); !slices.Equal(found, want) {
 		t.Fatalf("problems = %v", found)
 	}

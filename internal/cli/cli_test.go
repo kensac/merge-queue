@@ -94,7 +94,7 @@ func TestCheckSetupPassesTheExampleAndNamesEachProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, _ := run(t, dir, env, "check-setup")
-	if code != 1 || out != "Error: .github/workflows/ci.yml is named in the configuration and does not exist\n" {
+	if code != 1 || out != "Error: .github/workflows/ci.yml, named in [checks] workflows, does not exist\n" {
 		t.Fatalf("code = %d, out = %q", code, out)
 	}
 }
