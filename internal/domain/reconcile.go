@@ -87,6 +87,9 @@ type Reconciliation struct {
 	// RecordLanding records it: the batch the base fast-forwards to, last,
 	// and every batch before it. Empty when no landing is pending.
 	landingThrough []*Batch
+	// above is who is stacked on each pull request of the snapshot; see
+	// stackedAbove.
+	above map[PullRequestNumber][]PullRequestNumber
 }
 
 // landingPending: NextLanding asked for a landing RecordLanding has not
