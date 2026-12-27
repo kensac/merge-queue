@@ -40,9 +40,9 @@ func (c Command) LanesOf(ctx context.Context, pullRequest *domain.PullRequest) (
 }
 
 func (c Command) lanesWithin(ctx context.Context, pullRequest *domain.PullRequest, timeout time.Duration) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	within, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	run := exec.CommandContext(ctx, "sh", "-c", c.Command)
+	run := exec.CommandContext(within, "sh", "-c", c.Command)
 	run.Dir = c.Dir
 	killsItsGroup(run)
 	run.WaitDelay = waitDelay
@@ -51,8 +51,17 @@ func (c Command) lanesWithin(ctx context.Context, pullRequest *domain.PullReques
 	var stdout, stderr bytes.Buffer
 	run.Stdout, run.Stderr = &stdout, &stderr
 	if err := run.Run(); err != nil {
-		return nil, fmt.Errorf("[lanes] command %q for %s: %w: %s", c.Command, pullRequest.Number, err,
-			strings.TrimSpace(stderr.String()))
+		// Run reports the kill ("signal: killed"), not what asked for it.
+		switch {
+		case ctx.Err() != nil:
+			err = context.Cause(ctx)
+		case within.Err() != nil:
+			err = fmt.Errorf("it did not finish within %s: %w", timeout, within.Err())
+		}
+		if said := strings.TrimSpace(stderr.String()); said != "" {
+			err = fmt.Errorf("%w: %s", err, said)
+		}
+		return nil, fmt.Errorf("[lanes] command %q for %s: %w", c.Command, pullRequest.Number, err)
 	}
 	var lanes []string
 	for _, line := range strings.Split(stdout.String(), "\n") {

@@ -104,7 +104,8 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		named = append(named, batch.Entries...)
 	}
 	batchChecks := make([][]domain.Check, len(state.Batches))
-	var reads reads
+	reads, ctx := readsWithin(ctx)
+	defer reads.stop()
 	reads.do(func() (err error) {
 		snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx, labels)
 		return err
@@ -227,7 +228,8 @@ func (e *Executor) workflowRunsGoing(ctx context.Context, state *domain.State,
 		}
 	}
 	going := make([]bool, len(runs))
-	var reads reads
+	reads, ctx := readsWithin(ctx)
+	defer reads.stop()
 	for i, run := range runs {
 		reads.do(func() (err error) {
 			going[i], err = e.GitHub.WorkflowRunGoing(ctx, run)
@@ -247,11 +249,21 @@ func (e *Executor) workflowRunsGoing(ctx context.Context, state *domain.State,
 }
 
 // reads runs a snapshot's independent reads at once and keeps the first
-// error.
+// error. That error fails the snapshot, so it stops the other reads: one
+// still waiting to be sent again would only hold the reconcile for an answer
+// nothing uses.
 type reads struct {
 	group sync.WaitGroup
 	mu    sync.Mutex
 	err   error
+	stop  context.CancelFunc
+}
+
+// readsWithin is reads and the context its reads take, which ends at the
+// first error; stop ends it once the reads are done with.
+func readsWithin(ctx context.Context) (*reads, context.Context) {
+	ctx, stop := context.WithCancel(ctx)
+	return &reads{stop: stop}, ctx
 }
 
 func (r *reads) do(read func() error) {
@@ -260,7 +272,10 @@ func (r *reads) do(read func() error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			if r.err == nil {
+				// Kept before the others are stopped: theirs is then only
+				// "context canceled", which says nothing.
 				r.err = err
+				r.stop()
 			}
 		}
 	})
