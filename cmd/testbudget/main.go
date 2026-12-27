@@ -10,12 +10,13 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -76,7 +77,7 @@ func run(input io.Reader, out io.Writer, packageBudget, testBudget time.Duration
 		status = 1
 	}
 	byTime := func(list []timing) {
-		sort.Slice(list, func(i, j int) bool { return list[i].elapsed > list[j].elapsed })
+		slices.SortFunc(list, func(a, b timing) int { return cmp.Compare(b.elapsed, a.elapsed) })
 	}
 	byTime(tests)
 	byTime(packages)

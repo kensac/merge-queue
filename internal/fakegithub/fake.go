@@ -664,7 +664,7 @@ func (f *Fake) getRules(match []string, _ url.Values, _ []byte) answer {
 
 // required is every check the base requires.
 func (f *Fake) required() []string {
-	return append(append([]string(nil), f.Protection...), f.Rules...)
+	return slices.Concat(f.Protection, f.Rules)
 }
 
 // Passed reports whether the newest run of each named check on sha passed.
@@ -1463,12 +1463,12 @@ func (f *Fake) Complete(sha, name, conclusion string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	runs := f.Checks[sha]
-	for i := len(runs) - 1; i >= 0; i-- {
-		if runs[i].Name == name {
-			if runs[i].Status == "completed" {
+	for _, run := range slices.Backward(runs) {
+		if run.Name == name {
+			if run.Status == "completed" {
 				return false
 			}
-			runs[i].Status, runs[i].Conclusion, runs[i].CompletedAt = "completed", conclusion, f.tick()
+			run.Status, run.Conclusion, run.CompletedAt = "completed", conclusion, f.tick()
 			return true
 		}
 	}
