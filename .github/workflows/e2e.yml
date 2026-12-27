@@ -20,6 +20,12 @@ permissions:
   statuses: read
   actions: read
 
+# As in go.yml: a push to a pull request cancels the run of the commit it
+# replaced, and every other run is a group of its own.
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   dry-run:
     runs-on: ubuntu-latest

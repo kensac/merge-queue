@@ -8,6 +8,14 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run of the commit it replaced: nobody
+# will merge that commit, and its jobs hold the runners the new run waits
+# for (this account's plan runs 20 jobs at once, 5 of them on macOS). A push
+# to main is a group of its own, so every landing is tested to the end.
+concurrency:
+  group: go-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # Each job runs alongside the others; setup-go caches modules and the build
   # cache, keyed on go.sum. The whole run's budget is about three minutes.
