@@ -40,7 +40,9 @@ type RepositorySettings struct {
 	// carried the queue label.
 	AssumeLabelled map[domain.PullRequestNumber]bool
 	// ReadChangedFiles reads each pull request's changed files, which
-	// [batching] isolate_paths needs: one more request a pull request.
+	// [batching] isolate_paths and [lanes] need: with the pull requests, and
+	// in one more request a page for a pull request changing more than one
+	// page of files.
 	ReadChangedFiles bool
 }
 
@@ -301,6 +303,10 @@ func firstOf(values ...string) string {
 	return ""
 }
 
+// pullRequestFields is what the queue reads of a pull request. Its changed
+// files come with it when $files asks (ReadChangedFiles), a page of them:
+// a request a pull request for them would be most of what a reconcile of a
+// long queue sends.
 const pullRequestFields = `
 fragment pr on PullRequest {
   id number state isDraft baseRefName headRefName headRefOid title body url
@@ -308,6 +314,7 @@ fragment pr on PullRequest {
   author { login }
   headRepository { nameWithOwner }
   labels(first: 100) { nodes { name } }
+  files(first: 100) @include(if: $files) { pageInfo { hasNextPage } nodes { path } }
   commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) {
     pageInfo { hasNextPage }
     nodes {
@@ -345,6 +352,15 @@ type pullRequestNode struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
+	// Files is nil when they were not asked for, or GitHub has none to give.
+	Files *struct {
+		PageInfo struct {
+			HasNextPage bool `json:"hasNextPage"`
+		} `json:"pageInfo"`
+		Nodes []struct {
+			Path string `json:"path"`
+		} `json:"nodes"`
+	} `json:"files"`
 	Commits struct {
 		Nodes []struct {
 			Commit struct {
@@ -413,6 +429,7 @@ func (r *Repository) PullRequests(ctx context.Context, numbers []domain.PullRequ
 	for i, label := range r.Settings.QueueLabels {
 		labels[i] = string(label)
 	}
+	readFiles := r.Settings.ReadChangedFiles
 	var nodes []pullRequestNode
 	var cursor *string
 	for {
@@ -428,11 +445,11 @@ func (r *Repository) PullRequests(ctx context.Context, numbers []domain.PullRequ
 			} `json:"repository"`
 		}
 		err := r.Client.GraphQL(ctx,
-			"query($owner: String!, $name: String!, $labels: [String!], $cursor: String) {"+
+			"query($owner: String!, $name: String!, $labels: [String!], $cursor: String, $files: Boolean!) {"+
 				" repository(owner: $owner, name: $name) {"+
 				fmt.Sprintf(" pullRequests(states: OPEN, labels: $labels, first: %d, after: $cursor) {", graphQLPage)+
 				" pageInfo { hasNextPage endCursor } nodes { ...pr } } } }"+pullRequestFields,
-			map[string]any{"owner": owner, "name": name, "labels": labels, "cursor": cursor},
+			map[string]any{"owner": owner, "name": name, "labels": labels, "cursor": cursor, "files": readFiles},
 			&data)
 		if err != nil {
 			return nil, fmt.Errorf("reading the labelled pull requests: %w", err)
@@ -484,9 +501,9 @@ func (r *Repository) PullRequests(ctx context.Context, numbers []domain.PullRequ
 			Repository map[string]*pullRequestNode `json:"repository"`
 		}
 		err := r.Client.GraphQL(ctx,
-			"query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { "+
+			"query($owner: String!, $name: String!, $files: Boolean!) { repository(owner: $owner, name: $name) { "+
 				strings.Join(aliases, " ")+" } }"+pullRequestFields,
-			map[string]any{"owner": owner, "name": name}, &data)
+			map[string]any{"owner": owner, "name": name, "files": readFiles}, &data)
 		if err != nil {
 			return nil, fmt.Errorf("reading pull requests %s: %w", domain.Numbers(missing), err)
 		}
@@ -505,8 +522,8 @@ func (r *Repository) PullRequests(ctx context.Context, numbers []domain.PullRequ
 		if r.Settings.AssumeLabelled[pullRequest.Number] && len(r.Settings.QueueLabels) > 0 {
 			pullRequest.Labels = append(pullRequest.Labels, r.Settings.QueueLabels[0])
 		}
-		if r.Settings.ReadChangedFiles {
-			if pullRequest.ChangedFiles, err = r.changedFiles(ctx, pullRequest.Number); err != nil {
+		if readFiles {
+			if pullRequest.ChangedFiles, err = r.changedFilesOf(ctx, node); err != nil {
 				return nil, err
 			}
 		}
@@ -1018,6 +1035,19 @@ func (r *Repository) CancelOwnChecks(ctx context.Context, entry domain.PullReque
 func (r *Repository) DispatchWorkflow(ctx context.Context, workflow string, ref domain.BranchName) error {
 	return r.Client.Post(ctx, r.path("/actions/workflows/"+Quote(workflow)+"/dispatches"),
 		map[string]string{"ref": string(ref)}, nil)
+}
+
+// changedFilesOf are the paths a pull request changes: those read with it
+// when they are all of them, and otherwise every page of them over REST.
+func (r *Repository) changedFilesOf(ctx context.Context, node pullRequestNode) ([]string, error) {
+	if node.Files == nil || node.Files.PageInfo.HasNextPage {
+		return r.changedFiles(ctx, domain.PullRequestNumber(node.Number))
+	}
+	var files []string
+	for _, file := range node.Files.Nodes {
+		files = append(files, file.Path)
+	}
+	return files, nil
 }
 
 // changedFiles are the paths a pull request changes (GitHub lists at most

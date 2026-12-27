@@ -1128,15 +1128,24 @@ func (f *Fake) pullFiles(match []string, query url.Values, _ []byte) answer {
 	if pullRequest == nil {
 		return fail(404)
 	}
-	changed, err := f.git("diff", "--name-only", "refs/heads/"+pullRequest.Base+"..."+pullRequest.Head)
+	changed, err := f.changedFiles(pullRequest)
 	if err != nil {
 		return failed(500, err.Error())
 	}
 	var items []any
-	for _, name := range strings.Fields(changed) {
+	for _, name := range changed {
 		items = append(items, map[string]string{"filename": name})
 	}
 	return f.paginate("/repos/"+Repository+"/pulls/"+match[1]+"/files", query, items)
+}
+
+// changedFiles are the paths a pull request changes against its base branch.
+func (f *Fake) changedFiles(pullRequest *PullRequest) ([]string, error) {
+	changed, err := f.git("diff", "--name-only", "refs/heads/"+pullRequest.Base+"..."+pullRequest.Head)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(changed), nil
 }
 
 func (f *Fake) listComments(match []string, query url.Values, _ []byte) answer {
