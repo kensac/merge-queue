@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/kensac/merge-queue/v2/internal/config"
+	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
 // Any text either loads into a configuration that keeps the queue's
@@ -37,6 +38,15 @@ func FuzzParseTOML(f *testing.F) {
 		}
 		if c.RunnerConcurrency < 1 || c.MaxBatchSize < 0 || c.ConcurrentBatches < 0 {
 			t.Fatalf("a bound is not positive: %+v", c)
+		}
+		if c.FailedCheckRetries < 0 || c.FailedCheckRetries > config.MaxFailedCheckRetries ||
+			c.PendingFailureDepth < 0 || c.BatchWait < 0 || c.BatchWait > config.MaxBatchWait {
+			t.Fatalf("a number is outside its bounds: %+v", c)
+		}
+		for name, level := range c.PriorityLevels {
+			if level < domain.MinPriorityLevel || level > domain.MaxPriorityLevel {
+				t.Fatalf("priority level %s is %d, which could pass for a hotfix", name, level)
+			}
 		}
 	})
 }

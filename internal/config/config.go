@@ -65,6 +65,20 @@ type Config struct {
 	CheckWorkflows []string
 }
 
+// The limits the parser holds a file to, and the one number it defaults.
+const (
+	// defaultRunnerConcurrency is the least GitHub gives: GitHub-hosted
+	// runners for a public repository owned by a Free user account run at
+	// most 20 jobs at once. A larger plan says so in the file.
+	defaultRunnerConcurrency = 20
+	// MaxFailedCheckRetries bounds [checks] retries. Reruns are for flakes,
+	// and a check that fails this many times running is not one.
+	MaxFailedCheckRetries = 5
+	// MaxBatchWait bounds [batching] wait. A batch is held so that entries
+	// arriving soon share its CI run; a hold past a day is a mistyped unit.
+	MaxBatchWait = 24 * time.Hour
+)
+
 // Default is the configuration every key falls back to.
 func Default() Config {
 	return Config{
@@ -85,7 +99,7 @@ func Default() Config {
 		StateBranch:         "merge-queue/state",
 		StatePath:           "state.json",
 		CommandAssociations: []string{"OWNER", "MEMBER", "COLLABORATOR"},
-		RunnerConcurrency:   20,
+		RunnerConcurrency:   defaultRunnerConcurrency,
 		RequirementSources:  domain.RequirementSources,
 	}
 }
@@ -268,8 +282,9 @@ func parseChecks(checks table, c *Config) error {
 	found.add(checks.boolean("optimistic", &c.OptimisticLanding))
 	found.add(checks.count("pending_failure_depth", &c.PendingFailureDepth))
 	found.add(checks.count("retries", &c.FailedCheckRetries))
-	if c.FailedCheckRetries > 5 {
-		found.add(errorf("[checks] retries: %d reruns of a failed batch is too many to be about flakes; at most 5", c.FailedCheckRetries))
+	if c.FailedCheckRetries > MaxFailedCheckRetries {
+		found.add(errorf("[checks] retries: %d reruns of a failed batch is too many to be about flakes; at most %d",
+			c.FailedCheckRetries, MaxFailedCheckRetries))
 	}
 	found.add(typedStrs(checks, "second_stage_checks", &c.SecondStageChecks))
 	found.add(checks.strs("second_stage_workflows", &c.SecondStageWorkflows))
@@ -475,6 +490,9 @@ func quoteAll(items []string) string {
 	return strings.Join(quoted, ", ")
 }
 
+// wholeHours writes a duration of whole hours as the file would: 24h.
+func wholeHours(d time.Duration) string { return fmt.Sprintf("%dh", d/time.Hour) }
+
 // joined lists the values of a setting as an error names them: a, b, c.
 func joined[T ~string](values []T) string {
 	names := make([]string, len(values))
@@ -508,8 +526,8 @@ func parseBatching(batching table, c *Config) error {
 		switch {
 		case err != nil:
 			found.add(errorf("[batching] wait: %q is not a duration like \"5m\"", wait))
-		case duration < 0 || duration > 24*time.Hour:
-			found.add(errorf("[batching] wait: %s is not between 0 and 24h", wait))
+		case duration < 0 || duration > MaxBatchWait:
+			found.add(errorf("[batching] wait: %s is not between 0 and %s", wait, wholeHours(MaxBatchWait)))
 		default:
 			c.BatchWait = duration
 		}
@@ -554,8 +572,9 @@ func parsePriority(priority table, c *Config) error {
 			found.add(errorf("[priority] levels: %q must be a whole number", name))
 		case strings.EqualFold(name, "none") || name == "" || strings.ContainsAny(name, " \t,"):
 			found.add(errorf("[priority] levels: %q cannot name a level", name))
-		case level < -100 || level > 100:
-			found.add(errorf("[priority] levels: %q is %d, not between -100 and 100", name, level))
+		case level < domain.MinPriorityLevel || level > domain.MaxPriorityLevel:
+			found.add(errorf("[priority] levels: %q is %d, not between %d and %d",
+				name, level, domain.MinPriorityLevel, domain.MaxPriorityLevel))
 		default:
 			c.PriorityLevels[name] = int(level)
 		}
