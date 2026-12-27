@@ -133,11 +133,23 @@ func (s Settings) OwnRequirements(requirements []CheckRequirement) []CheckRequir
 	return own
 }
 
+// MinPriorityLevel and MaxPriorityLevel bound the levels [priority] levels
+// can name. The range is a chosen one, wide enough to leave room between
+// levels; what matters is that it ends below UrgentPriority.
+const (
+	MinPriorityLevel = -100
+	MaxPriorityLevel = 100
+)
+
 // UrgentPriority is the priority of a hotfix, above every level [priority]
-// can name (-100 to 100). Only a hotfix is urgent: it is never held for more
-// entries, and with hotfix_preempts it preempts batches that carry none. A
-// level only orders the queue.
+// can name. Only a hotfix is urgent: it is never held for more entries, and
+// with hotfix_preempts it preempts batches that carry none. A level only
+// orders the queue, so none may reach it.
 const UrgentPriority = 1000
+
+// A level that reached UrgentPriority would be taken for a hotfix: this does
+// not compile unless UrgentPriority is above MaxPriorityLevel.
+const _ = uint(UrgentPriority - MaxPriorityLevel - 1)
 
 // PriorityOf is a pull request's priority from its labels: UrgentPriority
 // with the hotfix label, else the highest of its priority labels' levels,

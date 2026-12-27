@@ -446,8 +446,9 @@ func parsePriority(priority table, c *Config) error {
 			errs = append(errs, errorf("[priority] levels: %q must be a whole number", name))
 		case strings.EqualFold(name, "none") || name == "" || strings.ContainsAny(name, " \t,"):
 			errs = append(errs, errorf("[priority] levels: %q cannot name a level", name))
-		case level < -100 || level > 100:
-			errs = append(errs, errorf("[priority] levels: %q is %d, not between -100 and 100", name, level))
+		case level < domain.MinPriorityLevel || level > domain.MaxPriorityLevel:
+			errs = append(errs, errorf("[priority] levels: %q is %d, not between %d and %d",
+				name, level, domain.MinPriorityLevel, domain.MaxPriorityLevel))
 		default:
 			c.PriorityLevels[name] = int(level)
 		}
