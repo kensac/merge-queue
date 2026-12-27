@@ -131,3 +131,20 @@ func TestAStateWithoutRerunAttemptsCountsItsRerunChecks(t *testing.T) {
 		t.Fatalf("decoded = %+v, err = %v", decoded.Batches[0], err)
 	}
 }
+
+// The state branch is edited by hand at times: a null where a batch or an
+// entry was is dropped, not a crash that stops every reconcile.
+func TestANullBatchOrEntryIsDropped(t *testing.T) {
+	t.Parallel()
+	decoded, err := domain.DecodeState([]byte(`{"version": 1, "next_batch": 3, "entries": {"1": null,
+		"2": {"pr": 2, "head": "h2"}}, "batches": [null, {"id": 2, "prs": [2], "reruns": [41]}, null]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Batches) != 1 || decoded.Batches[0].ID != 2 || decoded.Batches[0].Reruns != 1 {
+		t.Fatalf("batches = %+v", decoded.Batches)
+	}
+	if queued := decoded.QueuedEntries(); len(queued) != 1 || queued[0] != 2 {
+		t.Fatalf("entries = %v", queued)
+	}
+}

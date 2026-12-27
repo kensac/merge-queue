@@ -258,6 +258,8 @@ func DecodeState(data []byte) (*State, error) {
 			delete(state.Entries, number)
 		}
 	}
+	// A null batch is dropped as a null entry is.
+	state.Batches = slices.DeleteFunc(state.Batches, func(batch *Batch) bool { return batch == nil })
 	for _, batch := range state.Batches {
 		// A state written before Reruns counted one rerun per check run it
 		// lists, at least the attempts started.
