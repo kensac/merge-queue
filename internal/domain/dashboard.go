@@ -41,6 +41,10 @@ var boxKinds = map[string]bool{
 	BoxRequeue: true, BoxDequeue: true, BoxHotfix: true,
 }
 
+// pullRequestNumberBits is the size of the numbers a box's marker may name:
+// GitHub numbers issues and pull requests in 32 bits (GraphQL's Int).
+const pullRequestNumberBits = 32
+
 // Box is a ticked box on the dashboard: what to do, and to which pull request.
 type Box struct {
 	Action      string
@@ -67,8 +71,11 @@ func TickedBoxes(body string) (ticked []Box, unknown []string) {
 		}
 		action := match[4]
 		needsPullRequest, known := boxKinds[action]
-		number, _ := strconv.Atoi(match[5])
-		if !known || needsPullRequest != (number > 0) {
+		// A number too large to be a pull request's makes the box unknown:
+		// it must not read as the largest number there is.
+		number, err := strconv.ParseInt(match[5], 10, pullRequestNumberBits)
+		tooLarge := match[5] != "" && err != nil
+		if !known || tooLarge || needsPullRequest != (number > 0) {
 			unknown = append(unknown, strings.TrimSpace(match[0]))
 			continue
 		}
@@ -200,7 +207,9 @@ func (d *dashboard) header() {
 	if len(r.snapshot.Freezes) > 0 {
 		d.line("")
 		d.line("> [!WARNING]")
-		d.line("> %s", FreezeNote(r.snapshot.Freezes))
+		// Escaped like every other title here: a freezing issue's title is
+		// its author's to edit, and a line of it must not read as a box.
+		d.line("> %s", escapeCell(FreezeNote(r.snapshot.Freezes)))
 	}
 	d.line("")
 }

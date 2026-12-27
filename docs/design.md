@@ -493,10 +493,11 @@ flowchart TB
   known reason. The fake refuses a non-fast-forward like GitHub.
 - **Randomised histories** (`internal/executor/property_test.go`): seeded
   sequences of opening, queueing, breaking CI, conflicting, changing
-  workflows, pushing, unlabelling, closing, moving the base and cancelling
-  CI. The invariants are checked after every reconcile, and at the end every
-  queued pull request either landed (and never one that breaks CI) or says
-  why it left. Every change runs six fixed seeds on Linux; a nightly job (`long.yml`)
+  workflows, pushing, unlabelling, labelling again, making a draft, closing,
+  moving the base, cancelling CI, and freezing and unfreezing the queue. The
+  invariants are checked after every reconcile, as is that nothing landed
+  while the queue was frozen, and at the end every queued pull request
+  either landed (and never one that breaks CI) or says why it left. Every change runs six fixed seeds on Linux; a nightly job (`long.yml`)
   runs a hundred more from a different first seed each night.
 - **Stopping after any write** (`TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite`):
   the fake fails every request after the k-th write, for every k a
@@ -536,8 +537,14 @@ flowchart TB
   worktree (`internal/gitrepo`), which runs no hooks and no code.
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and
   `domain.CombineRequirements` refuses to return one (unit tests).
-- **Fuzzing**: the configuration and comment-command parsers. Every change
-  runs the seed corpus as tests; the nightly job fuzzes each for ten minutes.
+- **Fuzzing**: everything read from text someone else wrote. The
+  configuration (as text, and as values the queue later trusts: globs, lane
+  names, priority levels) and comment commands; the state file, which must
+  either be refused or be one a reconcile can be planned from; the
+  dashboard's boxes and the titles written into it; path globs, against
+  their definition; check links; and the test budget's reader. Every change
+  runs each seed corpus as tests; the nightly job fuzzes the configuration
+  and comment-command parsers for ten minutes each.
 - **Coverage**: per-package floors in `scripts/coverage-floors.txt`, checked
   in CI against the coverage every test gives each package.
 - **Speed**: every test runs in parallel, each with its own fake GitHub and

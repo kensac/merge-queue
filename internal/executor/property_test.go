@@ -13,10 +13,12 @@ import (
 )
 
 // Randomised histories: pull requests open, queue, break CI, conflict,
-// change workflows, get pushed to, unlabelled and closed, the base moves
-// under the queue, and CI runs get cancelled, in an order each seed picks.
-// After every reconcile the invariants hold (harness_test.go), and once the
-// events stop the queue empties with every pull request accounted for.
+// change workflows, get pushed to, unlabelled, labelled again, made drafts
+// and closed, the base moves under the queue, CI runs get cancelled, and
+// the queue is frozen and unfrozen, in an order each seed picks. After
+// every reconcile the invariants hold (harness_test.go) and nothing landed
+// while the queue was frozen, and once the events stop the queue empties
+// with every pull request accounted for.
 //
 // A change is checked against a few fixed seeds, so the suite stays fast and
 // a failure is the change's. A scheduled job explores many more from a
@@ -65,6 +67,16 @@ func environmentNumber(t *testing.T, name string, otherwise int) int {
 	return number
 }
 
+const (
+	// historyEvents is how many events one history holds: enough for
+	// batches to form, fail, be bisected and land between them, and few
+	// enough that six histories fit the suite's budget.
+	historyEvents = 40
+	// freezeEvents is how many events a freeze lasts on average: long
+	// enough to see a reconcile or two (6 events in 23 are reconciles).
+	freezeEvents = 6
+)
+
 func history(t *testing.T, seed uint64) {
 	random := rand.New(rand.NewPCG(seed, 0x6d71))
 	// Odd seeds land with merge commits, even ones squash.
@@ -108,7 +120,15 @@ func history(t *testing.T, seed uint64) {
 		checks += "second_stage_workflows = [\"e2e.yml\"]\nsecond_stage_checks = [\"e2e\"]\n"
 	}
 	w := newWorld(t, "[queue]\nlanding = \""+landing+"\"\n"+batching+priority+lanes+"[checks]\n"+checks)
+	// next is the number GitHub gives the next pull request or issue: one
+	// past every number taken, the batch pull requests' included.
 	next := 1
+	number := func() int {
+		for taken := range w.gh.PullRequests {
+			next = max(next, taken+1)
+		}
+		return next
+	}
 	files := []string{"a.txt", "b.txt", "c.txt", "shared.txt", "d.txt"}
 	var queued []*fakegithub.PullRequest
 	stackedOn := map[int]int{}
@@ -118,7 +138,19 @@ func history(t *testing.T, seed uint64) {
 		}
 		return queued[random.IntN(len(queued))]
 	}
+	// freeze is the open issue freezing the queue, if any.
+	var freeze *fakegithub.PullRequest
+	unfreeze := func() {
+		// A freeze ends when its label comes off or its issue is closed.
+		if random.IntN(2) == 0 {
+			freeze.Labels = nil
+		} else {
+			freeze.State = "CLOSED"
+		}
+		freeze = nil
+	}
 	open := func() {
+		next = number()
 		content := map[string]string{files[random.IntN(len(files))]: fmt.Sprintf("change %d\n", next)}
 		switch roll := random.IntN(20); {
 		case roll < 3:
@@ -146,13 +178,25 @@ func history(t *testing.T, seed uint64) {
 		}
 		next++
 	}
-	for range 40 {
-		switch roll := random.IntN(20); {
+	for range historyEvents {
+		// A freeze lasts a few events, so that most of a history still lands.
+		if freeze != nil && random.IntN(freezeEvents) == 0 {
+			unfreeze()
+		}
+		switch roll := random.IntN(23); {
 		case roll < 6:
 			open()
 		case roll < 12:
+			landings := len(w.gh.Landings)
+			if freeze != nil {
+				// CI finishes first, so the freeze has passed batches to hold.
+				w.ci()
+			}
 			w.reconcileOK()
 			w.invariants()
+			if freeze != nil && len(w.gh.Landings) != landings {
+				t.Fatalf("the base moved to %.7s while #%d froze the queue", w.gh.Landings[landings], freeze.Number)
+			}
 		case roll < 14:
 			w.ci()
 		case roll == 14:
@@ -181,7 +225,23 @@ func history(t *testing.T, seed uint64) {
 					break
 				}
 			}
+		case roll == 20:
+			if freeze == nil {
+				freeze = w.gh.AddIssue(number(), "Release freeze", string(w.config.FreezeLabel))
+			}
+		case roll == 21:
+			// Labelled again after it left the queue, whatever took it out.
+			if pullRequest := pick(); pullRequest != nil && pullRequest.State == "OPEN" && len(pullRequest.Labels) == 0 {
+				pullRequest.Labels = []string{label}
+			}
+		case roll == 22:
+			if pullRequest := pick(); pullRequest != nil && pullRequest.State == "OPEN" {
+				pullRequest.Draft = true
+			}
 		}
+	}
+	if freeze != nil {
+		unfreeze()
 	}
 	w.settle(30)
 	landed := w.landed()
