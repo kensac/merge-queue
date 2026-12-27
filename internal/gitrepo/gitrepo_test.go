@@ -108,6 +108,38 @@ func TestAConflictingPullRequestIsLeftOutAndTheRestStillBuild(t *testing.T) {
 	}
 }
 
+// A pull request stacked on one left out is left out with it, down the
+// stack, although its own change applies: the batch must not hold it ahead
+// of the one it is stacked on.
+func TestAPullRequestStackedOnOneLeftOutIsLeftOutToo(t *testing.T) {
+	t.Parallel()
+	for _, landing := range []domain.LandingStyle{domain.SquashLanding, domain.MergeLanding} {
+		t.Run(string(landing), func(t *testing.T) {
+			t.Parallel()
+			r, heads := fixture(t)
+			heads[5] = r.PullRequest(5, heads[3], map[string]string{"child.txt": "child\n"})
+			heads[6] = r.PullRequest(6, heads[5], map[string]string{"grandchild.txt": "grandchild\n"})
+			child, grandchild := candidate(5, heads, ""), candidate(6, heads, "")
+			child.StackedOn, grandchild.StackedOn = domain.CommitSHA(heads[3]), domain.CommitSHA(heads[5])
+			result := buildLanding(t, r, landing, r.Base, false,
+				candidate(2, heads, ""), candidate(3, heads, ""), child, grandchild, candidate(1, heads, ""))
+			if !slices.Equal(result.order, []int{2, 1}) {
+				t.Fatalf("order = %v", result.order)
+			}
+			if result.skipped[3].Reason != domain.EvictedConflict {
+				t.Fatalf("skipped = %+v", result.skipped)
+			}
+			if result.skipped[5] != (skip{Reason: domain.WithdrawnStackLeft, Detail: "it is stacked on #3"}) ||
+				result.skipped[6] != (skip{Reason: domain.WithdrawnStackLeft, Detail: "it is stacked on #5"}) {
+				t.Fatalf("skipped = %+v", result.skipped)
+			}
+			if files := testutil.Git(t, r.Clone, "ls-tree", "-r", "--name-only", result.head); strings.Contains(files, "child") {
+				t.Fatalf("the candidate holds a change stacked on one left out:\n%s", files)
+			}
+		})
+	}
+}
+
 func TestAConflictWithTheBaseItselfSaysSo(t *testing.T) {
 	t.Parallel()
 	r, heads := fixture(t)

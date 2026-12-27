@@ -230,6 +230,12 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 		return err
 	}
 	for _, candidate := range build.Candidates {
+		if below, leftOut := stackedOnLeftOut(build, candidate, outcome.LeftOut); leftOut {
+			outcome.LeftOut[candidate.Entry] = domain.LeftOut{
+				Reason: domain.WithdrawnStackLeft, Detail: fmt.Sprintf("it is stacked on %s", below),
+			}
+			continue
+		}
 		fetched, err := g.Run(ctx, "", nil, "rev-parse", PullRequestRef(candidate.Entry))
 		if err != nil {
 			return outcome, err
@@ -335,6 +341,20 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 		outcome.Candidate = domain.CommitSHA(head)
 	}
 	return outcome, nil
+}
+
+// stackedOnLeftOut is the pull request a candidate is stacked on, when that
+// one was left out of this build. The candidate's own change may well apply
+// without it, and would then land ahead of the pull request it is stacked on.
+func stackedOnLeftOut(build domain.BuildBatch, candidate domain.BatchCandidate,
+	leftOut map[domain.PullRequestNumber]domain.LeftOut,
+) (domain.PullRequestNumber, bool) {
+	for _, below := range build.Candidates {
+		if _, out := leftOut[below.Entry]; out && below.Head == candidate.StackedOn {
+			return below.Entry, true
+		}
+	}
+	return 0, false
 }
 
 // changedPaths is the paths git diff names in the worktree with args, each

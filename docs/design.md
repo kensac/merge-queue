@@ -186,7 +186,11 @@ batch. The queue starts one when a required check was cancelled, and with
 only for checks that ran on Actions), before it bisects or evicts. Either
 waits until the workflow runs to rerun have completed, as GitHub refuses
 to rerun one still going; a workflow run going after the queue asked for
-its rerun is that rerun, whose checks GitHub has not shown yet.
+its rerun is that rerun, whose checks GitHub has not shown yet. A cancelled
+attempt is only rerun for the first batch: a cancelled batch behind it waits
+to be first, since what cancels checks is most often a concurrency group
+shared with the batch ahead, where a rerun would cancel that one in turn.
+Under `[checks] pending_failure_depth` it counts as failed meanwhile.
 
 **Second stage.** Required checks that only run on a batch once every other
 required check passed on it (`[checks] second_stage_checks`), from
