@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -56,6 +57,25 @@ type Executor struct {
 	// nil (that reconcile failed before judging, or none ran) makes the
 	// watch wait for a change from pending.
 	judged map[domain.CommitSHA]domain.Outcome
+	// commandLanes are [lanes] command's answers for the pull requests of
+	// the last snapshot, kept so that a watch runs the command once for a
+	// pull request, not once every reconcile.
+	commandLanes map[domain.PullRequestNumber]commandLanesAnswer
+}
+
+// commandLanesAnswer is what [lanes] command printed for a pull request,
+// with what the pull request was when it was asked.
+type commandLanesAnswer struct {
+	head         domain.CommitSHA
+	changedFiles []string
+	lanes        []string
+}
+
+// answers reports whether the answer still holds for the pull request. The
+// command is given the changed files, which change without the head moving
+// when the pull request is retargeted, so both are compared.
+func (a commandLanesAnswer) answers(pullRequest *domain.PullRequest) bool {
+	return a.head == pullRequest.Head && slices.Equal(a.changedFiles, pullRequest.ChangedFiles)
 }
 
 // Report is what one reconcile did, for the log and the job summary.
@@ -163,17 +183,10 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		return nil, err
 	}
 	slog.Info("capacity", "batches", snapshot.Capacity, "reason", snapshot.CapacityReason)
-	var err error
-	if settings.LaneCommand != "" && e.Lanes != nil {
-		for _, pullRequest := range snapshot.PullRequests {
-			if pullRequest.State != domain.PullRequestOpen {
-				continue
-			}
-			if pullRequest.CommandLanes, err = e.Lanes.LanesOf(ctx, pullRequest); err != nil {
-				return nil, err
-			}
-		}
+	if err := e.readCommandLanes(ctx, snapshot); err != nil {
+		return nil, err
 	}
+	var err error
 	for i, batch := range state.Batches {
 		if snapshot.BatchVerdicts[batch.ID], err = domain.Judge(batchChecks[i], snapshot.Requirements); err != nil {
 			return nil, err
@@ -199,6 +212,40 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		}
 	}
 	return snapshot, nil
+}
+
+// readCommandLanes names the lanes of the snapshot's open pull requests with
+// [lanes] command, when one is configured. The command is the user's own and
+// may take up to its timeout, so an answer is kept for as long as the pull
+// request is what it was when asked: the command runs in the workflow's
+// checkout of the base, which does not change while this process lives, so
+// the same pull request gets the same answer. The runs are made one after
+// another, in the order of the pull requests' numbers: a monorepo's tool may
+// lock or write to the checkout. Answers for pull requests no longer in the
+// snapshot are dropped, and a run that fails is never kept.
+func (e *Executor) readCommandLanes(ctx context.Context, snapshot *domain.Snapshot) error {
+	if e.settings().LaneCommand == "" || e.Lanes == nil {
+		return nil
+	}
+	answers := map[domain.PullRequestNumber]commandLanesAnswer{}
+	for _, number := range slices.Sorted(maps.Keys(snapshot.PullRequests)) {
+		pullRequest := snapshot.PullRequests[number]
+		if pullRequest.State != domain.PullRequestOpen {
+			continue
+		}
+		answer, asked := e.commandLanes[number]
+		if !asked || !answer.answers(pullRequest) {
+			lanes, err := e.Lanes.LanesOf(ctx, pullRequest)
+			if err != nil {
+				return err
+			}
+			answer = commandLanesAnswer{head: pullRequest.Head, changedFiles: pullRequest.ChangedFiles, lanes: lanes}
+		}
+		answers[number] = answer
+		pullRequest.CommandLanes = slices.Clone(answer.lanes)
+	}
+	e.commandLanes = answers
+	return nil
 }
 
 // batchPullRequests reads the open pull request from each batch branch (0

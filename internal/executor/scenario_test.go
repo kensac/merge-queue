@@ -5,6 +5,7 @@ package executor_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -920,6 +921,61 @@ func TestALaterBatchThatPassedLandsTheBatchesBeforeIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// countingLanes is a [lanes] command that records the pull requests it was
+// run for, and fails while err is set.
+type countingLanes struct {
+	runs []domain.PullRequestNumber
+	err  error
+}
+
+func (c *countingLanes) LanesOf(_ context.Context, pullRequest *domain.PullRequest) ([]string, error) {
+	c.runs = append(c.runs, pullRequest.Number)
+	return []string{"web"}, c.err
+}
+
+// A watch reconciles many times in one process: [lanes] command runs once
+// for a pull request, and again only when its head or its changed files
+// change. A run that failed is not kept.
+func TestTheLaneCommandRunsOnceForAnUnchangedPullRequest(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[lanes]\ncommand = 'true'\n")
+	first := w.openPullRequest(1, file("a.txt"), label)
+	second := w.openStackedPullRequest(2, first, file("b.txt"), label)
+	lanes := &countingLanes{}
+	e := w.executor(false)
+	e.Lanes = lanes
+	read := func(want ...domain.PullRequestNumber) {
+		t.Helper()
+		lanes.runs = nil
+		snapshot, err := e.ReadSnapshot(context.Background(), domain.NewState())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(lanes.runs, want) {
+			t.Fatalf("the command ran for %v, want %v", lanes.runs, want)
+		}
+		for number, pullRequest := range snapshot.PullRequests {
+			if !slices.Equal(pullRequest.CommandLanes, []string{"web"}) {
+				t.Fatalf("#%d's lanes = %v", number, pullRequest.CommandLanes)
+			}
+		}
+	}
+	read(1, 2)
+	read()
+	// Retargeted, #2 changes a.txt as well, and its head has not moved.
+	second.Base = "main"
+	read(2)
+	first.Head = w.remote.PullRequest(1, w.gh.Ref("main"), file("c.txt"))
+	read(1)
+	first.Head = w.remote.PullRequest(1, w.gh.Ref("main"), file("d.txt"))
+	lanes.err = errors.New("the tool is locked")
+	if _, err := e.ReadSnapshot(context.Background(), domain.NewState()); !errors.Is(err, lanes.err) {
+		t.Fatalf("err = %v", err)
+	}
+	lanes.err = nil
+	read(1)
 }
 
 // The second stage runs only on a batch whose first stage passed: the queue
