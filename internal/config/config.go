@@ -65,6 +65,28 @@ type Config struct {
 	CheckWorkflows []string
 }
 
+// The limits the parser holds a file to, and the one number it defaults.
+const (
+	// defaultRunnerConcurrency is the least GitHub gives: GitHub-hosted
+	// runners for a public repository owned by a Free user account run at
+	// most 20 jobs at once. A larger plan says so in the file.
+	defaultRunnerConcurrency = 20
+	// MaxFailedCheckRetries bounds [checks] retries. Reruns are for flakes,
+	// and a check that fails this many times running is not one.
+	MaxFailedCheckRetries = 5
+	// MaxBatchWait bounds [batching] wait. A batch is held so that entries
+	// arriving soon share its CI run; a hold past a day is a mistyped unit.
+	MaxBatchWait = 24 * time.Hour
+)
+
+// authorAssociations are the values GitHub gives a comment's
+// author_association: how its author relates to the repository
+// (https://docs.github.com/en/graphql/reference/enums#commentauthorassociation).
+// A name outside them matches no author, so every command would be dropped.
+var authorAssociations = []string{
+	"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN", "NONE",
+}
+
 // Default is the configuration every key falls back to.
 func Default() Config {
 	return Config{
@@ -85,33 +107,34 @@ func Default() Config {
 		StateBranch:         "merge-queue/state",
 		StatePath:           "state.json",
 		CommandAssociations: []string{"OWNER", "MEMBER", "COLLABORATOR"},
-		RunnerConcurrency:   20,
+		RunnerConcurrency:   defaultRunnerConcurrency,
 		RequirementSources:  domain.RequirementSources,
 	}
 }
 
-var known = map[string][]string{
-	"queue": {
-		"base", "label", "hotfix_label", "batch_branch_prefix", "state_branch", "state_path",
-		"landing", "ordering", "formation", "hotfix_preempts", "delete_head_branch", "command_associations",
-		"freeze_label",
-	},
-	"capacity": {
-		"runner_concurrency", "runner_concurrency_reason",
-		"concurrent_batches", "concurrent_batches_reason",
-		"max_batch_size", "max_batch_size_reason",
-	},
-	"checks": {"sources", "fallback", "required", "workflows", "after_land_dispatch", "retries", "retries_reason",
-		"optimistic", "pending_failure_depth", "pending_failure_depth_reason",
-		"second_stage_workflows", "second_stage_checks",
-	},
-	"admission": {"reject_patterns"},
-	"batching":  {"wait", "wait_reason", "own_checks", "adaptive", "isolate_label", "isolate_paths"},
-	"priority":  {"levels", "label_prefix"},
-	"lanes":     {"paths", "command"},
-	"dashboard": {"issue", "label"},
-	"notify":    {"slack", "discord", "ntfy", "webhook", "webhook_secret", "ntfy_token", "events"},
+// tableNames are the tables the parser accepts, in the order of Reference,
+// and known every key of each: the keys of Reference, and the reason beside
+// each number that needs one. Reference is the one list, so a key cannot be
+// accepted and undocumented.
+var tableNames, known = knownKeys()
+
+func knownKeys() (names []string, keys map[string][]string) {
+	keys = map[string][]string{}
+	for _, key := range Reference {
+		if _, seen := keys[key.Table]; !seen {
+			names = append(names, key.Table)
+		}
+		keys[key.Table] = append(keys[key.Table], key.Name)
+		if key.Reasoned {
+			keys[key.Table] = append(keys[key.Table], key.Name+reasonSuffix)
+		}
+	}
+	return names, keys
 }
+
+// reasonSuffix names the key holding the reason for a number: wait_reason
+// beside wait.
+const reasonSuffix = "_reason"
 
 // Load reads and checks the configuration file.
 func Load(path string) (Config, error) {
@@ -131,8 +154,50 @@ func ParseTOML(text string) (Config, error) {
 	return Parse(data)
 }
 
+// problems collects what is wrong with a configuration, so every problem is
+// reported at once.
+type problems []error
+
+func (p *problems) add(err error) {
+	if err != nil {
+		*p = append(*p, err)
+	}
+}
+
+func (p problems) err() error { return errors.Join(p...) }
+
 // Parse checks a decoded configuration and fills in the defaults.
 func Parse(data map[string]any) (Config, error) {
+	c := Default()
+	var found problems
+	tables := tablesOf(data, &found)
+	// Reference says which keys bound behaviour with a number, so the
+	// documented keys and the refused ones are the same.
+	for _, key := range Reference {
+		if key.Reasoned {
+			found.add(tables[key.Table].needsReason(key.Name))
+		}
+	}
+	found.add(parseQueue(tables["queue"], &c))
+	found.add(parseCapacity(tables["capacity"], &c))
+	found.add(parseChecks(tables["checks"], &c))
+	found.add(parseBatching(tables["batching"], &c))
+	found.add(parsePriority(tables["priority"], &c))
+	found.add(parseLanes(tables["lanes"], &c))
+	found.add(parseNotify(tables["notify"], &c))
+	found.add(parseDashboard(tables["dashboard"], &c))
+	found.add(parseAdmission(tables["admission"], &c))
+	if err := found.err(); err != nil {
+		return Config{}, err
+	}
+	return c, c.check()
+}
+
+// tablesOf is the configuration's tables by name, each known one present
+// (empty when the file leaves it out), adding to found each section and key
+// the parser does not know. Tables are visited in the order of the
+// reference, so one file is refused with the same words on every run.
+func tablesOf(data map[string]any, found *problems) map[string]table {
 	var sections []string
 	for name := range data {
 		if _, ok := known[name]; !ok {
@@ -141,96 +206,120 @@ func Parse(data map[string]any) (Config, error) {
 	}
 	if len(sections) > 0 {
 		sort.Strings(sections)
-		return Config{}, errorf("unknown sections: %s", quoteAll(sections))
+		found.add(errorf("unknown sections: %s", quoteAll(sections)))
 	}
 	tables := map[string]table{}
-	for name, keys := range known {
+	for _, name := range tableNames {
 		raw, present := data[name]
 		values, ok := raw.(map[string]any)
 		if present && !ok {
-			return Config{}, errorf("[%s] must be a table", name)
+			found.add(errorf("[%s] must be a table", name))
 		}
 		var unknown []string
 		for key := range values {
-			if !slices.Contains(keys, key) {
+			if !slices.Contains(known[name], key) {
 				unknown = append(unknown, key)
 			}
 		}
 		if len(unknown) > 0 {
 			sort.Strings(unknown)
-			return Config{}, errorf("unknown keys in [%s]: %s", name, quoteAll(unknown))
+			found.add(errorf("unknown keys in [%s]: %s", name, quoteAll(unknown)))
 		}
+		// A section that is not a table is read as an empty one: its
+		// problem is recorded, and the other tables are still checked.
 		tables[name] = table{name, values}
 	}
-	c := Default()
-	var errs []error
-	collect := func(err error) {
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
-	// Reference says which keys bound behaviour with a number, so the
-	// documented keys and the refused ones are the same.
-	for _, key := range Reference {
-		if key.Reasoned {
-			collect(tables[key.Table].needsReason(key.Name))
-		}
-	}
-	queue, capacity, checks, admission := tables["queue"], tables["capacity"], tables["checks"], tables["admission"]
-	batching := tables["batching"]
-	base, label, hotfix, stateBranch := string(c.Base), string(c.QueueLabel), string(c.HotfixLabel), string(c.StateBranch)
-	collect(queue.str("base", &base))
-	collect(queue.str("label", &label))
-	collect(queue.str("hotfix_label", &hotfix))
-	collect(queue.str("batch_branch_prefix", &c.BatchBranchPrefix))
-	collect(queue.str("state_branch", &stateBranch))
-	collect(queue.str("state_path", &c.StatePath))
+	return tables
+}
+
+// parseQueue reads [queue]: the branches and labels the queue works with,
+// and how it orders, forms and lands batches.
+func parseQueue(queue table, c *Config) error {
+	var found problems
+	found.add(text(queue, "base", &c.Base))
+	found.add(text(queue, "label", &c.QueueLabel))
+	found.add(text(queue, "hotfix_label", &c.HotfixLabel))
+	found.add(text(queue, "freeze_label", &c.FreezeLabel))
+	found.add(text(queue, "batch_branch_prefix", &c.BatchBranchPrefix))
+	found.add(text(queue, "state_branch", &c.StateBranch))
+	found.add(text(queue, "state_path", &c.StatePath))
+	// A landing of the wrong type is reported once: the default it leaves
+	// in place is a known style.
 	landing := string(c.LandingStyle)
-	collect(queue.str("landing", &landing))
-	if parsed, err := domain.LandingStyleNamed(landing); err != nil {
-		collect(errorf("[queue] landing: %v", err))
+	found.add(text(queue, "landing", &landing))
+	if style, err := domain.LandingStyleNamed(landing); err != nil {
+		found.add(errorf("[queue] landing: %v", err))
 	} else {
-		c.LandingStyle = parsed
+		c.LandingStyle = style
 	}
-	collect(queue.str("ordering", &c.Ordering))
-	collect(queue.str("formation", &c.Formation))
-	collect(queue.boolean("hotfix_preempts", &c.HotfixPreempts))
-	collect(queue.boolean("delete_head_branch", &c.DeleteHeadBranch))
-	collect(queue.strs("command_associations", &c.CommandAssociations))
-	freeze := string(c.FreezeLabel)
-	collect(queue.str("freeze_label", &freeze))
-	c.FreezeLabel = domain.LabelName(freeze)
-	c.Base, c.QueueLabel, c.HotfixLabel = domain.BranchName(base), domain.LabelName(label), domain.LabelName(hotfix)
-	c.StateBranch = domain.BranchName(stateBranch)
-	collect(capacity.integer("runner_concurrency", &c.RunnerConcurrency))
-	collect(capacity.integer("concurrent_batches", &c.ConcurrentBatches))
-	collect(capacity.integer("max_batch_size", &c.MaxBatchSize))
-	var sources, fallback, required []string
-	collect(checks.strs("sources", &sources))
-	collect(checks.strs("fallback", &fallback))
-	collect(checks.strs("required", &required))
-	collect(checks.strs("workflows", &c.CheckWorkflows))
-	collect(checks.strs("after_land_dispatch", &c.AfterLandingWorkflows))
-	collect(checks.integer("retries", &c.FailedCheckRetries))
-	collect(checks.boolean("optimistic", &c.OptimisticLanding))
-	var secondStage []string
-	collect(checks.strs("second_stage_checks", &secondStage))
-	for _, name := range secondStage {
-		c.SecondStageChecks = append(c.SecondStageChecks, domain.CheckName(name))
+	found.add(text(queue, "ordering", &c.Ordering))
+	if _, err := domain.OrderingNamed(c.Ordering); err != nil {
+		found.add(errorf("[queue] ordering: %v", err))
 	}
-	collect(checks.strs("second_stage_workflows", &c.SecondStageWorkflows))
+	found.add(text(queue, "formation", &c.Formation))
+	if _, err := domain.FormationNamed(c.Formation); err != nil {
+		found.add(errorf("[queue] formation: %v", err))
+	}
+	found.add(queue.boolean("hotfix_preempts", &c.HotfixPreempts))
+	found.add(queue.boolean("delete_head_branch", &c.DeleteHeadBranch))
+	found.add(names(queue, "command_associations", &c.CommandAssociations))
+	// GitHub reports an author's association in capitals.
+	for i, association := range c.CommandAssociations {
+		c.CommandAssociations[i] = strings.ToUpper(association)
+		if !slices.Contains(authorAssociations, c.CommandAssociations[i]) {
+			found.add(errorf("[queue] command_associations: %q is none of %s", c.CommandAssociations[i], joined(authorAssociations)))
+		}
+	}
+	return found.err()
+}
+
+// parseCapacity reads [capacity]: how many batches are tested at once, and
+// how large one may be.
+func parseCapacity(capacity table, c *Config) error {
+	var found problems
+	found.add(capacity.positive("runner_concurrency", &c.RunnerConcurrency))
+	found.add(capacity.positive("concurrent_batches", &c.ConcurrentBatches))
+	found.add(capacity.positive("max_batch_size", &c.MaxBatchSize))
+	return found.err()
+}
+
+// parseChecks reads [checks]: where the required checks come from, the
+// workflows that produce them, and what a failed batch is given before it
+// is bisected.
+func parseChecks(checks table, c *Config) error {
+	var found problems
+	found.add(names(checks, "workflows", &c.CheckWorkflows))
+	found.add(names(checks, "after_land_dispatch", &c.AfterLandingWorkflows))
+	found.add(checks.boolean("optimistic", &c.OptimisticLanding))
+	found.add(checks.count("pending_failure_depth", &c.PendingFailureDepth))
+	found.add(checks.count("retries", &c.FailedCheckRetries))
+	if c.FailedCheckRetries > MaxFailedCheckRetries {
+		found.add(errorf("[checks] retries: %d reruns of a failed batch is too many to be about flakes; at most %d",
+			c.FailedCheckRetries, MaxFailedCheckRetries))
+	}
+	found.add(names(checks, "second_stage_checks", &c.SecondStageChecks))
+	found.add(names(checks, "second_stage_workflows", &c.SecondStageWorkflows))
 	if (len(c.SecondStageChecks) == 0) != (len(c.SecondStageWorkflows) == 0) {
-		collect(errorf("[checks] second_stage_workflows and second_stage_checks go together: the workflows the queue dispatches, and the required checks they report"))
+		found.add(errorf("[checks] second_stage_workflows and second_stage_checks go together: the workflows the queue dispatches, and the required checks they report"))
 	}
-	collect(checks.integer("pending_failure_depth", &c.PendingFailureDepth))
-	if c.FailedCheckRetries > 5 {
-		collect(errorf("[checks] retries: %d reruns of a failed batch is too many to be about flakes; at most 5", c.FailedCheckRetries))
-	}
+	found.add(parseRequirements(checks, c))
+	return found.err()
+}
+
+// parseRequirements reads where the required checks come from: sources and
+// fallback, or required in their place. It runs after second_stage_checks
+// is read, which required must hold.
+func parseRequirements(checks table, c *Config) error {
+	var found problems
+	var sources, fallback, required []string
+	found.add(checks.strs("sources", &sources))
+	found.add(names(checks, "fallback", &fallback))
+	found.add(names(checks, "required", &required))
 	if sources != nil {
 		c.RequirementSources = nil
 		for _, source := range sources {
 			if !slices.Contains(domain.RequirementSources, domain.RequirementSource(source)) {
-				collect(errorf("[checks] sources: unknown source %q; known: protection, branch, rulesets", source))
+				found.add(errorf("[checks] sources: unknown source %q; known: %s", source, joined(domain.RequirementSources)))
 				continue
 			}
 			c.RequirementSources = append(c.RequirementSources, domain.RequirementSource(source))
@@ -239,40 +328,36 @@ func Parse(data map[string]any) (Config, error) {
 	for _, name := range fallback {
 		c.FallbackRequirements = append(c.FallbackRequirements, domain.CheckName(name))
 	}
-	collect(requireExplicitly(&c, required, sources != nil || fallback != nil))
-	collect(parseBatching(batching, &c))
-	collect(parsePriority(tables["priority"], &c))
-	collect(parseLanes(tables["lanes"], &c))
-	collect(parseNotify(tables["notify"], &c))
-	collect(tables["dashboard"].boolean("issue", &c.Dashboard))
-	dashboardLabel := string(c.DashboardLabel)
-	collect(tables["dashboard"].str("label", &dashboardLabel))
-	c.DashboardLabel = domain.LabelName(dashboardLabel)
+	found.add(requireExplicitly(c, required, sources != nil || fallback != nil))
+	return found.err()
+}
+
+// parseDashboard reads [dashboard]: the issue the queue keeps up to date.
+func parseDashboard(dashboard table, c *Config) error {
+	var found problems
+	found.add(dashboard.boolean("issue", &c.Dashboard))
+	found.add(text(dashboard, "label", &c.DashboardLabel))
+	return found.err()
+}
+
+// parseAdmission reads [admission]: the pull requests the queue refuses.
+func parseAdmission(admission table, c *Config) error {
+	var found problems
 	var patterns []string
-	collect(admission.strs("reject_patterns", &patterns))
+	found.add(admission.strs("reject_patterns", &patterns))
 	for _, pattern := range patterns {
 		compiled, err := regexp.Compile(pattern)
 		if err != nil {
-			collect(errorf("[admission] reject_patterns: bad pattern %q: %v", pattern, err))
+			found.add(errorf("[admission] reject_patterns: bad pattern %q: %v", pattern, err))
 			continue
 		}
 		c.AdmissionRules = append(c.AdmissionRules, compiled)
 	}
-	if _, err := domain.OrderingNamed(c.Ordering); err != nil {
-		collect(errorf("[queue] ordering: %v", err))
-	}
-	if _, err := domain.FormationNamed(c.Formation); err != nil {
-		collect(errorf("[queue] formation: %v", err))
-	}
-	for i, association := range c.CommandAssociations {
-		c.CommandAssociations[i] = strings.ToUpper(association)
-	}
-	if len(errs) > 0 {
-		return Config{}, errors.Join(errs...)
-	}
-	return c, c.check()
+	return found.err()
 }
 
+// check refuses a configuration whose values, each well formed, cannot work
+// together.
 func (c *Config) check() error {
 	switch {
 	case c.Base == "":
@@ -285,14 +370,55 @@ func (c *Config) check() error {
 		return errorf("[queue] freeze_label must be a label of its own")
 	case c.DashboardLabel == "" || slices.ContainsFunc([]domain.LabelName{c.QueueLabel, c.HotfixLabel, c.FreezeLabel}, c.DashboardLabel.Is):
 		return errorf("[dashboard] label must be a label of its own")
-	case c.BatchBranchPrefix == "" || strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix):
+	case c.BatchBranchPrefix == "":
+		return errorf("[queue] batch_branch_prefix must not be empty")
+	case strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix):
 		return errorf("the state branch must not look like a batch branch")
 	case c.StateBranch == "" || c.StatePath == "":
 		return errorf("[queue] state_branch and state_path must not be empty")
+	case c.StateBranch == c.Base:
+		// The state is committed to its branch on every change, and each
+		// commit on the base moves it under the batches in flight.
+		return errorf("[queue] state_branch must not be the base: the state lives outside the base's history")
+	case strings.HasPrefix(string(c.Base), c.BatchBranchPrefix):
+		return errorf("[queue] base must not look like a batch branch")
 	case len(c.CheckWorkflows) == 0:
 		return errorf("[checks] workflows must name the workflows that produce required checks")
 	}
-	return nil
+	return c.labelClashes()
+}
+
+// keyedLabel is a label and the key that sets it.
+type keyedLabel struct {
+	key   string
+	label domain.LabelName
+}
+
+// labelClashes refuses a label that would mean two things at once: an
+// isolate label that freezes the queue or marks the dashboard, and a
+// priority level's label that queues, freezes or marks the dashboard, so
+// that `/queue priority <level>` would do that instead. An isolate label
+// that also queues is a choice (test every hotfix alone) and is let be.
+func (c *Config) labelClashes() error {
+	queue := keyedLabel{"[queue] label", c.QueueLabel}
+	hotfix := keyedLabel{"[queue] hotfix_label", c.HotfixLabel}
+	freeze := keyedLabel{"[queue] freeze_label", c.FreezeLabel}
+	dashboard := keyedLabel{"[dashboard] label", c.DashboardLabel}
+	var found problems
+	differ := func(one keyedLabel, others ...keyedLabel) {
+		for _, other := range others {
+			if one.label.Is(other.label) {
+				found.add(errorf("%s and %s are one label, %q: each must be a label of its own", one.key, other.key, string(one.label)))
+			}
+		}
+	}
+	if c.IsolateLabel != "" {
+		differ(keyedLabel{"[batching] isolate_label", c.IsolateLabel}, freeze, dashboard)
+	}
+	for _, level := range slices.Sorted(maps.Keys(c.PriorityLevels)) {
+		differ(keyedLabel{fmt.Sprintf("[priority] levels: %q", level), c.PriorityLabel(level)}, queue, hotfix, freeze, dashboard)
+	}
+	return found.err()
 }
 
 type table struct {
@@ -300,7 +426,9 @@ type table struct {
 	values map[string]any
 }
 
-func (t table) str(key string, into *string) error {
+// text reads a string into a field of any string type: a branch, a label,
+// a plain string. It is a function because a method takes no type parameter.
+func text[T ~string](t table, key string, into *T) error {
 	raw, ok := t.values[key]
 	if !ok {
 		return nil
@@ -309,7 +437,7 @@ func (t table) str(key string, into *string) error {
 	if !ok {
 		return errorf("[%s] %s must be a string, not %v", t.name, key, raw)
 	}
-	*into = value
+	*into = T(value)
 	return nil
 }
 
@@ -326,14 +454,27 @@ func (t table) boolean(key string, into *bool) error {
 	return nil
 }
 
-func (t table) integer(key string, into *int) error {
+// positive reads a number that is at least 1. For these keys the Config's 0
+// says the key is unset, so the file cannot say 0.
+func (t table) positive(key string, into *int) error {
+	return t.integer(key, into, 1, "a positive integer")
+}
+
+// count reads a number that may be 0: how many times to do a thing whose
+// default is not to.
+func (t table) count(key string, into *int) error {
+	return t.integer(key, into, 0, "0 or a positive integer")
+}
+
+// integer reads a whole number no less than least, which kind describes.
+func (t table) integer(key string, into *int, least int64, kind string) error {
 	raw, ok := t.values[key]
 	if !ok {
 		return nil
 	}
 	value, ok := raw.(int64)
-	if !ok || value < 1 {
-		return errorf("[%s] %s must be a positive integer, not %v", t.name, key, raw)
+	if !ok || value < least {
+		return errorf("[%s] %s must be %s, not %v", t.name, key, kind, raw)
 	}
 	*into = int(value)
 	return nil
@@ -360,15 +501,34 @@ func (t table) strs(key string, into *[]string) error {
 	return nil
 }
 
+// names reads a list of names, of any string type: workflows, checks,
+// associations. A blank one names nothing, and what is waited on under it
+// never comes, so it is refused.
+func names[T ~string](t table, key string, into *[]T) error {
+	var values []string
+	if err := t.strs(key, &values); err != nil || values == nil {
+		return err
+	}
+	named := make([]T, 0, len(values))
+	for _, value := range values {
+		if strings.TrimSpace(value) == "" {
+			return errorf("[%s] %s: a name is empty", t.name, key)
+		}
+		named = append(named, T(value))
+	}
+	*into = named
+	return nil
+}
+
 // needsReason refuses a key that is set with no non-blank `<name>_reason`
 // beside it.
 func (t table) needsReason(key string) error {
 	if _, ok := t.values[key]; !ok {
 		return nil
 	}
-	reason, _ := t.values[key+"_reason"].(string)
+	reason, _ := t.values[key+reasonSuffix].(string)
 	if strings.TrimSpace(reason) == "" {
-		return errorf("[%s] %s needs %s_reason saying why", t.name, key, key)
+		return errorf("[%s] %s needs %s saying why", t.name, key, key+reasonSuffix)
 	}
 	return nil
 }
@@ -381,85 +541,103 @@ func quoteAll(items []string) string {
 	return strings.Join(quoted, ", ")
 }
 
+// wholeHours writes a duration of whole hours as the file would: 24h.
+func wholeHours(d time.Duration) string { return fmt.Sprintf("%dh", d/time.Hour) }
+
+// joined lists the values of a setting as an error names them: a, b, c.
+func joined[T ~string](values []T) string {
+	names := make([]string, len(values))
+	for i, value := range values {
+		names[i] = string(value)
+	}
+	return strings.Join(names, ", ")
+}
+
+// oneOf lists the values of a setting as its choices: "a", "b" or "c".
+func oneOf[T ~string](values []T) string {
+	quoted := make([]string, len(values))
+	for i, value := range values {
+		quoted[i] = fmt.Sprintf("%q", string(value))
+	}
+	if len(quoted) < 2 {
+		return strings.Join(quoted, "")
+	}
+	last := len(quoted) - 1
+	return strings.Join(quoted[:last], ", ") + " or " + quoted[last]
+}
+
 // parseBatching reads [batching]: how batches wait for more entries, adapt
 // their size, and isolate pull requests.
 func parseBatching(batching table, c *Config) error {
-	var errs []error
-	collect := func(err error) {
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
+	var found problems
 	var wait string
-	collect(batching.str("wait", &wait))
+	found.add(text(batching, "wait", &wait))
 	if wait != "" {
 		duration, err := time.ParseDuration(wait)
 		switch {
 		case err != nil:
-			collect(errorf("[batching] wait: %q is not a duration like \"5m\"", wait))
-		case duration < 0 || duration > 24*time.Hour:
-			collect(errorf("[batching] wait: %s is not between 0 and 24h", wait))
+			found.add(errorf("[batching] wait: %q is not a duration like \"5m\"", wait))
+		case duration < 0 || duration > MaxBatchWait:
+			found.add(errorf("[batching] wait: %s is not between 0 and %s", wait, wholeHours(MaxBatchWait)))
 		default:
 			c.BatchWait = duration
 		}
 	}
-	ownChecks := string(c.OwnChecks)
-	collect(batching.str("own_checks", &ownChecks))
-	if !slices.Contains(domain.OwnChecksPolicies, domain.OwnChecksPolicy(ownChecks)) {
-		collect(errorf("[batching] own_checks: %q is not one of \"await\", \"concurrent\" or \"supersede\"", ownChecks))
+	ownChecks := c.OwnChecks
+	found.add(text(batching, "own_checks", &ownChecks))
+	if !slices.Contains(domain.OwnChecksPolicies, ownChecks) {
+		found.add(errorf("[batching] own_checks: %q is not one of %s", string(ownChecks), oneOf(domain.OwnChecksPolicies)))
 	} else {
-		c.OwnChecks = domain.OwnChecksPolicy(ownChecks)
+		c.OwnChecks = ownChecks
 	}
-	collect(batching.boolean("adaptive", &c.AdaptiveBatchSize))
-	isolateLabel := string(c.IsolateLabel)
-	collect(batching.str("isolate_label", &isolateLabel))
-	c.IsolateLabel = domain.LabelName(isolateLabel)
-	collect(batching.strs("isolate_paths", &c.IsolatePaths))
+	found.add(batching.boolean("adaptive", &c.AdaptiveBatchSize))
+	found.add(text(batching, "isolate_label", &c.IsolateLabel))
+	found.add(batching.strs("isolate_paths", &c.IsolatePaths))
 	for _, pattern := range c.IsolatePaths {
 		if err := checkGlob(pattern); err != nil {
-			collect(errorf("[batching] isolate_paths: %v", err))
+			found.add(errorf("[batching] isolate_paths: %v", err))
 		}
 	}
-	return errors.Join(errs...)
+	return found.err()
 }
 
 // parsePriority reads [priority]: named levels, each a label.
 func parsePriority(priority table, c *Config) error {
-	var errs []error
-	if err := priority.str("label_prefix", &c.PriorityLabelPrefix); err != nil {
-		errs = append(errs, err)
-	}
+	var found problems
+	found.add(text(priority, "label_prefix", &c.PriorityLabelPrefix))
 	raw, ok := priority.values["levels"]
 	if !ok {
-		return errors.Join(errs...)
+		return found.err()
 	}
 	levels, isTable := raw.(map[string]any)
 	if !isTable {
-		return errors.Join(append(errs, errorf("[priority] levels must be a table of names to whole numbers, like { high = 2, low = -1 }"))...)
+		found.add(errorf("[priority] levels must be a table of names to whole numbers, like { high = 2, low = -1 }"))
+		return found.err()
 	}
 	c.PriorityLevels = map[string]int{}
-	names := slices.Sorted(maps.Keys(levels))
-	for i, name := range names {
+	sorted := slices.Sorted(maps.Keys(levels))
+	for i, name := range sorted {
 		level, isInt := levels[name].(int64)
 		switch {
 		case !isInt:
-			errs = append(errs, errorf("[priority] levels: %q must be a whole number", name))
+			found.add(errorf("[priority] levels: %q must be a whole number", name))
 		case strings.EqualFold(name, "none") || name == "" || strings.ContainsAny(name, " \t,"):
-			errs = append(errs, errorf("[priority] levels: %q cannot name a level", name))
-		case level < -100 || level > 100:
-			errs = append(errs, errorf("[priority] levels: %q is %d, not between -100 and 100", name, level))
+			found.add(errorf("[priority] levels: %q cannot name a level", name))
+		case level < domain.MinPriorityLevel || level > domain.MaxPriorityLevel:
+			found.add(errorf("[priority] levels: %q is %d, not between %d and %d",
+				name, level, domain.MinPriorityLevel, domain.MaxPriorityLevel))
 		default:
 			c.PriorityLevels[name] = int(level)
 		}
 		// GitHub matches label names without regard to case, so these would
 		// be one label.
-		for _, earlier := range names[:i] {
+		for _, earlier := range sorted[:i] {
 			if strings.EqualFold(earlier, name) {
-				errs = append(errs, errorf("[priority] levels: %q and %q name the same label", earlier, name))
+				found.add(errorf("[priority] levels: %q and %q name the same label", earlier, name))
 			}
 		}
 	}
-	return errors.Join(errs...)
+	return found.err()
 }
 
 // requireExplicitly applies [checks] required: the required checks, listed
@@ -491,13 +669,15 @@ func requireExplicitly(c *Config, required []string, readsProtection bool) error
 // secret about to be committed.
 var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// parseNotify reads [notify]: where the queue's events are sent, each
+// destination named by the environment variable holding its URL.
 func parseNotify(t table, c *Config) error {
-	var errs []error
+	var found problems
 	variable := func(key string, into *string) {
-		if err := t.str(key, into); err != nil {
-			errs = append(errs, err)
+		if err := text(t, key, into); err != nil {
+			found.add(err)
 		} else if *into != "" && !variableName.MatchString(*into) {
-			errs = append(errs, errorf("[notify] %s names the environment variable holding the secret, not the secret itself: "+
+			found.add(errorf("[notify] %s names the environment variable holding the secret, not the secret itself: "+
 				"set it from a repository secret in the action step's env, and name it here", key))
 			*into = ""
 		}
@@ -511,60 +691,58 @@ func parseNotify(t table, c *Config) error {
 	}
 	variable("webhook_secret", &c.NotifySecret)
 	variable("ntfy_token", &c.NotifyToken)
-	if err := t.strs("events", &c.NotifyEvents); err != nil {
-		errs = append(errs, err)
-	}
+	found.add(names(t, "events", &c.NotifyEvents))
 	for _, event := range c.NotifyEvents {
 		if !slices.Contains(notify.EventKinds, event) {
-			errs = append(errs, errorf("[notify] events: %q is none of %s", event, strings.Join(notify.EventKinds, ", ")))
+			found.add(errorf("[notify] events: %q is none of %s", event, joined(notify.EventKinds)))
 		}
 	}
 	if c.NotifySecret != "" && c.Notify[notify.Webhook] == "" {
-		errs = append(errs, errorf("[notify] webhook_secret signs the webhook, so it needs webhook"))
+		found.add(errorf("[notify] webhook_secret signs the webhook, so it needs webhook"))
 	}
 	if c.NotifyToken != "" && c.Notify[notify.Ntfy] == "" {
-		errs = append(errs, errorf("[notify] ntfy_token needs ntfy"))
+		found.add(errorf("[notify] ntfy_token needs ntfy"))
 	}
-	return errors.Join(errs...)
+	return found.err()
 }
 
 // parseLanes reads [lanes]: lanes by path globs, or a command that names
 // them.
 func parseLanes(lanes table, c *Config) error {
-	var errs []error
-	if err := lanes.str("command", &c.LaneCommand); err != nil {
-		errs = append(errs, err)
-	}
+	var found problems
+	found.add(text(lanes, "command", &c.LaneCommand))
 	raw, ok := lanes.values["paths"]
 	if !ok {
-		return errors.Join(errs...)
+		return found.err()
 	}
 	if c.LaneCommand != "" {
-		return errors.Join(append(errs, errorf("[lanes] has both paths and command; the command decides, so drop one"))...)
+		found.add(errorf("[lanes] has both paths and command; the command decides, so drop one"))
+		return found.err()
 	}
 	paths, isTable := raw.(map[string]any)
 	if !isTable {
-		return errors.Join(append(errs, errorf(`[lanes] paths must be a table of lane names to globs, like { web = ["web/**"] }`))...)
+		found.add(errorf(`[lanes] paths must be a table of lane names to globs, like { web = ["web/**"] }`))
+		return found.err()
 	}
 	c.LanePaths = map[string][]string{}
-	for name, value := range paths {
+	for _, name := range slices.Sorted(maps.Keys(paths)) {
 		if name == "" || strings.ContainsAny(name, "+ \t") {
-			errs = append(errs, errorf("[lanes] paths: %q cannot name a lane", name))
+			found.add(errorf("[lanes] paths: %q cannot name a lane", name))
 			continue
 		}
 		var patterns []string
-		if err := (table{"lanes", map[string]any{name: value}}).strs(name, &patterns); err != nil {
-			errs = append(errs, errorf("[lanes] paths: %s must be a list of globs", name))
+		if err := (table{"lanes", paths}).strs(name, &patterns); err != nil {
+			found.add(errorf("[lanes] paths: %s must be a list of globs", name))
 			continue
 		}
 		for _, pattern := range patterns {
 			if err := checkGlob(pattern); err != nil {
-				errs = append(errs, errorf("[lanes] paths: %s: %v", name, err))
+				found.add(errorf("[lanes] paths: %s: %v", name, err))
 			}
 		}
 		c.LanePaths[name] = patterns
 	}
-	return errors.Join(errs...)
+	return found.err()
 }
 
 // checkGlob refuses a glob path.Match would refuse in any segment.

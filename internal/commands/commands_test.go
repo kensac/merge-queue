@@ -45,8 +45,30 @@ func TestAnUnknownCommandSaysWhatIsKnown(t *testing.T) {
 	t.Parallel()
 	_, ok, err := commands.Parse("/queue launch")
 	var unknown *commands.UnknownError
-	if !ok || !errors.As(err, &unknown) || !strings.Contains(err.Error(), "/queue hotfix") {
+	// The reply is what users see: its words are part of the interface.
+	const reply = "Unknown queue command `launch`. Use /queue, /queue hotfix, /queue priority <level>, " +
+		"/queue dequeue, /queue status, /queue freeze or /queue unfreeze."
+	if !ok || !errors.As(err, &unknown) || err.Error() != reply {
 		t.Fatalf("ok = %v, err = %v", ok, err)
+	}
+}
+
+// The reply is posted as the queue, to whoever commented, so the word it
+// shows back stays inside its code span, where a mention notifies no one,
+// and is cut where it stopped being a mistyped command.
+func TestAReplyShowsTheCommentersWordBackAsCodeAndInBrief(t *testing.T) {
+	t.Parallel()
+	_, _, err := commands.Parse("/queue `@org/team")
+	if err == nil || !strings.HasPrefix(err.Error(), "Unknown queue command `'@org/team`. Use ") {
+		t.Fatalf("err = %v", err)
+	}
+	_, _, err = commands.Parse("/queue " + strings.Repeat("é", 5000))
+	if err == nil || !strings.HasPrefix(err.Error(), "Unknown queue command `"+strings.Repeat("é", 40)+"…`. Use ") {
+		t.Fatalf("err = %v", err)
+	}
+	level := &commands.UnknownLevelError{Level: "``@x" + strings.Repeat("y", 100), Levels: []string{"high"}}
+	if got, want := level.Error(), "Unknown priority `''@x"+strings.Repeat("y", 36)+"…`. Use /queue priority with one of: high, none."; got != want {
+		t.Fatalf("reply = %q, want %q", got, want)
 	}
 }
 

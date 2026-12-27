@@ -67,9 +67,9 @@ workflows = ["ci.yml"]
 # here any workflow that must run on the base after a landing (an image build,
 # a deploy). Each needs a workflow_dispatch trigger.
 # after_land_dispatch = ["build.yml"]
-# Rerun a batch's failed checks this many times (Actions checks only) before
-# bisecting it, in case they are flaky; a check that then passes is recorded
-# as a flake.
+# Rerun a batch's failed checks this many times, at most 5 (Actions checks
+# only), before bisecting it, in case they are flaky; a check that then
+# passes is recorded as a flake.
 # retries = 1
 # retries_reason = "..."
 # Run expensive checks only on batches whose other required checks passed:
@@ -102,7 +102,8 @@ workflows = ["ci.yml"]
 
 # [batching]
 # Hold a batch that could still grow until its oldest pull request has
-# waited this long, so more share one CI run. A hotfix never waits.
+# waited this long, at most 24h, so more share one CI run. A hotfix never
+# waits.
 # wait = "5m"
 # wait_reason = "..."
 # When a pull request's own CI decides it is ready: "await" its own checks

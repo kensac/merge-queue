@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"errors"
 	"flag"
 	"os"
 	"slices"
@@ -14,25 +15,24 @@ var update = flag.Bool("update", false, "rewrite docs/configuration.md")
 
 const referencePath = "../../docs/configuration.md"
 
-func TestEveryKeyIsDocumented(t *testing.T) {
+// The parser accepts the keys of the reference, so a key added there alone
+// would be accepted and ignored. A date is no key's type: each key the
+// parser reads refuses it by name.
+func TestEveryDocumentedKeyIsRead(t *testing.T) {
 	t.Parallel()
-	documented := map[string]bool{}
 	for _, key := range config.Reference {
-		documented[key.Table+"."+key.Name] = true
-		if key.Reasoned {
-			documented[key.Table+"."+key.Name+"_reason"] = true
-		}
-	}
-	for table, keys := range config.Known() {
-		for _, key := range keys {
-			if !documented[table+"."+key] {
-				t.Errorf("[%s] %s is not in internal/config/reference.go", table, key)
+		t.Run(key.Table+"."+key.Name, func(t *testing.T) {
+			t.Parallel()
+			text := "[" + key.Table + "]\n" + key.Name + " = 1979-05-27\n"
+			if key.Reasoned {
+				text += key.Name + "_reason = \"why\"\n"
 			}
-			delete(documented, table+"."+key)
-		}
-	}
-	for key := range documented {
-		t.Errorf("%s is documented but the parser does not know it", key)
+			_, err := config.ParseTOML(text)
+			var configError *config.Error
+			if !errors.As(err, &configError) || !strings.Contains(err.Error(), "["+key.Table+"] "+key.Name+" ") {
+				t.Fatalf("err = %v, want one refusing [%s] %s", err, key.Table, key.Name)
+			}
+		})
 	}
 }
 

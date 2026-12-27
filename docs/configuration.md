@@ -20,7 +20,7 @@ Every key of `.github/merge-queue.toml`. A number marked *needs a reason* is ref
 | `formation` | `"greedy"` | `greedy` batches every ready entry it may; `single` tests one at a time. |
 | `hotfix_preempts` | `false` | A hotfix abandons the batches in flight to be tested first. Off, it is first in line for the next batch. |
 | `delete_head_branch` | `true` | Delete a landed pull request's head branch, if it is in this repository. |
-| `command_associations` | `["OWNER", "MEMBER", "COLLABORATOR"]` | `/queue` comments are honoured from these author associations only. |
+| `command_associations` | `["OWNER", "MEMBER", "COLLABORATOR"]` | `/queue` comments are honoured from these author associations only, of GitHub's `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER`, `MANNEQUIN`, `NONE`. |
 | `freeze_label` | `"merge-queue:freeze"` | While an open issue or pull request carries it (`/queue freeze`), the queue tests but lands nothing. |
 
 ## [capacity]
@@ -56,7 +56,7 @@ Every key of `.github/merge-queue.toml`. A number marked *needs a reason* is ref
 
 | key | default | |
 |---|---|---|
-| `wait` | none | Hold a batch smaller than the bound this long for more entries, as a Go duration (`10m`). *Needs a reason.* |
+| `wait` | none | Hold a batch smaller than the bound this long for more entries, as a Go duration (`10m`). At most `24h`. *Needs a reason.* |
 | `own_checks` | `"await"` | `await` batches a pull request once its own required checks passed; `concurrent` batches it unless they failed, testing its batch alongside them; `supersede` does too, and cancels its own runs of `[checks] workflows` once it is batched, freeing their runners for the batch. |
 | `adaptive` | `false` | Halve the batch size bound after a failed batch; grow it by one per landing. |
 | `isolate_label` | none | A pull request carrying it is tested in a batch of its own. |
@@ -66,7 +66,7 @@ Every key of `.github/merge-queue.toml`. A number marked *needs a reason* is ref
 
 | key | default | |
 |---|---|---|
-| `levels` | none | Named priority levels and their numbers, like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`. Level names, like labels, are matched without regard to case, so two that differ only in case are refused. |
+| `levels` | none | Named priority levels and their numbers, from -100 to 100, like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`. Level names, like labels, are matched without regard to case, so two that differ only in case are refused. |
 | `label_prefix` | `"priority:"` | A level's label is this and its name. |
 
 ## [lanes]
