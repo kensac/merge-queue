@@ -769,8 +769,7 @@ func (r *Repository) Capacity(ctx context.Context) (int, string, error) {
 	if settings.ConcurrentBatches > 0 {
 		return settings.ConcurrentBatches, "set in .github/merge-queue.toml", nil
 	}
-	jobs := 0
-	var parts []string
+	measured := make([]domain.WorkflowJobs, 0, len(settings.CheckWorkflows))
 	for _, workflow := range settings.CheckWorkflows {
 		var runs struct {
 			WorkflowRuns []struct {
@@ -783,9 +782,8 @@ func (r *Repository) Capacity(ctx context.Context) (int, string, error) {
 			return 0, "", fmt.Errorf("measuring %s: %w", workflow, err)
 		}
 		if len(runs.WorkflowRuns) == 0 {
-			// No successful workflow run to measure: one job, the least it can be.
-			jobs++
-			parts = append(parts, workflow+": unmeasured, counted as 1 job")
+			// No successful workflow run to measure.
+			measured = append(measured, domain.WorkflowJobs{Workflow: workflow})
 			continue
 		}
 		id := runs.WorkflowRuns[0].ID
@@ -803,12 +801,9 @@ func (r *Repository) Capacity(ctx context.Context) (int, string, error) {
 		if err != nil {
 			return 0, "", fmt.Errorf("measuring %s: %w", workflow, err)
 		}
-		jobs += count
-		parts = append(parts, fmt.Sprintf("%s: %d jobs in workflow run %d", workflow, count, id))
+		measured = append(measured, domain.WorkflowJobs{Workflow: workflow, WorkflowRun: domain.WorkflowRunID(id), Jobs: count})
 	}
-	batches := max(1, settings.RunnerConcurrency/max(jobs, 1))
-	reason := fmt.Sprintf("%d concurrent runner jobs / %d jobs per batch (%s)",
-		settings.RunnerConcurrency, jobs, strings.Join(parts, "; "))
+	batches, reason := domain.MeasuredCapacity(settings.RunnerConcurrency, measured)
 	return batches, reason, nil
 }
 
