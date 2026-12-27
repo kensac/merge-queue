@@ -106,6 +106,9 @@ func parse(args []string, stderr io.Writer) (options, error) {
 
 // Main runs the command line and returns the exit code.
 func Main(ctx context.Context, args []string, env Env) int {
+	// Everything printed goes to the run log, where the runner looks for
+	// workflow commands.
+	env.Stdout, env.Stderr = commandFree{env.Stdout}, commandFree{env.Stderr}
 	slog.SetDefault(slog.New(slog.NewTextHandler(env.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	o, err := parse(args, env.Stderr)
 	if err != nil {
