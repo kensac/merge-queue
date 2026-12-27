@@ -243,6 +243,11 @@ func (s *State) Encode() ([]byte, error) {
 // ErrStateVersion is a state file in a format this version cannot read.
 var ErrStateVersion = errors.New("unsupported merge queue state version")
 
+// ErrStateConflict is a save of a State that another reconcile has replaced
+// since this one read it: the save changed nothing, and the next reconcile
+// starts from the state that won. Every store refuses such a save with it.
+var ErrStateConflict = errors.New("the state changed under this reconcile")
+
 // DecodeState reads a state file. Fields it does not know are ignored: the
 // state outlives the code that wrote it.
 func DecodeState(data []byte) (*State, error) {

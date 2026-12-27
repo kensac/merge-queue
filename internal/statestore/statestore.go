@@ -3,25 +3,21 @@
 //
 // One JSON file on a branch of its own, read and written through the contents
 // API. A write names the blob it replaces, so two runs that both read the
-// same state cannot both write: the second gets a conflict and changes
-// nothing. The workflow's concurrency group already keeps reconciles on
-// Actions to one at a time; the compare-and-swap covers one started by hand
-// alongside it.
+// same state cannot both write: the second gets a conflict
+// (domain.ErrStateConflict) and changes nothing. The workflow's concurrency
+// group already keeps reconciles on Actions to one at a time; the
+// compare-and-swap covers one started by hand alongside it.
 package statestore
 
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"strconv"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
 	"github.com/kensac/merge-queue/v2/internal/githubapi"
 )
-
-// ErrConflict is a write based on a state another run has since replaced.
-var ErrConflict = errors.New("the state changed under this reconcile")
 
 // Memory is a store in memory, for tests and dry runs.
 type Memory struct {
@@ -55,7 +51,7 @@ func (m *Memory) Save(_ context.Context, state *domain.State, version, _ string)
 		current = strconv.Itoa(m.Version)
 	}
 	if version != current {
-		return "", fmt.Errorf("%w: from %q to %q", ErrConflict, version, current)
+		return "", fmt.Errorf("%w: from %q to %q", domain.ErrStateConflict, version, current)
 	}
 	data, err := state.Encode()
 	if err != nil {
@@ -157,7 +153,7 @@ func (b *Branch) put(ctx context.Context, content []byte, version, message strin
 	}
 	err := b.API.Put(ctx, b.API.Repo("/contents/"+b.Path), request, &payload)
 	if status := githubapi.StatusOf(err); status == 409 || status == 422 {
-		return "", fmt.Errorf("%w: %w", ErrConflict, err)
+		return "", fmt.Errorf("%w: %w", domain.ErrStateConflict, err)
 	}
 	if err != nil {
 		return "", err
@@ -196,7 +192,7 @@ func (b *Branch) createBranch(ctx context.Context, content []byte, message strin
 	// what went wrong, and the error worth reporting.
 	if githubapi.StatusOf(err) == 422 {
 		if _, version, loadErr := b.Load(ctx); loadErr == nil && version != "" {
-			return fmt.Errorf("%w: another reconcile created the state branch", ErrConflict)
+			return fmt.Errorf("%w: another reconcile created the state branch", domain.ErrStateConflict)
 		}
 	}
 	return fmt.Errorf("creating the state branch %s: %w", b.Branch, err)
