@@ -292,9 +292,11 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 
 // changedPaths is the paths git diff names in the worktree with args, each
 // exactly as it is in the tree: separated by NULs, git neither quotes a path
-// nor leaves one to be split on its spaces.
+// nor leaves one to be split on its spaces. A rename is named as the path it
+// removes and the path it adds: git would otherwise name only the new one, and
+// a workflow moved out of its directory would not be seen to change it.
 func (g *Repository) changedPaths(ctx context.Context, worktree string, args ...string) ([]string, error) {
-	output, err := g.output(ctx, worktree, nil, append([]string{"diff", "--name-only", "-z"}, args...)...)
+	output, err := g.output(ctx, worktree, nil, append([]string{"diff", "--name-only", "-z", "--no-renames"}, args...)...)
 	if err != nil {
 		return nil, err
 	}

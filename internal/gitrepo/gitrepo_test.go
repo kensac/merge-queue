@@ -145,6 +145,22 @@ func TestAWorkflowChangeIsFoundWhateverItsFileIsCalled(t *testing.T) {
 	}
 }
 
+// Git names a renamed file by its new path alone unless told not to, which
+// would hide that the pull request takes a file out of the workflows.
+func TestAWorkflowMovedOutOfItsDirectoryIsAWorkflowChange(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	const workflow = ".github/workflows/ci.yml"
+	base := r.Advance(map[string]string{workflow: "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n"})
+	testutil.Git(t, r.Work, "mv", workflow, "ci.yml")
+	heads := map[int]string{1: r.Commit("move the workflow")}
+	testutil.Git(t, r.Work, "push", "--quiet", r.Bare, heads[1]+":refs/pull/1/head")
+	refused := build(t, r, base, false, candidate(1, heads, ""))
+	if want := (skip{Reason: domain.EvictedWorkflowChange, Detail: workflow}); refused.skipped[1] != want {
+		t.Fatalf("refused = %+v", refused)
+	}
+}
+
 func TestAConflictNamesAFileWithASpaceWhole(t *testing.T) {
 	t.Parallel()
 	r := testutil.NewRemote(t)
