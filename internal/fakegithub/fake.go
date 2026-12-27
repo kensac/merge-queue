@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
@@ -100,12 +101,31 @@ type Call struct {
 	Method string
 	Path   string
 	Body   string
+	// Mutation is whether a GraphQL call's operation is a mutation. It is
+	// read from the operation, not searched for in the body: a label named
+	// "mutation-tested" in the variables does not make a query a write.
+	Mutation bool
 }
 
 // Write reports whether the call changes something.
 func (c Call) Write() bool {
-	query := c.Method == http.MethodPost && c.Path == "/graphql" && !strings.Contains(c.Body, "mutation")
+	query := c.Method == http.MethodPost && c.Path == graphqlPath && !c.Mutation
 	return c.Method != http.MethodGet && !query
+}
+
+// graphqlPath is where GitHub serves GraphQL, queries and mutations alike.
+const graphqlPath = "/graphql"
+
+// isMutation reports whether a GraphQL request body's operation is a
+// mutation.
+func isMutation(body []byte) bool {
+	var request struct {
+		Query string `json:"query"`
+	}
+	if json.Unmarshal(body, &request) != nil {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(request.Query), "mutation")
 }
 
 func (c Call) String() string { return c.Method + " " + c.Path }
@@ -214,9 +234,16 @@ func (f *Fake) URL() string { return f.Server.URL }
 
 func (f *Fake) id() int64 { f.nextID++; return f.nextID }
 
+// epoch is when the fake's clock starts. The date means nothing; the
+// clock only has to give each check a later time than the one before.
+var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// tick moves the clock on a second and returns the time as GitHub writes
+// one. The queue orders checks by comparing these strings, so they must
+// stay real times however long a world lives.
 func (f *Fake) tick() string {
 	f.clock++
-	return fmt.Sprintf("2026-01-01T00:%02d:%02dZ", f.clock/60, f.clock%60)
+	return epoch.Add(time.Duration(f.clock) * time.Second).Format(time.RFC3339)
 }
 
 // git runs git in the bare repository.
@@ -466,6 +493,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		path += "?" + r.URL.RawQuery
 	}
 	call := Call{Method: r.Method, Path: path, Body: string(data)}
+	call.Mutation = r.Method == http.MethodPost && path == graphqlPath && isMutation(data)
 	f.mu.Lock()
 	index := len(f.Calls)
 	f.Calls = append(f.Calls, call)
@@ -577,7 +605,7 @@ var routes = []route{
 }
 
 func (f *Fake) route(request *http.Request, body []byte) answer {
-	if request.URL.Path == "/graphql" && request.Method == http.MethodPost {
+	if request.URL.Path == graphqlPath && request.Method == http.MethodPost {
 		return f.graphql(body)
 	}
 	for _, route := range routes {
@@ -1228,15 +1256,27 @@ func (f *Fake) pullJSON(pullRequest *PullRequest) map[string]any {
 	}
 }
 
-// listPulls lists pull requests, newest first.
+// headLabel is the "owner:branch" GitHub's head filter matches: the owner
+// is the head repository's, so a fork's branch is not this repository's
+// branch of the same name.
+func (pullRequest *PullRequest) headLabel() string {
+	owner, _, _ := strings.Cut(pullRequest.HeadRepo, "/")
+	return owner + ":" + pullRequest.HeadRef
+}
+
+// listPulls lists pull requests, newest first. Issues share the map and
+// the numbers, and are never listed.
 func (f *Fake) listPulls(_ []string, query url.Values, _ []byte) answer {
 	var items []any
 	for _, number := range f.newestFirst() {
 		pullRequest := f.PullRequests[number]
+		if pullRequest.Issue {
+			continue
+		}
 		if query.Get("state") == "open" && pullRequest.State != "OPEN" {
 			continue
 		}
-		if head := query.Get("head"); head != "" && head != strings.Split(Repository, "/")[0]+":"+pullRequest.HeadRef {
+		if head := query.Get("head"); head != "" && head != pullRequest.headLabel() {
 			continue
 		}
 		if base := query.Get("base"); base != "" && base != pullRequest.Base {
