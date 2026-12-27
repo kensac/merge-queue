@@ -362,7 +362,7 @@ func (g *Repository) commitEntry(ctx context.Context, worktree string, style dom
 		// A head commit made by hand can name no author, which git refuses
 		// to commit as: the entry commit is then the queue's own, rather
 		// than a build that fails for every entry, every reconcile.
-		if name, email, _ := strings.Cut(author, "\x00"); strings.TrimSpace(name) != "" {
+		if name, email, _ := strings.Cut(author, "\x00"); namesSomeone(name) {
 			env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email)
 		}
 		message = EntryCommitMessage(candidate)
@@ -370,4 +370,13 @@ func (g *Repository) commitEntry(ctx context.Context, worktree string, style dom
 	// Whitespace only: a body line starting with # is kept, as GitHub keeps it.
 	_, err := g.Run(ctx, worktree, env, "commit", "--quiet", "--no-verify", "--cleanup=whitespace", "--message="+message)
 	return err
+}
+
+// namesSomeone reports whether git commits as an author of this name: it
+// refuses one with nothing but control characters, spaces and the punctuation
+// it strips from the ends of a name (crud, in git's ident.c).
+func namesSomeone(name string) bool {
+	return strings.ContainsFunc(name, func(r rune) bool {
+		return r > ' ' && !strings.ContainsRune(`.,:;<>"\'`, r)
+	})
 }

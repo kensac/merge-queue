@@ -20,6 +20,7 @@ func TestAHeadCommitWithNoAuthorNameStillBuilds(t *testing.T) {
 	for name, author := range map[string]string{
 		"no name":          "author  <nobody@example.com> 1700000000 +0000",
 		"a name of spaces": "author     <nobody@example.com> 1700000000 +0000",
+		"only punctuation": "author .,;:'\" <nobody@example.com> 1700000000 +0000",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
