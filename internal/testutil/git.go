@@ -12,18 +12,44 @@ import (
 	"testing"
 )
 
+// isolated marks a process whose git is isolated. It is a variable of this
+// package's own: one of git's would also be set by a developer or a CI
+// environment that isolates nothing else.
+const isolated = "MERGE_QUEUE_TEST_ISOLATED"
+
+// baseBranch is the base branch of every remote.
+const baseBranch = "main"
+
+// isolation is the environment that keeps git from the global and system
+// configuration and from prompting, with dir holding the global
+// configuration git reads in their place (none).
+func isolation(dir string) map[string]string {
+	return map[string]string{
+		"GIT_CONFIG_GLOBAL":   filepath.Join(dir, "gitconfig"),
+		"GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_TERMINAL_PROMPT": "0",
+		isolated:              "1",
+	}
+}
+
+// identity is who the tests' commits are by.
+var identity = []string{
+	"GIT_AUTHOR_NAME=Author", "GIT_AUTHOR_EMAIL=author@example.com",
+	"GIT_COMMITTER_NAME=Author", "GIT_COMMITTER_EMAIL=author@example.com",
+}
+
 // Isolate keeps git from reading the developer's global or system
 // configuration, so hooks or commit signing cannot change what a test does.
 // A package whose tests run in parallel isolates the process once, in
 // TestMain, with IsolateProcess; Isolate then leaves it as it is.
 func Isolate(t testing.TB) {
 	t.Helper()
-	if os.Getenv("GIT_CONFIG_NOSYSTEM") == "1" {
+	if os.Getenv(isolated) != "" {
 		return
 	}
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	for name, value := range isolation(t.TempDir()) {
+		t.Setenv(name, value)
+	}
 }
 
 // IsolateProcess isolates git for the whole test process; call it from
@@ -33,9 +59,7 @@ func IsolateProcess() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, value := range map[string]string{
-		"GIT_CONFIG_GLOBAL": filepath.Join(dir, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
-	} {
+	for name, value := range isolation(dir) {
 		if err := os.Setenv(name, value); err != nil {
 			return nil, err
 		}
@@ -52,16 +76,24 @@ func IsolateProcess() (func(), error) {
 // an error.
 func Git(t testing.TB, dir string, args ...string) string {
 	t.Helper()
+	output, err := runGit(dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return output
+}
+
+// runGit runs git in dir as the tests' identity and returns its trimmed
+// output, or an error holding everything it printed.
+func runGit(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=Author", "GIT_AUTHOR_EMAIL=author@example.com",
-		"GIT_COMMITTER_NAME=Author", "GIT_COMMITTER_EMAIL=author@example.com")
+	cmd.Env = append(os.Environ(), identity...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, output)
+		return "", fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, output)
 	}
-	return strings.TrimSpace(string(output))
+	return strings.TrimSpace(string(output)), nil
 }
 
 // Remote is a bare repository standing in for GitHub's, with a work tree to
@@ -91,7 +123,7 @@ func NewRemote(t testing.TB) *Remote {
 		t.Fatal(err)
 	}
 	r := &Remote{t: t, Bare: filepath.Join(dir, "origin.git"), Work: filepath.Join(dir, "work"),
-		Clone: filepath.Join(dir, "clone"), Branch: "main", Base: template.base}
+		Clone: filepath.Join(dir, "clone"), Branch: baseBranch, Base: template.base}
 	// The clone's origin is the template's remote; point it at this copy.
 	// git writes the path, so git rewrites it: on Windows how it is spelled
 	// in the configuration (separators, escaping, short names) varies.
@@ -113,62 +145,42 @@ var (
 // remoteTemplate makes, once, the remote every NewRemote copies. It lives
 // for the test process; the cleanup IsolateProcess returns removes it.
 func remoteTemplate() (template, error) {
-	templateOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "merge-queue-remote-")
-		if err != nil {
-			errTemplate = err
-			return
-		}
-		run := func(in string, args ...string) (string, error) {
-			cmd := exec.Command("git", args...)
-			cmd.Dir = in
-			cmd.Env = append(os.Environ(),
-				"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(dir, "gitconfig"),
-				"GIT_AUTHOR_NAME=Author", "GIT_AUTHOR_EMAIL=author@example.com",
-				"GIT_COMMITTER_NAME=Author", "GIT_COMMITTER_EMAIL=author@example.com")
-			output, err := cmd.CombinedOutput()
-			if err != nil {
-				return "", fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, output)
-			}
-			return strings.TrimSpace(string(output)), nil
-		}
-		bare, work, clone := filepath.Join(dir, "origin.git"), filepath.Join(dir, "work"), filepath.Join(dir, "clone")
-		steps := [][]string{
-			{dir, "init", "--quiet", "--bare", "-b", "main", bare},
-			{dir, "init", "--quiet", "-b", "main", work},
-		}
-		for _, step := range steps {
-			if _, err := run(step[0], step[1:]...); err != nil {
-				errTemplate = err
-				return
-			}
-		}
-		if err := os.WriteFile(filepath.Join(work, "shared.txt"), []byte("base\n"), 0o644); err != nil {
-			errTemplate = err
-			return
-		}
-		for _, step := range [][]string{{"add", "-A"}, {"commit", "--quiet", "-m", "base"}} {
-			if _, err := run(work, step...); err != nil {
-				errTemplate = err
-				return
-			}
-		}
-		base, err := run(work, "rev-parse", "HEAD")
-		if err != nil {
-			errTemplate = err
-			return
-		}
-		if _, err := run(work, "push", "--quiet", bare, base+":refs/heads/main"); err != nil {
-			errTemplate = err
-			return
-		}
-		if _, err := run(dir, "clone", "--quiet", bare, clone); err != nil {
-			errTemplate = err
-			return
-		}
-		templateRemote = template{dir: dir, base: base}
-	})
+	templateOnce.Do(func() { templateRemote, errTemplate = buildTemplate() })
 	return templateRemote, errTemplate
+}
+
+// buildTemplate makes the template: a bare remote whose base branch has one
+// commit, the work tree that made it, and a clone. Its caller has isolated
+// git already.
+func buildTemplate() (template, error) {
+	dir, err := os.MkdirTemp("", "merge-queue-remote-")
+	if err != nil {
+		return template{}, err
+	}
+	bare, work, clone := filepath.Join(dir, "origin.git"), filepath.Join(dir, "work"), filepath.Join(dir, "clone")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return template{}, err
+	}
+	if err := os.WriteFile(filepath.Join(work, "shared.txt"), []byte("base\n"), 0o644); err != nil {
+		return template{}, err
+	}
+	for _, step := range [][]string{
+		{dir, "init", "--quiet", "--bare", "-b", baseBranch, bare},
+		{dir, "init", "--quiet", "-b", baseBranch, work},
+		{work, "add", "-A"},
+		{work, "commit", "--quiet", "-m", "base"},
+		{work, "push", "--quiet", bare, "HEAD:refs/heads/" + baseBranch},
+		{dir, "clone", "--quiet", bare, clone},
+	} {
+		if _, err := runGit(step[0], step[1:]...); err != nil {
+			return template{}, err
+		}
+	}
+	base, err := runGit(work, "rev-parse", "HEAD")
+	if err != nil {
+		return template{}, err
+	}
+	return template{dir: dir, base: base}, nil
 }
 
 // Write writes a file in the work tree.
@@ -201,8 +213,8 @@ func (r *Remote) PullRequest(number int, from string, files map[string]string) s
 	for path, content := range files {
 		r.Write(path, content)
 	}
-	head := r.Commit("work on " + itoa(number))
-	Git(r.t, r.Work, "push", "--quiet", "--force", r.Bare, head+":refs/pull/"+itoa(number)+"/head")
+	head := r.Commit("work on " + strconv.Itoa(number))
+	Git(r.t, r.Work, "push", "--quiet", "--force", r.Bare, head+":refs/pull/"+strconv.Itoa(number)+"/head")
 	return head
 }
 
@@ -210,13 +222,13 @@ func (r *Remote) PullRequest(number int, from string, files map[string]string) s
 // queue, and returns the new base.
 func (r *Remote) Advance(files map[string]string) string {
 	r.t.Helper()
-	Git(r.t, r.Work, "fetch", "--quiet", r.Bare, "main")
+	Git(r.t, r.Work, "fetch", "--quiet", r.Bare, r.Branch)
 	Git(r.t, r.Work, "checkout", "--quiet", "--detach", "FETCH_HEAD")
 	for path, content := range files {
 		r.Write(path, content)
 	}
 	head := r.Commit("outside the queue")
-	Git(r.t, r.Work, "push", "--quiet", r.Bare, head+":refs/heads/main")
+	Git(r.t, r.Work, "push", "--quiet", r.Bare, head+":refs/heads/"+r.Branch)
 	return head
 }
 
@@ -234,8 +246,6 @@ func (r *Remote) Ref(ref string) string {
 	}
 	return strings.TrimSpace(string(output))
 }
-
-func itoa(n int) string { return strconv.Itoa(n) }
 
 // ReadRef is what a full ref name of the repository at gitDir points at, or
 // "", read from its files rather than by running git: the fakes look refs up

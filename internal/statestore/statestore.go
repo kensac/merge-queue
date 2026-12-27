@@ -11,13 +11,22 @@ package statestore
 
 import (
 	"context"
+	"crypto/sha1"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
 	"github.com/kensac/merge-queue/v2/internal/githubapi"
 )
+
+// regularFileMode is git's mode for a file that is not executable, as a tree
+// entry names it.
+const regularFileMode = "100644"
 
 // Memory is a store in memory, for tests: a dry run reads the state branch
 // like any reconcile, and saves nothing.
@@ -77,13 +86,12 @@ type contents struct {
 
 // Load implements the port.
 func (b *Branch) Load(ctx context.Context) (*domain.State, string, error) {
-	var payload contents
-	err := b.API.Get(ctx, b.API.Repo("/contents/"+b.Path+"?ref="+githubapi.Quote(string(b.Branch))), &payload)
-	if githubapi.StatusOf(err) == 404 {
-		return domain.NewState(), "", nil
-	}
+	payload, err := b.read(ctx)
 	if err != nil {
 		return nil, "", err
+	}
+	if payload.SHA == "" {
+		return domain.NewState(), "", nil
 	}
 	data, err := base64.StdEncoding.DecodeString(stripNewlines(payload.Content))
 	if err != nil {
@@ -94,6 +102,37 @@ func (b *Branch) Load(ctx context.Context) (*domain.State, string, error) {
 		return nil, "", err
 	}
 	return state, payload.SHA, nil
+}
+
+// read is the state file as GitHub holds it now, or the zero contents when
+// the branch or the file is not there.
+func (b *Branch) read(ctx context.Context) (contents, error) {
+	var payload contents
+	err := b.API.Get(ctx, b.contentsPath()+"?ref="+url.QueryEscape(string(b.Branch)), &payload)
+	if githubapi.StatusOf(err) == http.StatusNotFound {
+		return contents{}, nil
+	}
+	return payload, err
+}
+
+// blobSHA is the id git gives content as a blob, which is the version GitHub
+// reports for a state file holding it. SHA-1 is git's object id here, on a
+// repository of GitHub's; nothing secret rests on it.
+func blobSHA(content []byte) string {
+	object := append(fmt.Appendf(nil, "blob %d\x00", len(content)), content...)
+	id := sha1.Sum(object)
+	return hex.EncodeToString(id[:])
+}
+
+// contentsPath is the state file's path in the contents API. The path is
+// configuration, so each of its segments is escaped: a space, a # or a ?
+// in it would otherwise end or break the request path.
+func (b *Branch) contentsPath() string {
+	segments := strings.Split(b.Path, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	return b.API.Repo("/contents/" + strings.Join(segments, "/"))
 }
 
 func stripNewlines(text string) string {
@@ -128,14 +167,15 @@ func (b *Branch) create(ctx context.Context, content []byte, message string) (st
 		// appeared since this reconcile read none.
 		return b.put(ctx, content, "", message)
 	}
-	if githubapi.StatusOf(err) != 404 {
+	if githubapi.StatusOf(err) != http.StatusNotFound {
 		return "", fmt.Errorf("reading the state branch %s: %w", b.Branch, err)
 	}
 	if err := b.createBranch(ctx, content, message); err != nil {
 		return "", err
 	}
-	_, saved, err := b.Load(ctx)
-	return saved, err
+	// Not read back: a read racing the new ref may not find it, and one that
+	// fails would report a save that succeeded as failed.
+	return blobSHA(content), nil
 }
 
 // put writes the state file over the blob version, or as a new file when
@@ -152,14 +192,35 @@ func (b *Branch) put(ctx context.Context, content []byte, version, message strin
 	var payload struct {
 		Content contents `json:"content"`
 	}
-	err := b.API.Put(ctx, b.API.Repo("/contents/"+b.Path), request, &payload)
-	if status := githubapi.StatusOf(err); status == 409 || status == 422 {
-		return "", fmt.Errorf("%w: %w", domain.ErrStateConflict, err)
+	err := b.API.Put(ctx, b.contentsPath(), request, &payload)
+	if status := githubapi.StatusOf(err); status == http.StatusConflict || status == http.StatusUnprocessableEntity {
+		return b.refused(ctx, content, version, err)
 	}
 	if err != nil {
 		return "", err
 	}
 	return payload.Content.SHA, nil
+}
+
+// refused settles a write of content over version that GitHub refused, by
+// reading the file again.
+//
+// The write may have been applied and its answer lost: it is then sent again
+// naming a blob it has already replaced. The file holding content says so,
+// and the write is saved. Otherwise GitHub answers a lost race and a write it
+// will not take (a ruleset covering the state branch, a path it does not
+// accept) with the same statuses: only another blob in the file's place says
+// another reconcile wrote first. Anything else is reported as GitHub put it,
+// and a failed look is dropped for the same reason.
+func (b *Branch) refused(ctx context.Context, content []byte, version string, refusal error) (string, error) {
+	current, err := b.read(ctx)
+	switch written := blobSHA(content); {
+	case err == nil && current.SHA == written:
+		return written, nil
+	case err == nil && current.SHA != version:
+		return "", fmt.Errorf("%w: %w", domain.ErrStateConflict, refusal)
+	}
+	return "", fmt.Errorf("writing the state file on %s: %w", b.Branch, refusal)
 }
 
 // createBranch creates the state branch as an orphan holding only the state
@@ -170,7 +231,7 @@ func (b *Branch) createBranch(ctx context.Context, content []byte, message strin
 		SHA string `json:"sha"`
 	}
 	err := b.API.PostIdempotent(ctx, b.API.Repo("/git/trees"), map[string]any{
-		"tree": []map[string]string{{"path": b.Path, "mode": "100644", "type": "blob", "content": string(content)}},
+		"tree": []map[string]string{{"path": b.Path, "mode": regularFileMode, "type": "blob", "content": string(content)}},
 	}, &tree)
 	if err != nil {
 		return err
@@ -191,7 +252,7 @@ func (b *Branch) createBranch(ctx context.Context, content []byte, message strin
 	// take alike. Only a state file on the branch now says another
 	// reconcile made it first. A failed look is dropped: GitHub's refusal is
 	// what went wrong, and the error worth reporting.
-	if githubapi.StatusOf(err) == 422 {
+	if githubapi.StatusOf(err) == http.StatusUnprocessableEntity {
 		if _, version, loadErr := b.Load(ctx); loadErr == nil && version != "" {
 			return fmt.Errorf("%w: another reconcile created the state branch", domain.ErrStateConflict)
 		}
