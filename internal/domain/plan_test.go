@@ -509,6 +509,10 @@ var scenarios = map[string]func(f *fixture){
 		f.pullRequest(1, func(p *domain.PullRequest) { p.Labels = nil })
 		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
 	},
+	"a pull request stacked on one closed without landing is refused": func(f *fixture) {
+		f.pullRequest(1, func(p *domain.PullRequest) { p.State = domain.PullRequestClosed; p.Labels = nil })
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+	},
 	"a stacked entry waits for the one it is stacked on to be ready": func(f *fixture) {
 		f.pullRequest(1, func(p *domain.PullRequest) { p.OwnVerdict = domain.Verdict{Outcome: domain.Pending} })
 		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })

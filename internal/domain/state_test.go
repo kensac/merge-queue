@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -162,5 +163,28 @@ func TestTheLandedHeadIsTheNewestLanding(t *testing.T) {
 	}
 	if head := state.LandedHead(3); head != "" {
 		t.Fatalf("landed head of #3, which did not land = %q", head)
+	}
+}
+
+// Landed is bounded: one landing past MaxLanded drops the oldest, and what
+// is stacked on that one can no longer be queued on its landed head.
+func TestALandingPastTheBoundDropsTheOldestLanded(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	const landing = domain.MaxLanded + 1
+	for n := 1; n <= domain.MaxLanded; n++ {
+		f.state.Landed = append(f.state.Landed, domain.LandedEntry{
+			PullRequest: domain.PullRequestNumber(n), Head: domain.CommitSHA(fmt.Sprintf("h%d", n)),
+		})
+	}
+	f.queued(landing)
+	f.batch(&passed, landing)
+	plan, _ := f.plan()
+	landed := plan.State.Landed
+	if len(landed) != domain.MaxLanded || landed[0].PullRequest != 2 || landed[len(landed)-1].PullRequest != landing {
+		t.Fatalf("landed holds %d, from %s to %s", len(landed), landed[0].PullRequest, landed[len(landed)-1].PullRequest)
+	}
+	if head := plan.State.LandedHead(1); head != "" {
+		t.Fatalf("the oldest landing is still remembered, at %s", head)
 	}
 }
