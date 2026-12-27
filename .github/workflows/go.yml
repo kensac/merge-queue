@@ -18,8 +18,8 @@ concurrency:
 
 jobs:
   # Each job runs alongside the others. The whole run's budget is about three
-  # minutes, and each job's timeout is several times what the job takes, so a
-  # hung test or download costs minutes and not GitHub's default of six hours.
+  # minutes, and each job's timeout leaves room for a slow runner, so a hung
+  # test or download costs minutes and not GitHub's default of six hours.
   #
   # setup-go saves one cache of modules and compiled packages per runner
   # system, keyed on go.sum, the first time a job ends without one, and never
@@ -115,8 +115,11 @@ jobs:
     # macOS runners are the scarcest, and with two macOS jobs to a run the
     # second waited up to 35 minutes for one while a dozen pull requests
     # were open, and every batch waits for this job.
+    #
+    # On Windows the tests take up to seven minutes and the install step one
+    # more, so this job's timeout is about twice that.
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
