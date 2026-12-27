@@ -706,6 +706,14 @@ var scenarios = map[string]func(f *fixture){
 		f.batch(&failed, 2)
 		f.batch(&passed, 3)
 	},
+	"a batch that retried one check and failed on another records both as flaky when it lands through": func(f *fixture) {
+		f.settings.PendingFailureDepth = 1
+		f.requiring("a", "check")
+		f.queued(1, 2)
+		batch := f.batch(&failed, 1)
+		batch.Retries, batch.FlakyCandidates = 1, []domain.CheckName{"a"}
+		f.batch(&passed, 2)
+	},
 	"a cancelled batch within the depth does not hold up a failed one": func(f *fixture) {
 		f.settings.PendingFailureDepth = 1
 		f.queued(1, 2)

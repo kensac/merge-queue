@@ -355,11 +355,6 @@ func (r *Reconciliation) RecordLanding(landed bool) {
 		return
 	}
 	for _, batch := range batches {
-		// A batch that failed and landed through a later one failed on a
-		// flake: its changes passed in the later batch.
-		if verdict := r.snapshot.BatchVerdicts[batch.ID]; verdict.Outcome == Failed {
-			r.recordFlake(batch, verdict.Failed)
-		}
 		r.completeLanding(batch)
 	}
 }
@@ -416,6 +411,18 @@ func (r *Reconciliation) failureStands(index int) (stands bool, through int) {
 }
 
 func (r *Reconciliation) completeLanding(batch *Batch) {
+	// A batch that failed and landed through a later one failed on a flake:
+	// its changes passed in the later batch. The checks it retried before
+	// that are recorded with it, as a batch's flakes are recorded once.
+	if verdict := r.snapshot.BatchVerdicts[batch.ID]; verdict.Outcome == Failed {
+		flaky := slices.Clone(batch.FlakyCandidates)
+		for _, name := range verdict.Failed {
+			if !slices.Contains(flaky, name) {
+				flaky = append(flaky, name)
+			}
+		}
+		r.recordFlake(batch, flaky)
+	}
 	r.state.Batches = slices.DeleteFunc(r.state.Batches, func(b *Batch) bool { return b == batch })
 	r.baseHead = batch.Candidate
 	r.landedAny = true
