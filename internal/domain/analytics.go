@@ -224,9 +224,9 @@ func humanDuration(d time.Duration) string {
 	switch {
 	case d <= 0:
 		return "-"
-	case d >= 48*time.Hour:
-		return fmt.Sprintf("%d days", int(d/(24*time.Hour)))
-	case d >= 24*time.Hour:
+	case d >= 2*day:
+		return fmt.Sprintf("%d days", int(d/day))
+	case d >= day:
 		return "1 day"
 	case d >= time.Hour:
 		return fmt.Sprintf("%dh %dm", int(d/time.Hour), int(d%time.Hour/time.Minute))

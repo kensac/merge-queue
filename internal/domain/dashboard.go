@@ -13,7 +13,9 @@ import (
 // DashboardMarker marks the dashboard issue's body.
 const DashboardMarker = "<!-- merge-queue-dashboard -->"
 
-// AnalyticsWindow is the history analytics sum up.
+// AnalyticsWindow is the history analytics sum up. The dashboard's "landed
+// this week" badge and "Flaky checks this week" section say it in words, so
+// they change with it.
 const AnalyticsWindow = 7 * day
 
 // ChartDays is how many days the dashboard's charts cover.
@@ -22,6 +24,28 @@ const ChartDays = 14
 // dashboardRefresh is how often the dashboard is rewritten when only its
 // times moved (elapsed, waiting, an ETA); anything else rewrites it at once.
 const dashboardRefresh = 5 * time.Minute
+
+// etaSampleBatches is how many of the most recently landed batches a batch's
+// ETA is taken from: enough that their median ignores a slow one, few enough
+// that it follows a change in how long the checks take.
+const etaSampleBatches = 20
+
+// etaImminent is the time left under which an ETA reads "any minute": the
+// dashboard's times are to the minute.
+const etaImminent = time.Minute
+
+// recentExits is how many rows Recently landed and Evicted list at most, so
+// the issue stays short enough to read.
+const recentExits = 10
+
+// The badges' colours, as shields.io takes them: green for an open queue and
+// for what landed, blue for a frozen queue, and shields.io's own
+// "informational" for a plain figure.
+const (
+	badgeGreen = "2ea44f"
+	badgeBlue  = "1d76db"
+	badgePlain = "informational"
+)
 
 // The dashboard's boxes. Each carries a hidden marker naming what ticking it
 // does, and for some the pull request it does it to.
@@ -178,9 +202,9 @@ func (d *dashboard) header() {
 	d.line("<sub>%s. The queue keeps this issue up to date: tick a box below to act on it.</sub>", updated)
 	d.line("")
 	analytics := d.analytics
-	state, colour := "open", "2ea44f"
+	state, colour := "open", badgeGreen
 	if len(r.snapshot.Freezes) > 0 {
-		state, colour = "frozen", "1d76db"
+		state, colour = "frozen", badgeBlue
 	}
 	waiting := 0
 	for _, number := range r.state.QueuedEntries() {
@@ -193,10 +217,10 @@ func (d *dashboard) header() {
 		median = humanDuration(analytics.MedianWait)
 	}
 	d.line("%s %s %s %s %s", badge("queue", state, colour),
-		badge("waiting", strconv.Itoa(waiting), "informational"),
-		badge("testing", fmt.Sprintf("%d %s", len(r.state.Batches), plural(len(r.state.Batches), "batch", "batches")), "informational"),
-		badge("landed this week", strconv.Itoa(analytics.Landed), "2ea44f"),
-		badge("median wait", median, "informational"))
+		badge("waiting", strconv.Itoa(waiting), badgePlain),
+		badge("testing", fmt.Sprintf("%d %s", len(r.state.Batches), plural(len(r.state.Batches), "batch", "batches")), badgePlain),
+		badge("landed this week", strconv.Itoa(analytics.Landed), badgeGreen),
+		badge("median wait", median, badgePlain))
 	if len(r.snapshot.Freezes) > 0 {
 		d.line("")
 		d.line("> [!WARNING]")
@@ -246,7 +270,7 @@ func checkEmoji(state CheckState) string {
 func batchDurations(state *State) []time.Duration {
 	seen := map[BatchID]bool{}
 	var durations []time.Duration
-	for i := len(state.History) - 1; i >= 0 && len(durations) < 20; i-- {
+	for i := len(state.History) - 1; i >= 0 && len(durations) < etaSampleBatches; i-- {
 		exit := state.History[i]
 		if exit.Kind != ExitLanded || exit.TestedSince == "" || seen[exit.Batch] {
 			continue
@@ -338,7 +362,7 @@ func (d *dashboard) eta(batch *Batch, typical time.Duration) string {
 		return "-"
 	}
 	left := typical - d.now.Sub(formed)
-	if left <= time.Minute {
+	if left <= etaImminent {
 		return "any minute"
 	}
 	return "~" + humanDuration(left)
@@ -473,7 +497,7 @@ func (d *dashboard) priority(entry *Entry) string {
 
 func (d *dashboard) landed() {
 	var landed []Exit
-	for i := len(d.r.state.History) - 1; i >= 0 && len(landed) < 10; i-- {
+	for i := len(d.r.state.History) - 1; i >= 0 && len(landed) < recentExits; i-- {
 		if exit := d.r.state.History[i]; exit.Kind == ExitLanded && d.withinWindow(exit.At) {
 			landed = append(landed, exit)
 		}
@@ -509,7 +533,7 @@ func (d *dashboard) landed() {
 func (d *dashboard) evicted() {
 	var evicted []Exit
 	seen := map[PullRequestNumber]bool{}
-	for i := len(d.r.state.History) - 1; i >= 0 && len(evicted) < 10; i-- {
+	for i := len(d.r.state.History) - 1; i >= 0 && len(evicted) < recentExits; i-- {
 		exit := d.r.state.History[i]
 		newest := !seen[exit.PullRequest]
 		seen[exit.PullRequest] = true

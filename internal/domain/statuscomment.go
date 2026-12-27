@@ -102,18 +102,31 @@ func MergedComment(batch *Batch, entry PullRequestNumber, repository string, bas
 	}, "\n")
 }
 
+// statusDigestLength is how many hexadecimal digits of a text's SHA-256 a
+// digest keeps: 64 bits, plenty to tell one text from the one before it. The
+// state holds digests of this length, so another length would rewrite every
+// status comment and the dashboard once.
+const statusDigestLength = 16
+
 // StatusDigest is the digest the state keeps of a status comment's text.
 func StatusDigest(body string) string {
 	sum := sha256.Sum256([]byte(body))
-	return hex.EncodeToString(sum[:])[:16]
+	return hex.EncodeToString(sum[:])[:statusDigestLength]
 }
 
-// CommitStatusDescription fits a description in the 140 characters GitHub
-// keeps.
+// maxCommitStatusDescription is how many characters of a commit status's
+// description GitHub keeps.
+const maxCommitStatusDescription = 140
+
+// ellipsis ends a description that was cut short.
+const ellipsis = "..."
+
+// CommitStatusDescription fits a description in the characters GitHub keeps
+// (maxCommitStatusDescription).
 func CommitStatusDescription(text string) string {
 	runes := []rune(text)
-	if len(runes) <= 140 {
+	if len(runes) <= maxCommitStatusDescription {
 		return text
 	}
-	return string(runes[:137]) + "..."
+	return string(runes[:maxCommitStatusDescription-len(ellipsis)]) + ellipsis
 }
