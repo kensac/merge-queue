@@ -494,7 +494,7 @@ flowchart TB
   runs a hundred more from a different first seed each night.
 - **Randomised plans** (`internal/domain/property_test.go`): the planner
   alone, against a model of GitHub and git in memory, so every change runs
-  hundreds of histories in about a second. Each plan and each state is
+  400 histories in a few seconds. Each plan and each state is
   checked: a landing is asked for only through a whole chain to a candidate
   that passed, of entries at the heads their pull requests have (1, 2); the
   saved batches chain, within the capacity and the size limit (3, 4); an

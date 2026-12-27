@@ -13,7 +13,7 @@ import (
 // Randomised histories of the planner alone. internal/executor runs a few
 // seeds through real git and the fake GitHub, seconds each; here GitHub and
 // git are a model in memory, so every change runs hundreds of histories in
-// well under a second, and each checks the invariants of docs/design.md on
+// a few seconds of one core, and each checks the invariants of docs/design.md on
 // every plan and every state: what the planner asks to land (1, 2), the
 // chain (3), one batch an entry (4), a reason for every departure (5),
 // reconciles that stop right after a landing (6), stacks (9), isolation
@@ -21,9 +21,10 @@ import (
 //
 // A failing subtest's name is its seed.
 
-// propertySeeds is how many histories every change runs: enough that each
-// of the eight combinations of settings a seed picks gets dozens, and few
-// enough to take well under a second.
+// propertySeeds is how many histories every change runs: several for each
+// of the 64 combinations of settings a seed's low bits pick, at about 8ms of
+// one core a history (measured on a loaded laptop; the race detector takes
+// several times that, spread over the runner's cores).
 const propertySeeds = 400
 
 // propertySteps is how many events one history has before the queue is left
@@ -38,6 +39,11 @@ const settleRounds = 100
 
 func TestRandomPlansKeepTheInvariants(t *testing.T) {
 	t.Parallel()
+	if testing.Short() {
+		// The planner is the same on every system: CI runs this in full on
+		// Linux, and -short elsewhere.
+		t.Skip("a sweep of the planner's logic: run in full without -short")
+	}
 	for seed := range uint64(propertySeeds) {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			t.Parallel()
