@@ -7,10 +7,71 @@ top and become the release's notes.
 
 ## Unreleased
 
+### Added
+
+- `merge-queue init` writes `.github/merge-queue.toml` and
+  `.github/workflows/merge-queue.yml` from the documented examples, with the
+  repository's default branch and pull request workflows, and the action
+  pinned to the release by commit. `--dry-run` prints them; files that exist
+  are kept unless `--force` is given.
+- `merge-queue doctor` checks the configuration, the workflow, the base
+  branch and its required checks, the Actions settings and policies, and the
+  token that opens batch pull requests. It says why each problem matters and
+  how to fix it, and exits 1 when it finds one.
+- `merge-queue help` prints the actions, the flags and examples, and `-h`
+  and `--help` print the same and exit 0 instead of failing.
+- `examples/recipes/`: seven complete configurations, for a minimal setup, no
+  branch protection, monorepo lanes, hotfixes and priorities, stacks, flaky
+  checks and notifications.
+- A getting-started walkthrough (docs/getting-started.md) and a
+  troubleshooting guide (docs/troubleshooting.md) that lists the queue's
+  messages by symptom, with what to do about each.
+- Issue forms, a pull request template, a security policy, a code of conduct
+  and `make check`, for contributors.
+
 ### Changed
 
 - A bare `/queue priority` replies with the priority levels to choose from
   instead of hotfixing the pull request. `/queue hotfix` still hotfixes.
+- A `/queue` comment from an organisation member or a collaborator is obeyed
+  only if they may label a pull request: the triage role or above, or a
+  custom role built on one. Someone who can only read is ignored.
+- A status comment on a pull request that left the queue ends with what to
+  do next. Errors about the configuration, and `check-setup`'s problems,
+  name the key at fault and how to fix it.
+- An unknown key or table is refused with what was probably meant: a near
+  spelling, or the table the key belongs to. A key set above every table, a
+  list written as one string and a missing configuration file each say what
+  to write.
+- These configurations are refused, since they cannot work: empty workflow
+  or check names; a value of `[queue] command_associations` GitHub never
+  sends; a state branch that is the base; a base that looks like a batch
+  branch; and an isolate label or a priority level's label that is also a
+  label the queue gives another meaning.
+- A reconcile that changes nothing no longer writes the state, so an idle
+  queue stops adding "merge queue: no change" commits to the state branch.
+- A reconcile sends fewer requests: the labels are read in one, and the
+  files `isolate_paths` and `[lanes]` look at come with the pull requests.
+  Planning a long queue takes less CPU time.
+- The watch polls every batch's checks, not only the first's, so a later
+  batch that passes or fails is acted on within seconds. During a watch,
+  `[lanes] command` runs again for a pull request only when its head or its
+  changed files change.
+- The queue waits out a rate limit only when GitHub asks for a minute or
+  less. Otherwise the reconcile fails at once and the next one tries again.
+- An eviction names at most twenty conflicting or workflow files and counts
+  the rest.
+- The dashboard names authors without mentioning them, so it no longer
+  notifies them.
+- The run log and job summary give the `gh pr create` command for a batch
+  pull request someone must open.
+- The example workflow also triggers on `reopened`, so a reopened pull
+  request that still has its label is queued at once.
+- The action downloads its release binary over HTTPS only, redirects
+  included.
+- `docs/configuration.md` groups the keys by what you want to do. The README
+  opens with a quickstart, and the detail on the action's binary and on
+  Actions minutes is in docs/actions.md.
 
 ### Fixed
 
@@ -105,6 +166,66 @@ top and become the release's notes.
   they configure; `scripts/release-files.sh` now pins them to each release.
 - The README's Actions policy allows `issues`, without which the dashboard's
   boxes do nothing, and its Inputs table lists `reconcile-workflow`.
+- A landing interrupted before the state was saved is completed by the next
+  reconcile. Before, that reconcile told the landed pull requests they had
+  been removed from the queue, and could evict the rest of the batch.
+- A pull request stacked on one left out of a batch (a conflict, a workflow
+  change, a new push) is left out with it. Its change could be tested and
+  landed ahead of the pull request it is stacked on.
+- A pull request stacked on one that landed more than once is queued on its
+  newest landing.
+- A GitHub rate limit while reading the required checks is no longer taken
+  for a source the token cannot see, which could judge a batch against fewer
+  checks than the base requires. The reconcile stops and the next one asks
+  again.
+- No git hook runs while a batch is built or pushed, even where the
+  checkout's `core.hooksPath` is a directory in the repository, and git never
+  waits at a credentials prompt.
+- Text from a pull request, such as a file name, can no longer act as a
+  workflow command in the run log, ping a channel or make a link in Slack,
+  break a table on the dashboard, or plant a ticked box there.
+- An unknown `/queue` command is answered only when its author may command
+  the queue. A command is applied when its comment is made, not again when
+  the comment is edited or deleted.
+- `/queue status` on a pull request that is not queued says how to queue it,
+  and `/queue priority` on a queue with no levels says where levels are
+  configured. A dry run of `/queue status` writes nothing.
+- A batch that cannot grow (an isolated pull request, `formation = "single"`,
+  an entry retested alone) is no longer held for `[batching] wait`.
+- Every check that failed on a batch that landed is recorded as a flake,
+  whether it was retried or the batch landed through a later one.
+- A state write GitHub refuses, for example because a ruleset covers the
+  state branch, fails the reconcile with GitHub's reason instead of passing
+  as a lost race. One it applied but whose answer was lost is recognised.
+- `state_branch` and `state_path` may hold characters that need escaping in a
+  URL, such as `+`, `#` or a space.
+- A pull request that moves a workflow out of `.github/workflows/` is evicted
+  as a workflow change, instead of stalling the queue.
+- A pull request whose head commit names no author no longer fails every
+  reconcile. Its commit on the base is authored by the queue.
+- A conflict with a batch still testing ahead is no longer blamed on the base
+  branch, and evictions name the configured `[queue] base`.
+- A state file damaged or edited by hand no longer crashes the queue.
+- A path glob with several `**` segments no longer takes exponential time on
+  a deep path.
+- The dashboard is written only over an issue the queue wrote, never over
+  something else that carries its label.
+- The dashboard and job summary count a busy week whole: the queue keeps up
+  to 1000 exits and 400 flakes while they are recent enough to be counted.
+- Notifications no longer report a landing before the base moved, or twice,
+  and a long ntfy message is shortened instead of arriving as an attachment.
+- A read whose answer is cut off is sent again instead of failing the
+  reconcile, and a cancelled reconcile no longer waits for a git helper that
+  is still running.
+- `[lanes] command` gets no input for a pull request that changes no file,
+  and says so when it runs out of time.
+- On GitHub Enterprise Server, GraphQL requests go to the address Actions
+  gives in `GITHUB_GRAPHQL_URL`.
+- `[checks] retries = 0` and `pending_failure_depth = 0` are accepted.
+- The setup check reads triggers in every form YAML allows, and reports a
+  missing workflow once.
+- `--watch-minutes` refuses NaN, infinity and a time too long to hold, and a
+  malformed `--assume-labelled` is a usage error.
 
 ## v2.2.0 (2026-12-10)
 
