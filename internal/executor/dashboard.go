@@ -14,20 +14,34 @@ import (
 type IssueEvent struct {
 	Action string `json:"action"`
 	Issue  struct {
-		Number int    `json:"number"`
-		Body   string `json:"body"`
-		Labels []struct {
-			Name string `json:"name"`
-		} `json:"labels"`
+		Number int          `json:"number"`
+		Body   string       `json:"body"`
+		Labels []eventLabel `json:"labels"`
 	} `json:"issue"`
 	Sender struct {
 		Login string `json:"login"`
 	} `json:"sender"`
 }
 
+// eventLabel is a label as an event's payload carries it.
+type eventLabel struct {
+	Name string `json:"name"`
+}
+
 // writePermissions are the collaborator permissions that may tick the
 // dashboard's boxes: an edit carries no author association to judge by.
 var writePermissions = []string{"admin", "maintain", "write"}
+
+// boxCommands is the command each box stands for: a box changes labels as
+// the /queue command of the same meaning does. "Reconcile now" changes none
+// and is not here.
+var boxCommands = map[string]commands.Command{
+	domain.BoxFreeze:   commands.Freeze,
+	domain.BoxUnfreeze: commands.Unfreeze,
+	domain.BoxRequeue:  commands.Enqueue,
+	domain.BoxDequeue:  commands.Dequeue,
+	domain.BoxHotfix:   commands.Hotfix,
+}
 
 // ApplyDashboardEdit acts on the boxes ticked on the dashboard issue, then
 // unticks them. Like a /queue comment, each box becomes a change of labels
@@ -36,12 +50,10 @@ var writePermissions = []string{"admin", "maintain", "write"}
 // who can write to the repository is obeyed; anyone else's ticks are only
 // unticked.
 func (e *Executor) ApplyDashboardEdit(ctx context.Context, event IssueEvent, workflow string) error {
-	settings := e.settings()
-	if event.Action != actionEdited || !slices.ContainsFunc(event.Issue.Labels, func(label struct {
-		Name string `json:"name"`
-	}) bool {
-		return domain.LabelName(label.Name).Is(settings.DashboardLabel)
-	}) {
+	isDashboard := func(label eventLabel) bool {
+		return domain.LabelName(label.Name).Is(e.settings().DashboardLabel)
+	}
+	if event.Action != actionEdited || !slices.ContainsFunc(event.Issue.Labels, isDashboard) {
 		return nil
 	}
 	ticked, unknown := domain.TickedBoxes(event.Issue.Body)
@@ -52,29 +64,17 @@ func (e *Executor) ApplyDashboardEdit(ctx context.Context, event IssueEvent, wor
 		slog.Warn("ignoring a ticked box the queue does not know", "box", line)
 	}
 	issue := domain.PullRequestNumber(event.Issue.Number)
-	act := false
-	if len(ticked) > 0 {
-		permission, err := e.GitHub.Permission(ctx, event.Sender.Login)
-		if err != nil {
-			return fmt.Errorf("reading %s's permission: %w", event.Sender.Login, err)
-		}
-		if slices.Contains(writePermissions, permission) {
-			act = true
-		} else {
-			slog.Warn("ignoring boxes ticked by someone who cannot write", "user", event.Sender.Login,
-				"permission", permission)
-		}
-	}
 	reconcile := false
-	for _, box := range ticked {
-		if !act {
-			break
-		}
-		changed, err := e.applyBox(ctx, box, issue)
+	if len(ticked) > 0 {
+		obeyed, err := e.mayTick(ctx, event.Sender.Login)
 		if err != nil {
 			return err
 		}
-		reconcile = reconcile || changed || box.Action == domain.BoxReconcile
+		if obeyed {
+			if reconcile, err = e.applyBoxes(ctx, ticked, issue); err != nil {
+				return err
+			}
+		}
 	}
 	if err := e.untick(ctx, issue); err != nil {
 		return err
@@ -85,54 +85,85 @@ func (e *Executor) ApplyDashboardEdit(ctx context.Context, event IssueEvent, wor
 	return nil
 }
 
-// applyBox does what one box says, as label changes; whether it changed any.
-func (e *Executor) applyBox(ctx context.Context, box domain.Box, dashboard domain.PullRequestNumber) (bool, error) {
-	settings := e.settings()
-	var target []domain.PullRequestNumber
-	var change commands.LabelChange
-	switch box.Action {
-	case domain.BoxReconcile:
+// mayTick reports whether the boxes login ticked are obeyed: only those of
+// someone who can write to the repository.
+func (e *Executor) mayTick(ctx context.Context, login string) (bool, error) {
+	permission, err := e.GitHub.Permission(ctx, login)
+	if err != nil {
+		return false, fmt.Errorf("reading %s's permission: %w", login, err)
+	}
+	if !slices.Contains(writePermissions, permission) {
+		slog.Warn("ignoring boxes ticked by someone who cannot write", "user", login, "permission", permission)
 		return false, nil
-	case domain.BoxFreeze:
-		target, change = []domain.PullRequestNumber{dashboard}, commands.LabelChange{Add: []domain.LabelName{settings.FreezeLabel}}
-	case domain.BoxUnfreeze:
-		freezes, err := e.GitHub.Freezes(ctx, settings.FreezeLabel)
+	}
+	return true, nil
+}
+
+// applyBoxes does what each ticked box says, reporting whether a reconcile
+// is called for: a label changed, or "Reconcile now" was ticked.
+func (e *Executor) applyBoxes(ctx context.Context, ticked []domain.Box, dashboard domain.PullRequestNumber) (bool, error) {
+	reconcile := false
+	for _, box := range ticked {
+		if box.Action == domain.BoxReconcile {
+			reconcile = true
+			continue
+		}
+		changed, err := e.applyBox(ctx, box, dashboard)
 		if err != nil {
 			return false, err
 		}
-		for _, freeze := range freezes {
-			target = append(target, domain.PullRequestNumber(freeze.Issue))
-		}
-		change = commands.LabelChange{Remove: []domain.LabelName{settings.FreezeLabel}}
-	default:
-		command := map[string]commands.Command{
-			domain.BoxRequeue: commands.Enqueue, domain.BoxDequeue: commands.Dequeue, domain.BoxHotfix: commands.Hotfix,
-		}[box.Action]
-		var err error
-		if change, err = commands.LabelChangeOf(commands.Invocation{Command: command}, settings); err != nil {
+		reconcile = reconcile || changed
+	}
+	return reconcile, nil
+}
+
+// applyBox makes the label change of one box's command; whether it changed
+// any label.
+func (e *Executor) applyBox(ctx context.Context, box domain.Box, dashboard domain.PullRequestNumber) (bool, error) {
+	command, known := boxCommands[box.Action]
+	if !known {
+		return false, fmt.Errorf("the dashboard's %s box stands for no command", box.Action)
+	}
+	change, err := commands.LabelChangeOf(commands.Invocation{Command: command}, e.settings())
+	if err != nil {
+		return false, err
+	}
+	targets, err := e.boxTargets(ctx, box, dashboard)
+	if err != nil {
+		return false, err
+	}
+	why := fmt.Sprintf(" for the dashboard's %s box", box.Action)
+	changed := false
+	for _, number := range targets {
+		changedHere, err := e.applyLabelChange(ctx, number, change, why)
+		if err != nil {
 			return false, err
 		}
-		target = []domain.PullRequestNumber{box.PullRequest}
-	}
-	changed := false
-	for _, number := range target {
-		if len(change.Add) > 0 {
-			if err := e.writeCommand(fmt.Sprintf("add labels %v to %s for the dashboard's %s box", change.Add, number, box.Action),
-				func() error { return e.GitHub.AddLabels(ctx, number, change.Add) }); err != nil {
-				return false, err
-			}
-			changed = true
-		}
-		for _, label := range change.Remove {
-			removed, err := e.removeLabel(ctx, number, label,
-				fmt.Sprintf("remove label %s from %s for the dashboard's %s box", label, number, box.Action))
-			if err != nil {
-				return false, err
-			}
-			changed = changed || removed
-		}
+		changed = changed || changedHere
 	}
 	return changed, nil
+}
+
+// boxTargets are the issues and pull requests a box's label change is made
+// to: the dashboard itself to freeze, every issue freezing the queue to
+// unfreeze, and otherwise the box's pull request.
+func (e *Executor) boxTargets(ctx context.Context, box domain.Box, dashboard domain.PullRequestNumber,
+) ([]domain.PullRequestNumber, error) {
+	switch box.Action {
+	case domain.BoxFreeze:
+		return []domain.PullRequestNumber{dashboard}, nil
+	case domain.BoxUnfreeze:
+		freezes, err := e.GitHub.Freezes(ctx, e.settings().FreezeLabel)
+		if err != nil {
+			return nil, err
+		}
+		targets := make([]domain.PullRequestNumber, 0, len(freezes))
+		for _, freeze := range freezes {
+			targets = append(targets, domain.PullRequestNumber(freeze.Issue))
+		}
+		return targets, nil
+	}
+	return []domain.PullRequestNumber{box.PullRequest}, nil
 }
 
 // untick unticks every box on the dashboard as it is now, read again so as

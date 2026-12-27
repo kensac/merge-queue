@@ -26,9 +26,6 @@ type CommentEvent struct {
 		PullRequest *struct {
 			URL string `json:"url"`
 		} `json:"pull_request"`
-		Labels []struct {
-			Name string `json:"name"`
-		} `json:"labels"`
 	} `json:"issue"`
 	Comment struct {
 		ID                int64  `json:"id"`
@@ -90,24 +87,12 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		})
 	}
 	// The labels the event saw are those of when the comment was made, and
-	// another command or a person may have changed them since, so the change
-	// is made whatever they were: adding a label it has, or removing one it
-	// does not, changes nothing.
-	changed := len(change.Add) > 0
-	if len(change.Add) > 0 {
-		err := e.writeCommand(fmt.Sprintf("add labels %v to %s", change.Add, number), func() error {
-			return e.GitHub.AddLabels(ctx, number, change.Add)
-		})
-		if err != nil {
-			return err
-		}
-	}
-	for _, label := range change.Remove {
-		removed, err := e.removeLabel(ctx, number, label, fmt.Sprintf("remove label %s from %s", label, number))
-		if err != nil {
-			return err
-		}
-		changed = changed || removed
+	// another command or a person may have changed them since, so the event
+	// does not carry them here and the change is made whatever they were:
+	// adding a label it has, or removing one it does not, changes nothing.
+	changed, err := e.applyLabelChange(ctx, number, change, "")
+	if err != nil {
+		return err
 	}
 	if command == commands.Status {
 		if _, err := e.RefreshStatusComment(ctx, number); err != nil {
@@ -126,19 +111,37 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 	return nil
 }
 
-// removeLabel removes a label from a pull request, reporting whether it
-// carried it; in a dry run, that it would be removed.
-func (e *Executor) removeLabel(ctx context.Context, number domain.PullRequestNumber, label domain.LabelName,
-	description string,
+// applyLabelChange makes a command's change to the labels of one pull
+// request or issue, reporting whether it changed any: labels added count as
+// a change, labels removed only if it carried them (in a dry run, that they
+// would be removed). why ends each write's description, to say what asked.
+func (e *Executor) applyLabelChange(ctx context.Context, number domain.PullRequestNumber,
+	change commands.LabelChange, why string,
 ) (bool, error) {
-	removed := e.DryRun
-	err := e.writeCommand(description, func() (err error) {
-		removed, err = e.GitHub.RemoveLabel(ctx, number, label)
-		return err
-	})
-	return removed, err
+	changed := len(change.Add) > 0
+	if changed {
+		err := e.writeCommand(fmt.Sprintf("add labels %v to %s%s", change.Add, number, why), func() error {
+			return e.GitHub.AddLabels(ctx, number, change.Add)
+		})
+		if err != nil {
+			return false, err
+		}
+	}
+	for _, label := range change.Remove {
+		removed := e.DryRun
+		err := e.writeCommand(fmt.Sprintf("remove label %s from %s%s", label, number, why), func() (err error) {
+			removed, err = e.GitHub.RemoveLabel(ctx, number, label)
+			return err
+		})
+		if err != nil {
+			return false, err
+		}
+		changed = changed || removed
+	}
+	return changed, nil
 }
 
+// writeCommand makes one write of a command, or in a dry run logs it.
 func (e *Executor) writeCommand(description string, write func() error) error {
 	if e.DryRun {
 		slog.Info("dry run: would " + description)

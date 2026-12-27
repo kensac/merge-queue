@@ -16,18 +16,13 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/statestore"
 )
 
-func commentEvent(number int, body string, association string, labels ...string) executor.CommentEvent {
+func commentEvent(number int, body string, association string) executor.CommentEvent {
 	var event executor.CommentEvent
 	event.Action = "created"
 	event.Issue.Number = number
 	event.Issue.PullRequest = &struct {
 		URL string `json:"url"`
 	}{}
-	for _, label := range labels {
-		event.Issue.Labels = append(event.Issue.Labels, struct {
-			Name string `json:"name"`
-		}{label})
-	}
 	event.Comment.ID = 99
 	event.Comment.Body = body
 	event.Comment.AuthorAssociation = association
@@ -68,7 +63,7 @@ func TestDequeueRemovesTheQueueLabelsTheEventDidNotSeeAndDispatches(t *testing.T
 	t.Parallel()
 	w := newWorld(t, "")
 	w.openPullRequest(7, map[string]string{"a.txt": "a\n"}, "ready-to-merge", "bug")
-	event := commentEvent(7, "/queue dequeue", "MEMBER", "bug")
+	event := commentEvent(7, "/queue dequeue", "MEMBER")
 	if err := w.command(w.executor(false), event, "q.yml"); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +82,7 @@ func TestAPriorityChangeRemovesTheLevelTheEventDidNotSee(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "[priority]\nlevels = { high = 10, low = -10 }\n")
 	w.openPullRequest(2, file("b.txt"), "ready-to-merge", "priority:low")
-	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER", "ready-to-merge"), "q.yml")
+	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER"), "q.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +280,7 @@ func TestAPriorityCommandMovesAPullRequestUpTheQueue(t *testing.T) {
 	w := newWorld(t, "[priority]\nlevels = { high = 10, low = -10 }\n[capacity]\nmax_batch_size = 1\nmax_batch_size_reason = \"one at a time\"\n")
 	w.openPullRequest(1, file("a.txt"), label)
 	w.openPullRequest(2, file("b.txt"), "priority:low")
-	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER", "priority:low"), "merge-queue.yml")
+	err := w.command(w.executor(false), commentEvent(2, "/queue priority high", "OWNER"), "merge-queue.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +325,7 @@ func TestAPriorityCommandMatchesLevelsAndLabelsWithoutRegardToCase(t *testing.T)
 	t.Parallel()
 	w := newWorld(t, "[priority]\nlevels = { P0 = 10, low = -10 }\n")
 	w.openPullRequest(1, file("a.txt"), "Priority:LOW")
-	err := w.command(w.executor(false), commentEvent(1, "/queue priority p0", "OWNER", "Priority:LOW"), "merge-queue.yml")
+	err := w.command(w.executor(false), commentEvent(1, "/queue priority p0", "OWNER"), "merge-queue.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +362,7 @@ func TestFreezingAnIssueStopsLandingUntilItIsUnfrozen(t *testing.T) {
 		t.Fatalf("reconcile:\n%s", w.output)
 	}
 	w.expectComment(1, "The queue is frozen by #50 (Release 2.0 in progress)")
-	unfreeze := commentEvent(50, "/queue unfreeze", "OWNER", "merge-queue:freeze")
+	unfreeze := commentEvent(50, "/queue unfreeze", "OWNER")
 	unfreeze.Issue.PullRequest = nil
 	if err := w.command(w.executor(false), unfreeze, "merge-queue.yml"); err != nil {
 		t.Fatal(err)
