@@ -119,11 +119,11 @@ func TestACancelledContextEndsTheWaitBetweenAttempts(t *testing.T) {
 	}
 	// The client's own wait is the one that ends: an hour, on a context
 	// already cancelled.
-	real := githubapi.New("token", "o/r", "")
-	if err := real.Sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+	own := githubapi.New("token", "o/r", "")
+	if err := own.Sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
 		t.Fatalf("the wait on a cancelled context: %v", err)
 	}
-	if err := real.Sleep(context.Background(), time.Nanosecond); err != nil {
+	if err := own.Sleep(context.Background(), time.Nanosecond); err != nil {
 		t.Fatalf("a wait that ran out: %v", err)
 	}
 }
