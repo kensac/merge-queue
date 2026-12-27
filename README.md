@@ -114,6 +114,12 @@ workflow of yours to run. This queue is for the repositories that cannot.
 
 ## Use it
 
+[docs/getting-started.md](docs/getting-started.md) walks through these steps
+from nothing to the first landed pull request, with the repository settings
+to change and what the queue says at each stage.
+[docs/troubleshooting.md](docs/troubleshooting.md) has the queue's messages
+by symptom, and what to do about each.
+
 1. Copy [`examples/merge-queue.toml`](examples/merge-queue.toml) to
    `.github/merge-queue.toml` and name the workflows that produce your
    required checks in `[checks] workflows`.
