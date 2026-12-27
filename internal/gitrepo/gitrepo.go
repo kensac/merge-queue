@@ -13,11 +13,13 @@ package gitrepo
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
@@ -46,11 +48,34 @@ func identity() []string {
 type CommandError struct {
 	Args   []string
 	Stderr string
+	// Err is why it failed: its exit status, that git could not be started,
+	// or the end of the reconcile's context, which killed it.
+	Err error
 }
 
 func (e *CommandError) Error() string {
-	return fmt.Sprintf("git %s failed: %s", strings.Join(e.Args, " "), e.Stderr)
+	command := "git " + strings.Join(e.Args, " ")
+	switch {
+	case e.Err != nil && e.Stderr == "":
+		// Killed or never started, git said nothing: the cause is all there is.
+		return fmt.Sprintf("%s failed: %v", command, e.Err)
+	case errors.Is(e.Err, context.Canceled) || errors.Is(e.Err, context.DeadlineExceeded):
+		return fmt.Sprintf("%s was stopped (%v): %s", command, e.Err, e.Stderr)
+	}
+	// An exit status adds nothing to what git said.
+	return fmt.Sprintf("%s failed: %s", command, e.Stderr)
 }
+
+// Unwrap is why the command failed.
+func (e *CommandError) Unwrap() error { return e.Err }
+
+// DefaultWaitDelay is how long a run waits, once git has exited or the
+// reconcile's context ended and killed it, for git's output to close: a helper git started
+// (git-remote-https, ssh, a credential helper) can hold it open, and is not
+// waited for. The same five seconds internal/lanecommand gives a command's
+// descendants: long enough for a pipe to drain, short against a job's
+// cancellation grace.
+const DefaultWaitDelay = 5 * time.Second
 
 // Repository is a local clone that batches are built in and pushed from.
 type Repository struct {
@@ -59,11 +84,13 @@ type Repository struct {
 	// CanPushWorkflows: the token pushing batches may change
 	// .github/workflows. The workflow token on Actions may not.
 	CanPushWorkflows bool
+	// WaitDelay is DefaultWaitDelay; tests shorten it.
+	WaitDelay time.Duration
 }
 
 // New is the clone in dir, pushing to and fetching from origin.
 func New(dir string, canPushWorkflows bool) *Repository {
-	return &Repository{Dir: dir, Remote: "origin", CanPushWorkflows: canPushWorkflows}
+	return &Repository{Dir: dir, Remote: "origin", CanPushWorkflows: canPushWorkflows, WaitDelay: DefaultWaitDelay}
 }
 
 func (g *Repository) command(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
@@ -73,6 +100,9 @@ func (g *Repository) command(ctx context.Context, dir string, env []string, args
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
+	// Without it a killed git whose helper still holds its output is waited
+	// for until the helper exits, and the cancelled reconcile with it.
+	cmd.WaitDelay = g.WaitDelay
 	return cmd
 }
 
@@ -88,15 +118,28 @@ func (g *Repository) output(ctx context.Context, dir string, env []string, args 
 	cmd := g.command(ctx, dir, env, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return "", &CommandError{args, strings.TrimSpace(stderr.String() + stdout.String())}
+	if err := cmd.Run(); err != nil && !leftAHelper(cmd, err) {
+		if cause := context.Cause(ctx); cause != nil {
+			// Run reports the kill ("signal: killed"), not what asked for it.
+			err = cause
+		}
+		return "", &CommandError{Args: args, Stderr: strings.TrimSpace(stderr.String() + stdout.String()), Err: err}
 	}
 	return stdout.String(), nil
 }
 
 // Succeeds reports whether git succeeds.
 func (g *Repository) Succeeds(ctx context.Context, dir string, args ...string) bool {
+	// Its output is not read, so a helper holding it is never waited for.
 	return g.command(ctx, dir, nil, args...).Run() == nil
+}
+
+// leftAHelper reports whether the run's only error is that something still
+// held git's output after the wait delay. A git that exited with success
+// did what it was asked; what it left behind (a credential cache, a
+// maintenance run) is no failure of the command.
+func leftAHelper(cmd *exec.Cmd, err error) bool {
+	return errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState.Success()
 }
 
 // Fetch fetches refspecs from the remote.
@@ -221,6 +264,10 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 			apply = []string{"merge", "--no-ff", "--no-commit", "--quiet", head}
 		}
 		if output, err := g.Run(ctx, worktree, identity(), apply...); err != nil {
+			if ctx.Err() != nil {
+				// Git was stopped, which says nothing of whether the entry applies.
+				return outcome, err
+			}
 			slog.Info("entry does not apply", "batch", build.Batch, "entry", int(candidate.Entry), "git", output+err.Error())
 			conflicted, _ := g.changedPaths(ctx, worktree, "--diff-filter=U")
 			if err := reset(); err != nil {
