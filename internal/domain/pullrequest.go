@@ -30,8 +30,7 @@ type PullRequest struct {
 	// NodeID is the GraphQL id, for turning off auto-merge.
 	NodeID string
 	// ChangedFiles are the paths the pull request changes, read only when
-	// [batching] isolate_paths or [lanes] need them (one more request per
-	// pull request).
+	// [batching] isolate_paths or [lanes] need them.
 	ChangedFiles []string
 	// CommandLanes are the lanes [lanes] command printed for it, when one is
 	// configured.

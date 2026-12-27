@@ -40,8 +40,7 @@ type RepositorySettings struct {
 	// carried the queue label.
 	AssumeLabelled map[domain.PullRequestNumber]bool
 	// ReadChangedFiles reads each pull request's changed files, which
-	// [batching] isolate_paths and [lanes] need: one more request a pull
-	// request.
+	// [batching] isolate_paths needs: one more request a pull request.
 	ReadChangedFiles bool
 }
 
