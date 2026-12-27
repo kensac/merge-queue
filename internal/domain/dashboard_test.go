@@ -198,6 +198,48 @@ func TestTheDashboardOfLanesAndStacks(t *testing.T) {
 	}
 }
 
+// The charts count a landing on the UTC day it landed, over the last
+// ChartDays days, today included. A day with no landing plots 0 for its
+// wait: mermaid cannot leave a point out.
+func TestTheChartsCountALandingOnItsUTCDayOverTheirDays(t *testing.T) {
+	t.Parallel()
+	landedAt := func(when string, waited time.Duration) domain.Exit {
+		left, err := time.Parse(time.RFC3339, when)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return domain.Exit{PullRequest: 5, Kind: domain.ExitLanded, QueuedAt: left.Add(-waited).Format(time.RFC3339),
+			At: when, Batch: 2, BatchSize: 1}
+	}
+	w := newDashboardWorld()
+	// dashboardNow is noon on 01-14, so the charts start on 01-01.
+	w.state.History = []domain.Exit{
+		landedAt("2025-12-31T23:59:59Z", 50*time.Minute),      // The day before the first: left out.
+		landedAt("2026-01-01T00:00:00Z", 40*time.Minute),      // The first day's first second.
+		landedAt("2026-01-13T23:59:59Z", 10*time.Minute),      // Yesterday's last second,
+		landedAt("2026-01-14T01:30:00+02:00", 30*time.Minute), // and yesterday still, in UTC.
+		landedAt("2026-01-14T00:00:00Z", 20*time.Minute),      // Today's first second.
+		{PullRequest: 6, Kind: domain.ExitEvicted, QueuedAt: "2026-01-14T00:00:00Z", At: "2026-01-14T01:00:00Z"},
+	}
+	body := domain.Dashboard(w.settings, w.state, w.snapshot, domain.PriorityThenFIFO{}, dashboardNow)
+	for _, want := range []string{
+		`    x-axis ["01-01", "01-02", "01-03", "01-04", "01-05", "01-06", "01-07", "01-08", "01-09", "01-10", "01-11", "01-12", "01-13", "01-14"]`,
+		`    y-axis "Landed" 0 --> 2`,
+		"    bar [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1]",
+		`    y-axis "Minutes" 0 --> 40`,
+		// Of yesterday's two waits the median is the upper one.
+		"    line [40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 20]",
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, body)
+		}
+	}
+	w.state.History = w.state.History[:1]
+	if body := domain.Dashboard(w.settings, w.state, w.snapshot, domain.PriorityThenFIFO{}, dashboardNow); strings.Contains(body, "xychart") {
+		t.Errorf("charts with no landing in their days:\n%s", body)
+	}
+}
+
 // A check is named by whoever wrote its workflow, and a matrix job's name
 // often holds punctuation: none of it may break the table it is listed in.
 func TestACheckNameDoesNotBreakTheTablesItIsListedIn(t *testing.T) {
