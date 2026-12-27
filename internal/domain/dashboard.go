@@ -117,12 +117,6 @@ type dashboard struct {
 	b         strings.Builder
 }
 
-// Dashboard is the dashboard issue's body ([dashboard] issue).
-func Dashboard(settings Settings, state *State, snapshot *Snapshot, ordering Ordering, now time.Time) string {
-	r := &Reconciliation{settings: settings, snapshot: snapshot, state: state, ordering: ordering}
-	return r.renderDashboard(now, Analyze(state, now, AnalyticsWindow), renderFull)
-}
-
 func (r *Reconciliation) renderDashboard(now time.Time, analytics Analytics, render dashboardRender) string {
 	d := &dashboard{r: r, now: now, analytics: analytics, render: render}
 	d.header()

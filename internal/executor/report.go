@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
-	"github.com/kensac/merge-queue/v2/internal/statestore"
 )
 
 // ReconcileAndReport reconciles once and reports to out and to the job
@@ -17,7 +16,7 @@ import (
 // failed.
 func (e *Executor) ReconcileAndReport(ctx context.Context, out, summary io.Writer) bool {
 	report, err := e.Reconcile(ctx)
-	if errors.Is(err, statestore.ErrConflict) {
+	if errors.Is(err, domain.ErrStateConflict) {
 		// Another reconcile wrote first. Everything this one did is
 		// idempotent; the next reconciles from the state that won.
 		slog.Warn("the state changed under this reconcile, leaving it to the next", "error", err)
