@@ -91,6 +91,31 @@ func TestTheBranchStoreCreatesItsBranchOnTheFirstSave(t *testing.T) {
 	}
 }
 
+// An idle queue reconciles to the state it read. Writing that again would
+// put an empty commit on the state branch every time.
+func TestTheBranchStoreDoesNotWriteAStateItAlreadyHolds(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, gh, store := branchStore(t, "merge-queue/state")
+	version := saveAndReload(t, store(), "", 2)
+	state, _, err := store().Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := len(gh.Writes())
+	saved, err := store().Save(ctx, state, version, "no change")
+	if err != nil || saved != version {
+		t.Fatalf("saved %q on %q, err = %v", saved, version, err)
+	}
+	if again := gh.Writes()[writes:]; len(again) != 0 {
+		t.Fatalf("wrote an unchanged state: %v", again)
+	}
+	state.NextBatchID = 3
+	if saved, err := store().Save(ctx, state, version, "change"); err != nil || saved == version {
+		t.Fatalf("saved %q on %q, err = %v", saved, version, err)
+	}
+}
+
 // A state branch made by hand, or one whose file moved to another path,
 // holds no state file: the first save writes it there.
 func TestTheBranchStoreWritesItsFileOnAStateBranchThatHasNone(t *testing.T) {
