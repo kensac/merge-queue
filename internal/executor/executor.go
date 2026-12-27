@@ -79,10 +79,6 @@ type Report struct {
 
 func (e *Executor) settings() domain.Settings { return e.Planner.Settings() }
 
-func (e *Executor) now() string {
-	return e.Clock.Now().UTC().Format("2006-01-02T15:04:05+00:00")
-}
-
 // ReadSnapshot reads what a reconcile of the state works with. The reads
 // are independent but for the pull requests, judged against the required
 // checks, and the landed batches, found from the base head, so they are
@@ -92,7 +88,7 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 	settings := e.settings()
 	snapshot := &domain.Snapshot{
 		Repository: e.GitHub.Repository(), BatchVerdicts: map[domain.BatchID]domain.Verdict{},
-		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: e.now(),
+		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: domain.Timestamp(e.Clock.Now()),
 		BatchPullRequests: map[domain.BranchName]domain.PullRequestNumber{},
 	}
 	labels := append(append(settings.QueueLabels(), settings.FreezeLabel), settings.PriorityLabels()...)

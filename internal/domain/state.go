@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 )
 
 // StateVersion is the state file's format version. Version 1 is the Python
@@ -14,6 +15,14 @@ import (
 // a version 1 reader ignores, so a repository can switch between the two
 // with batches in flight.
 const StateVersion = 1
+
+// timeLayout is how the state records a time: RFC 3339 in UTC to the second,
+// its offset written +00:00 as the Python implementation's isoformat wrote
+// it, so the two write the same file.
+const timeLayout = "2006-01-02T15:04:05+00:00"
+
+// Timestamp is a time as the state records it (Snapshot.Now).
+func Timestamp(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 // Entry is a pull request in the queue, pinned to its queued head.
 //
