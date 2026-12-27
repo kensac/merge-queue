@@ -41,8 +41,7 @@ func (e *Error) Error() string {
 
 // StatusOf is the HTTP status of a GitHub error, or 0.
 func StatusOf(err error) int {
-	var gh *Error
-	if errors.As(err, &gh) {
+	if gh, ok := errors.AsType[*Error](err); ok {
 		return gh.Status
 	}
 	return 0

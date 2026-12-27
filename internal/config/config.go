@@ -747,7 +747,7 @@ func parseLanes(lanes table, c *Config) error {
 
 // checkGlob refuses a glob path.Match would refuse in any segment.
 func checkGlob(pattern string) error {
-	for _, segment := range strings.Split(pattern, "/") {
+	for segment := range strings.SplitSeq(pattern, "/") {
 		if _, err := path.Match(segment, ""); err != nil {
 			return fmt.Errorf("bad pattern %q: %w", pattern, err)
 		}
