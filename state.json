@@ -1,47 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "fecbe37a24e71a69b0d0f9805947d027c7311e43",
-      "branch": "merge-queue/batch-49",
-      "commits": {
-        "129": "6df11591285f30bf9b5ad70b282a742fdb73a092",
-        "130": "2ff10b55e210ebf3317c9faad2c8f5eea9cc2e2b"
-      },
-      "created_at": "2026-12-27T14:27:02+00:00",
-      "head": "2ff10b55e210ebf3317c9faad2c8f5eea9cc2e2b",
-      "id": 49,
-      "prs": [
-        129,
-        130
-      ],
-      "why": "both ready entries"
-    }
-  ],
-  "dashboard_digest": "2fc104aabef0d665",
-  "dashboard_times_digest": "76790439bce5a171",
-  "dashboard_written_at": "2026-12-27T14:27:02+00:00",
-  "entries": {
-    "129": {
-      "batch_limit": null,
-      "comment_id": 8122599250,
-      "enqueued_at": "2026-12-27T14:27:02+00:00",
-      "head": "84d5ebce16f1bf2167d81657dc97e1e4da8bcd37",
-      "own_checks_superseded": true,
-      "pr": 129,
-      "priority": 0,
-      "status_digest": "2d9bd01494d8ca77"
-    },
-    "130": {
-      "batch_limit": null,
-      "comment_id": 8122599664,
-      "enqueued_at": "2026-12-27T14:27:02+00:00",
-      "head": "9033ac84cb537dcf06982ab0f25556984dd35fa5",
-      "own_checks_superseded": true,
-      "pr": 130,
-      "priority": 0,
-      "status_digest": "2d9bd01494d8ca77"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "e5bc6330351fce7c",
+  "dashboard_times_digest": "7a68cf39433145cb",
+  "dashboard_written_at": "2026-12-27T14:29:00+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -718,6 +680,28 @@
       "queued_at": "2026-12-27T14:18:42+00:00",
       "tested_since": "2026-12-27T14:18:42+00:00",
       "title": "Give a batch built again after a stopped run a number of its own"
+    },
+    {
+      "at": "2026-12-27T14:29:00+00:00",
+      "author": "kensac",
+      "batch": 49,
+      "batch_size": 2,
+      "kind": "landed",
+      "pr": 129,
+      "queued_at": "2026-12-27T14:27:02+00:00",
+      "tested_since": "2026-12-27T14:27:02+00:00",
+      "title": "Keep git from tidying the clone while a batch is built"
+    },
+    {
+      "at": "2026-12-27T14:29:00+00:00",
+      "author": "kensac",
+      "batch": 49,
+      "batch_size": 2,
+      "kind": "landed",
+      "pr": 130,
+      "queued_at": "2026-12-27T14:27:02+00:00",
+      "tested_since": "2026-12-27T14:27:02+00:00",
+      "title": "Check a batch's lanes against the files the queue read when it formed it"
     }
   ],
   "landed": [
@@ -788,6 +772,14 @@
     {
       "head": "69c692738a39f1b61a4361277cd2dbd5cffaca9b",
       "pr": 127
+    },
+    {
+      "head": "84d5ebce16f1bf2167d81657dc97e1e4da8bcd37",
+      "pr": 129
+    },
+    {
+      "head": "9033ac84cb537dcf06982ab0f25556984dd35fa5",
+      "pr": 130
     }
   ],
   "next_batch": 50,
