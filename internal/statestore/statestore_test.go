@@ -189,6 +189,39 @@ func TestTheBranchStoreReportsAWriteGitHubRefusesWithNobodyElseWriting(t *testin
 	}
 }
 
+// A write GitHub applied but answered with a 5xx is sent again, naming the
+// blob it has just replaced. The refusal that gets is this save's own doing.
+func TestTheBranchStoreKnowsItsOwnWriteWhenTheAnswerWasLost(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, fileExists := range []bool{true, false} {
+		remote, gh, store := branchStore(t, "merge-queue/state")
+		version := ""
+		if fileExists {
+			version = saveAndReload(t, store(), "", 2)
+		} else {
+			testutil.Git(t, remote.Bare, "update-ref", "refs/heads/merge-queue/state", remote.Base)
+		}
+		lost := false
+		gh.Fault = func(call fakegithub.Call, _ int) fakegithub.Failure {
+			if call.Method != http.MethodPut || lost {
+				return fakegithub.Failure{}
+			}
+			lost = true
+			return fakegithub.Failure{Status: http.StatusBadGateway, Applied: true}
+		}
+		state := domain.NewState()
+		state.NextBatchID = 3
+		saved, err := store().Save(ctx, state, version, "answer lost")
+		if err != nil || !lost {
+			t.Fatalf("file existed: %v: lost = %v, err = %v", fileExists, lost, err)
+		}
+		if loaded, current, err := store().Load(ctx); err != nil || current != saved || loaded.NextBatchID != 3 {
+			t.Fatalf("file existed: %v: loaded %+v at %q, err = %v; saved %q", fileExists, loaded, current, err, saved)
+		}
+	}
+}
+
 // The first save creates the state branch from a tree and a commit, which a
 // repeat cannot double, so a 5xx on either is retried; the ref, whose repeat
 // would read as a conflict, is sent once.

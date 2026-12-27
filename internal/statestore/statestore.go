@@ -11,7 +11,9 @@ package statestore
 
 import (
 	"context"
+	"crypto/sha1"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -109,6 +111,15 @@ func (b *Branch) read(ctx context.Context) (contents, error) {
 	return payload, err
 }
 
+// blobSHA is the id git gives content as a blob, which is the version GitHub
+// reports for a state file holding it. SHA-1 is git's object id here, on a
+// repository of GitHub's; nothing secret rests on it.
+func blobSHA(content []byte) string {
+	object := append(fmt.Appendf(nil, "blob %d\x00", len(content)), content...)
+	id := sha1.Sum(object)
+	return hex.EncodeToString(id[:])
+}
+
 func stripNewlines(text string) string {
 	out := make([]byte, 0, len(text))
 	for i := range len(text) {
@@ -167,7 +178,7 @@ func (b *Branch) put(ctx context.Context, content []byte, version, message strin
 	}
 	err := b.API.Put(ctx, b.API.Repo("/contents/"+b.Path), request, &payload)
 	if status := githubapi.StatusOf(err); status == 409 || status == 422 {
-		return "", b.refusal(ctx, version, err)
+		return b.refused(ctx, content, version, err)
 	}
 	if err != nil {
 		return "", err
@@ -175,18 +186,25 @@ func (b *Branch) put(ctx context.Context, content []byte, version, message strin
 	return payload.Content.SHA, nil
 }
 
-// refusal is the error for a write of the state file over version that
-// GitHub refused. GitHub answers a lost race and a write it will not take (a
-// ruleset covering the state branch, a path it does not accept) with the same
-// statuses, so the file is read again: only another blob in its place says
+// refused settles a write of content over version that GitHub refused, by
+// reading the file again.
+//
+// The write may have been applied and its answer lost: it is then sent again
+// naming a blob it has already replaced. The file holding content says so,
+// and the write is saved. Otherwise GitHub answers a lost race and a write it
+// will not take (a ruleset covering the state branch, a path it does not
+// accept) with the same statuses: only another blob in the file's place says
 // another reconcile wrote first. Anything else is reported as GitHub put it,
 // and a failed look is dropped for the same reason.
-func (b *Branch) refusal(ctx context.Context, version string, refused error) error {
+func (b *Branch) refused(ctx context.Context, content []byte, version string, refusal error) (string, error) {
 	current, err := b.read(ctx)
-	if err == nil && current.SHA != version {
-		return fmt.Errorf("%w: %w", ErrConflict, refused)
+	switch written := blobSHA(content); {
+	case err == nil && current.SHA == written:
+		return written, nil
+	case err == nil && current.SHA != version:
+		return "", fmt.Errorf("%w: %w", ErrConflict, refusal)
 	}
-	return fmt.Errorf("writing the state file on %s: %w", b.Branch, refused)
+	return "", fmt.Errorf("writing the state file on %s: %w", b.Branch, refusal)
 }
 
 // createBranch creates the state branch as an orphan holding only the state
