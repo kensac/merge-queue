@@ -59,8 +59,10 @@ func (r *Reconciliation) inStackOrder(numbers []PullRequestNumber) []PullRequest
 // withdrawStackedOn withdraws the entries stacked on one that left the
 // queue: their changes include its changes.
 func (r *Reconciliation) withdrawStackedOn(number PullRequestNumber) {
-	for _, child := range r.state.QueuedEntries() {
-		if r.state.Entries[child] != nil && r.stackedOn(r.snapshot.PullRequests[child]) == number {
+	for _, child := range r.stackedAbove(number) {
+		// Withdrawing one withdraws what is stacked on it in turn, so by now
+		// it may have left already.
+		if r.state.Entries[child] != nil {
 			r.removeEntry(child, WithdrawnStackLeft, "it is stacked on "+number.String())
 		}
 	}
@@ -74,9 +76,8 @@ func (r *Reconciliation) withdrawStackedOn(number PullRequestNumber) {
 // does not know about yet keeps its base (the landed head branch is kept for
 // it) until it is queued.
 func (r *Reconciliation) retargetStackedOn(batch *Batch, number PullRequestNumber) {
-	for _, child := range sortedNumbers(r.snapshot.PullRequests) {
-		pullRequest := r.snapshot.PullRequests[child]
-		if pullRequest.State != PullRequestOpen || r.stackedOn(pullRequest) != number ||
+	for _, child := range r.stackedAbove(number) {
+		if r.snapshot.PullRequests[child].State != PullRequestOpen ||
 			batch.Holds(child) && r.settings.landingStyle() == SquashLanding {
 			continue
 		}
@@ -118,29 +119,30 @@ func (r *Reconciliation) admitStacked(entry *Entry, pullRequest *PullRequest) {
 
 // inStackOrderReady keeps a stacked entry out of the ready entries until
 // the one it is stacked on is in a batch or ahead of it among them: a stack
-// lands in order.
-func (r *Reconciliation) inStackOrderReady(ordered []*Entry) []*Entry {
+// lands in order. holding is the batch holding each batched entry.
+func (r *Reconciliation) inStackOrderReady(ordered []*Entry, holding map[PullRequestNumber]*Batch) []*Entry {
 	placed := map[PullRequestNumber]bool{}
-	var ready, waiting []*Entry
+	var ready []*Entry
+	// waiting are the entries passed over, by the entry each waits for, in
+	// serving order: placing an entry places those waiting for it without
+	// searching every entry passed over.
+	waiting := map[PullRequestNumber][]*Entry{}
 	var place func(entry *Entry)
 	place = func(entry *Entry) {
 		ready = append(ready, entry)
 		placed[entry.PullRequest] = true
-		for i := 0; i < len(waiting); i++ {
-			if r.stackedOn(r.snapshot.PullRequests[waiting[i].PullRequest]) == entry.PullRequest {
-				next := waiting[i]
-				waiting = slices.Delete(waiting, i, i+1)
-				place(next)
-				i = -1
-			}
+		stacked := waiting[entry.PullRequest]
+		delete(waiting, entry.PullRequest)
+		for _, next := range stacked {
+			place(next)
 		}
 	}
 	for _, entry := range ordered {
 		parent := r.stackedOn(r.snapshot.PullRequests[entry.PullRequest])
-		if parent == 0 || r.state.Entries[parent] == nil || placed[parent] || r.state.BatchHolding(parent) != nil {
+		if parent == 0 || r.state.Entries[parent] == nil || placed[parent] || holding[parent] != nil {
 			place(entry)
 		} else {
-			waiting = append(waiting, entry)
+			waiting[parent] = append(waiting[parent], entry)
 		}
 	}
 	return ready
@@ -162,4 +164,29 @@ func (r *Reconciliation) keepInStackOrder(ready []*Entry, keep func(*Entry) bool
 		kept = append(kept, entry)
 	}
 	return kept
+}
+
+// stackedAbove are the pull requests stacked on one, ascending. Who is
+// stacked on whom is read from the snapshot once a reconcile, on the first
+// call: it is asked for every entry that leaves or lands, and going through
+// every pull request for each made that cost grow with the square of the
+// queue. The snapshot does not change while a reconcile is planned; a pull
+// request the reconcile retargets is stacked on nothing from then on, so it
+// is left out here as stackedOn leaves it out.
+func (r *Reconciliation) stackedAbove(number PullRequestNumber) []PullRequestNumber {
+	if r.above == nil {
+		r.above = map[PullRequestNumber][]PullRequestNumber{}
+		for _, child := range sortedNumbers(r.snapshot.PullRequests) {
+			if below := r.stackedOn(r.snapshot.PullRequests[child]); below != 0 {
+				r.above[below] = append(r.above[below], child)
+			}
+		}
+	}
+	var above []PullRequestNumber
+	for _, child := range r.above[number] {
+		if r.retargeted[child] == 0 {
+			above = append(above, child)
+		}
+	}
+	return above
 }

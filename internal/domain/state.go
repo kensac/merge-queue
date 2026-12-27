@@ -158,6 +158,23 @@ func (s *State) BatchHolding(entry PullRequestNumber) *Batch {
 	return nil
 }
 
+// batchesByEntry is the batch holding each batched entry: BatchHolding for
+// every entry at once, for the places that ask it of each entry in turn,
+// where going through every batch for each made the cost grow with the
+// square of the entries batched.
+func (s *State) batchesByEntry() map[PullRequestNumber]*Batch {
+	holding := map[PullRequestNumber]*Batch{}
+	for _, batch := range s.Batches {
+		for _, entry := range batch.Entries {
+			// The first batch holding it, as BatchHolding answers.
+			if holding[entry] == nil {
+				holding[entry] = batch
+			}
+		}
+	}
+	return holding
+}
+
 // QueuedEntries is every entry's pull request number, ascending.
 func (s *State) QueuedEntries() []PullRequestNumber {
 	out := make([]PullRequestNumber, 0, len(s.Entries))
@@ -180,7 +197,10 @@ func (s *State) RecordStatusComment(entry PullRequestNumber, comment CommentID, 
 // Clone is a deep copy, so a plan can be compared with the state it started
 // from.
 func (s *State) Clone() *State {
-	data, err := s.Encode()
+	// Marshalled as it is, not as the state file: Encode's sorted, indented
+	// layout is for the file's readers, and costs a second pass through
+	// generic maps that reading it back does not need.
+	data, err := json.Marshal(s)
 	if err != nil {
 		panic(err) // a State always encodes
 	}
