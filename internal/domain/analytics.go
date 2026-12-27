@@ -59,11 +59,13 @@ const (
 const minHistory = 500
 
 // MaxHistory bounds State.History. The state is one file read through
-// GitHub's contents API, which serves a file inline only up to 1 MB. An exit
-// is about 200 bytes and at most about 450 (a title is up to 256
-// characters), so this many stay well under that with the rest of the state.
-// It cuts the retention window short only past about a hundred exits a day.
-const MaxHistory = 3 * minHistory
+// GitHub's contents API, which serves a file inline only up to 1 MB: past
+// that the queue could not read its own state. An exit takes about 350 bytes
+// of the indented file, and about 550 with a title of the 256 characters
+// GitHub allows (more when they are not ASCII), so this many leave room for
+// the rest of the state. It cuts the retention window short only past about
+// seventy exits a day.
+const MaxHistory = 2 * minHistory
 
 // day is a calendar day's length, as the dashboard counts days (in UTC).
 const day = 24 * time.Hour

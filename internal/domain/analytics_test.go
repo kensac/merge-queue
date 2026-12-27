@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +124,32 @@ func TestTheHistoryKeepsTheWindowWholeAndTheMostRecentPastIt(t *testing.T) {
 				t.Fatalf("the oldest exit kept is %s, want %s", oldest, want)
 			}
 		})
+	}
+}
+
+// The state is read through GitHub's contents API, which leaves out the
+// content of a file over 1 MB: a history and flakes at their bounds, every
+// title as long as GitHub allows, stay under it.
+func TestAStateWithItsRecordsFullIsSmallEnoughToReadBack(t *testing.T) {
+	t.Parallel()
+	const inlineLimit, longestTitle = 1_000_000, 256
+	const when = "2026-01-01T00:00:00+00:00"
+	state := domain.NewState()
+	for i := range domain.MaxHistory {
+		state.History = append(state.History, domain.Exit{PullRequest: domain.PullRequestNumber(10000 + i), Kind: domain.ExitLanded,
+			QueuedAt: when, TestedSince: when, At: when, Batch: 10000, BatchSize: 10,
+			Title: strings.Repeat("t", longestTitle), Author: "an-author-with-a-long-login"})
+	}
+	for range domain.MaxFlakes {
+		state.Flakes = append(state.Flakes, domain.Flake{Check: "build / linux (amd64)", Batch: 10000,
+			Entries: make([]domain.PullRequestNumber, 10), At: when})
+	}
+	data, err := state.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) >= inlineLimit {
+		t.Fatalf("the state takes %d bytes, and GitHub serves fewer than %d", len(data), inlineLimit)
 	}
 }
 

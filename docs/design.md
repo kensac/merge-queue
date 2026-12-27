@@ -256,7 +256,7 @@ race for the state tells no one; best effort, so a failure is a warning.
 
 **History.** How the most recent entries left the queue (`State.History`:
 the last 500, and past those every exit of the 14 days the dashboard charts,
-at most 1500): landed (with the batch and its size), evicted (with the
+at most 1000): landed (with the batch and its size), evicted (with the
 reason) or withdrawn, with when each was queued and left. Analytics sum up
 a week of it with the flakes; they go in every job summary and, with
 `[dashboard] issue`, in the dashboard issue. The queue rewrites it at once
