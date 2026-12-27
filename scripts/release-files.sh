@@ -10,6 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The targets and the build flags below are .goreleaser.yaml's; a test
+# (internal/setupcheck) fails when they differ.
 targets=(linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64)
 
 sha() {
@@ -17,11 +19,15 @@ sha() {
 }
 
 build() {
-  local version=$1 out=$2
+  local version=$1 out=$2 toolchain
+  # The toolchain go.mod names, as CI and the release build with: a newer
+  # local Go would otherwise build other bytes, and checksums the release
+  # refuses.
+  toolchain="go$(go list -m -f '{{.GoVersion}}')"
   for target in "${targets[@]}"; do
     local os=${target%/*} arch=${target#*/} name="merge-queue_${target%/*}_${target#*/}"
     [ "$os" = windows ] && name="$name.exe"
-    CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -buildvcs=false \
+    GOTOOLCHAIN=$toolchain CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -buildvcs=false \
       -ldflags "-s -w -buildid= -X main.version=$version" -o "$out/$name" ./cmd/merge-queue
   done
   (cd "$out" && sha merge-queue_* | LC_ALL=C sort -k2)

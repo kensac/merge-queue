@@ -2,8 +2,9 @@
 # toolchain give the same bytes wherever they are built, so the checksums in
 # release/checksums.txt, committed before the tag, are checked against what
 # this builds (.github/workflows/release.yml) and by the action before it
-# runs a binary. scripts/release-files.sh builds them the same way; keep the
-# flags here and there identical.
+# runs a binary. scripts/release-files.sh builds them the same way: a test
+# (internal/setupcheck) fails when the targets or flags here and there
+# differ.
 version: 2
 
 project_name: merge-queue
