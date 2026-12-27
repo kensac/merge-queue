@@ -48,8 +48,8 @@ func QueuedComment(view EntryView, repository string, queueLabel LabelName) stri
 			landed = "shown as merged"
 		}
 		lines = append(lines,
-			fmt.Sprintf("Batch %d on [`%s`](https://github.com/%s/tree/%s): %s. Testing commit `%s`%s.",
-				batch.ID, batch.Branch, repository, batch.Branch, Numbers(batch.Entries), batch.Candidate.Short(), link),
+			fmt.Sprintf("Batch %d on [`%s`](%s): %s. Testing commit `%s`%s.", batch.ID, batch.Branch,
+				repositoryURL(repository, "tree", string(batch.Branch)), Numbers(batch.Entries), batch.Candidate.Short(), link),
 			"",
 			fmt.Sprintf("When the required checks pass on that commit, %s fast-forwards to it and this PR is %s.",
 				view.Base, landed))
@@ -85,8 +85,8 @@ func DepartedComment(reason DepartureReason, detail string) string {
 func LandedComment(batch *Batch, entry PullRequestNumber, repository string, base BranchName) string {
 	return strings.Join([]string{
 		StatusCommentMarker,
-		fmt.Sprintf("**Merge queue:** landed on %s as https://github.com/%s/commit/%s in batch %d (with %s).",
-			base, repository, batch.EntryCommits[entry], batch.ID, Numbers(batch.Entries)),
+		fmt.Sprintf("**Merge queue:** landed on %s as %s in batch %d (with %s).",
+			base, commitURL(repository, batch.EntryCommits[entry]), batch.ID, Numbers(batch.Entries)),
 		"",
 		fmt.Sprintf("Closing this pull request: its change is on %s as its own commit.", base),
 	}, "\n")
@@ -97,23 +97,36 @@ func LandedComment(batch *Batch, entry PullRequestNumber, repository string, bas
 func MergedComment(batch *Batch, entry PullRequestNumber, repository string, base BranchName) string {
 	return strings.Join([]string{
 		StatusCommentMarker,
-		fmt.Sprintf("**Merge queue:** merged into %s by https://github.com/%s/commit/%s in batch %d (with %s).",
-			base, repository, batch.EntryCommits[entry], batch.ID, Numbers(batch.Entries)),
+		fmt.Sprintf("**Merge queue:** merged into %s by %s in batch %d (with %s).",
+			base, commitURL(repository, batch.EntryCommits[entry]), batch.ID, Numbers(batch.Entries)),
 	}, "\n")
 }
+
+// statusDigestLength is how many hexadecimal digits of a text's SHA-256 a
+// digest keeps: 64 bits, plenty to tell one text from the one before it. The
+// state holds digests of this length, so another length would rewrite every
+// status comment and the dashboard once.
+const statusDigestLength = 16
 
 // StatusDigest is the digest the state keeps of a status comment's text.
 func StatusDigest(body string) string {
 	sum := sha256.Sum256([]byte(body))
-	return hex.EncodeToString(sum[:])[:16]
+	return hex.EncodeToString(sum[:])[:statusDigestLength]
 }
 
-// CommitStatusDescription fits a description in the 140 characters GitHub
-// keeps.
+// maxCommitStatusDescription is how many characters of a commit status's
+// description GitHub keeps.
+const maxCommitStatusDescription = 140
+
+// ellipsis ends a description that was cut short.
+const ellipsis = "..."
+
+// CommitStatusDescription fits a description in the characters GitHub keeps
+// (maxCommitStatusDescription).
 func CommitStatusDescription(text string) string {
 	runes := []rune(text)
-	if len(runes) <= 140 {
+	if len(runes) <= maxCommitStatusDescription {
 		return text
 	}
-	return string(runes[:137]) + "..."
+	return string(runes[:maxCommitStatusDescription-len(ellipsis)]) + ellipsis
 }

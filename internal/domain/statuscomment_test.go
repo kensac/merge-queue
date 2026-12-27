@@ -47,6 +47,22 @@ func TestStatusCommentsMatchTheirGoldenText(t *testing.T) {
 	}
 }
 
+// A merge landing's comment is v2's own (v1 only squashed), so its golden
+// text is not one the Python implementation wrote: it pins the text because
+// the state keeps its digest too.
+func TestTheMergedCommentMatchesItsGoldenText(t *testing.T) {
+	t.Parallel()
+	batch := &domain.Batch{ID: 4, Branch: "merge-queue/batch-4", Entries: []domain.PullRequestNumber{3, 9},
+		EntryCommits: map[domain.PullRequestNumber]domain.CommitSHA{9: domain.CommitSHA(strings.Repeat("d", 40))}}
+	want, err := os.ReadFile("testdata/merged.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := domain.MergedComment(batch, 9, "o/r", "main"); got != string(want) {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestACommitStatusDescriptionKeeps140Characters(t *testing.T) {
 	t.Parallel()
 	got := domain.CommitStatusDescription(strings.Repeat("é", 200))

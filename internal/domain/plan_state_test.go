@@ -64,20 +64,21 @@ func TestADepartureIsRememberedAsAnEvictionOrAWithdrawal(t *testing.T) {
 
 // The state outlives every reconcile, so each list it keeps is bounded: past
 // MaxHistory, MaxLanded and MaxFlakes the oldest go, exactly as many as
-// came in, and the newest stay.
+// came in, and the newest stay. All of them are recent, since an old exit or
+// flake is dropped before its list is full.
 func TestTheStateKeepsOnlyTheNewestExitsLandedHeadsAndFlakes(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	// Numbers no pull request of the fixture has.
 	const old = 1000
 	for i := range domain.MaxHistory {
-		f.state.History = append(f.state.History, domain.Exit{PullRequest: domain.PullRequestNumber(old + i), Kind: domain.ExitLanded})
+		f.state.History = append(f.state.History, domain.Exit{PullRequest: domain.PullRequestNumber(old + i), Kind: domain.ExitLanded, At: f.snapshot.Now})
 	}
 	for i := range domain.MaxLanded {
 		f.state.Landed = append(f.state.Landed, domain.LandedEntry{PullRequest: domain.PullRequestNumber(old + i), Head: "old"})
 	}
 	for i := range domain.MaxFlakes {
-		f.state.Flakes = append(f.state.Flakes, domain.Flake{Check: "old", Batch: domain.BatchID(old + i)})
+		f.state.Flakes = append(f.state.Flakes, domain.Flake{Check: "old", Batch: domain.BatchID(old + i), At: f.snapshot.Now})
 	}
 	f.queued(1)
 	// A retried batch that passed: one exit, one landed head and one flake.

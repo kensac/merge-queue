@@ -13,8 +13,10 @@ import (
 // DashboardMarker marks the dashboard issue's body.
 const DashboardMarker = "<!-- merge-queue-dashboard -->"
 
-// AnalyticsWindow is the history analytics sum up.
-const AnalyticsWindow = 7 * 24 * time.Hour
+// AnalyticsWindow is the history analytics sum up. The dashboard's "landed
+// this week" badge and "Flaky checks this week" section say it in words, so
+// they change with it.
+const AnalyticsWindow = 7 * day
 
 // ChartDays is how many days the dashboard's charts cover.
 const ChartDays = 14
@@ -22,6 +24,28 @@ const ChartDays = 14
 // dashboardRefresh is how often the dashboard is rewritten when only its
 // times moved (elapsed, waiting, an ETA); anything else rewrites it at once.
 const dashboardRefresh = 5 * time.Minute
+
+// etaSampleBatches is how many of the most recently landed batches a batch's
+// ETA is taken from: enough that their median ignores a slow one, few enough
+// that it follows a change in how long the checks take.
+const etaSampleBatches = 20
+
+// etaImminent is the time left under which an ETA reads "any minute": the
+// dashboard's times are to the minute.
+const etaImminent = time.Minute
+
+// recentExits is how many rows Recently landed and Evicted list at most, so
+// the issue stays short enough to read.
+const recentExits = 10
+
+// The badges' colours, as shields.io takes them: green for an open queue and
+// for what landed, blue for a frozen queue, and shields.io's own
+// "informational" for a plain figure.
+const (
+	badgeGreen = "2ea44f"
+	badgeBlue  = "1d76db"
+	badgePlain = "informational"
+)
 
 // The dashboard's boxes. Each carries a hidden marker naming what ticking it
 // does, and for some the pull request it does it to.
@@ -58,23 +82,39 @@ func boxMarker(action string, number PullRequestNumber) string {
 	return fmt.Sprintf("<!-- mq:action=%s pr=%d -->", action, number)
 }
 
+// boxLine is a line holding one of the dashboard's boxes, such as
+//
+//   - [x] Requeue #9 <!-- mq:action=requeue pr=9 -->
+//
+// open is the line up to the tick, tick the space or x in the box, and rest
+// the line after it, which holds the marker's action and pull request.
+var boxLine = regexp.MustCompile(
+	`(?m)^(?P<open>\s*[-*] \[)(?P<tick>[ xX])(?P<rest>\] .*<!-- mq:action=(?P<action>[a-z]+)(?: pr=(?P<pr>\d+))? -->.*)$`)
+
+// Where boxLine's groups are in a match.
 var (
-	boxLine = regexp.MustCompile(`(?m)^(\s*[-*] \[)([ xX])(\] .*<!-- mq:action=([a-z]+)(?: pr=(\d+))? -->.*)$`)
+	boxTick        = boxLine.SubexpIndex("tick")
+	boxAction      = boxLine.SubexpIndex("action")
+	boxPullRequest = boxLine.SubexpIndex("pr")
 )
+
+// unticked is a boxLine with its box empty.
+const unticked = "${open} ${rest}"
 
 // TickedBoxes are the boxes ticked in a dashboard's body, in order and once
 // each, and the markers of ticked boxes the queue does not know.
 func TickedBoxes(body string) (ticked []Box, unknown []string) {
 	for _, match := range boxLine.FindAllStringSubmatch(body, -1) {
-		if match[2] == " " {
+		if match[boxTick] == " " {
 			continue
 		}
-		action := match[4]
+		action := match[boxAction]
 		needsPullRequest, known := boxKinds[action]
-		// A number too large to be a pull request's makes the box unknown:
-		// it must not read as the largest number there is.
-		number, err := strconv.ParseInt(match[5], 10, pullRequestNumberBits)
-		tooLarge := match[5] != "" && err != nil
+		// No pull request in the marker leaves the number 0, which is none. A
+		// number too large to be a pull request's makes the box unknown: it
+		// must not read as the largest number there is.
+		number, err := strconv.ParseInt(match[boxPullRequest], 10, pullRequestNumberBits)
+		tooLarge := match[boxPullRequest] != "" && err != nil
 		if !known || tooLarge || needsPullRequest != (number > 0) {
 			unknown = append(unknown, strings.TrimSpace(match[0]))
 			continue
@@ -89,7 +129,7 @@ func TickedBoxes(body string) (ticked []Box, unknown []string) {
 
 // UntickBoxes is a dashboard's body with every box of the queue's unticked.
 func UntickBoxes(body string) string {
-	return boxLine.ReplaceAllString(body, "${1} ${3}")
+	return boxLine.ReplaceAllString(body, unticked)
 }
 
 // dashboardRender is how much of what moves with the clock a render of the
@@ -141,7 +181,7 @@ func (d *dashboard) link(number PullRequestNumber) string {
 	if d.r.snapshot.Repository == "" {
 		return number.String()
 	}
-	return fmt.Sprintf("[%s](https://github.com/%s/pull/%d)", number, d.r.snapshot.Repository, int(number))
+	return fmt.Sprintf("[%s](%s)", number, pullRequestURL(d.r.snapshot.Repository, number))
 }
 
 // since is how long ago at was, to the minute; "" when the render leaves out
@@ -160,11 +200,14 @@ func (d *dashboard) withinWindow(at string) bool {
 	return err == nil && d.now.Sub(when) <= d.analytics.Window
 }
 
+// badgeEscaper doubles what shields.io reads as a separator or a space in a
+// badge's text.
+var badgeEscaper = strings.NewReplacer("-", "--", "_", "__")
+
 // badge is a static shields.io badge: label, message, colour.
 func badge(label, message, colour string) string {
 	escape := func(s string) string {
-		s = strings.NewReplacer("-", "--", "_", "__").Replace(s)
-		return strings.ReplaceAll(url.PathEscape(s), "%2F", "/")
+		return strings.ReplaceAll(url.PathEscape(badgeEscaper.Replace(s)), "%2F", "/")
 	}
 	return fmt.Sprintf("![%s: %s](https://img.shields.io/badge/%s-%s-%s)", label, message, escape(label), escape(message), colour)
 }
@@ -179,9 +222,9 @@ func (d *dashboard) header() {
 	d.line("<sub>%s. The queue keeps this issue up to date: tick a box below to act on it.</sub>", updated)
 	d.line("")
 	analytics := d.analytics
-	state, colour := "open", "2ea44f"
+	state, colour := "open", badgeGreen
 	if len(r.snapshot.Freezes) > 0 {
-		state, colour = "frozen", "1d76db"
+		state, colour = "frozen", badgeBlue
 	}
 	waiting := 0
 	for _, number := range r.state.QueuedEntries() {
@@ -194,10 +237,10 @@ func (d *dashboard) header() {
 		median = humanDuration(analytics.MedianWait)
 	}
 	d.line("%s %s %s %s %s", badge("queue", state, colour),
-		badge("waiting", strconv.Itoa(waiting), "informational"),
-		badge("testing", fmt.Sprintf("%d %s", len(r.state.Batches), plural(len(r.state.Batches), "batch", "batches")), "informational"),
-		badge("landed this week", strconv.Itoa(analytics.Landed), "2ea44f"),
-		badge("median wait", median, "informational"))
+		badge("waiting", strconv.Itoa(waiting), badgePlain),
+		badge("testing", fmt.Sprintf("%d %s", len(r.state.Batches), plural(len(r.state.Batches), "batch", "batches")), badgePlain),
+		badge("landed this week", strconv.Itoa(analytics.Landed), badgeGreen),
+		badge("median wait", median, badgePlain))
 	if len(r.snapshot.Freezes) > 0 {
 		d.line("")
 		d.line("> [!WARNING]")
@@ -249,28 +292,17 @@ func checkEmoji(state CheckState) string {
 func batchDurations(state *State) []time.Duration {
 	seen := map[BatchID]bool{}
 	var durations []time.Duration
-	for i := len(state.History) - 1; i >= 0 && len(durations) < 20; i-- {
+	for i := len(state.History) - 1; i >= 0 && len(durations) < etaSampleBatches; i-- {
 		exit := state.History[i]
 		if exit.Kind != ExitLanded || exit.TestedSince == "" || seen[exit.Batch] {
 			continue
 		}
 		seen[exit.Batch] = true
-		formed, errFormed := time.Parse(time.RFC3339, exit.TestedSince)
-		landed, errLanded := time.Parse(time.RFC3339, exit.At)
-		if errFormed == nil && errLanded == nil && landed.After(formed) {
-			durations = append(durations, landed.Sub(formed))
+		if took, ok := exit.tested(); ok && took > 0 {
+			durations = append(durations, took)
 		}
 	}
 	return durations
-}
-
-func median(durations []time.Duration) time.Duration {
-	if len(durations) == 0 {
-		return 0
-	}
-	sorted := slices.Clone(durations)
-	slices.Sort(sorted)
-	return sorted[len(sorted)/2]
 }
 
 func (d *dashboard) batches() {
@@ -288,13 +320,16 @@ func (d *dashboard) batches() {
 	for _, batch := range r.state.Batches {
 		name := fmt.Sprintf("**%d**", batch.ID)
 		if number := r.snapshot.BatchPullRequests[batch.Branch]; number != 0 && r.snapshot.Repository != "" {
-			name = fmt.Sprintf("[**%d**](https://github.com/%s/pull/%d)", batch.ID, r.snapshot.Repository, int(number))
+			name = fmt.Sprintf("[**%d**](%s)", batch.ID, pullRequestURL(r.snapshot.Repository, number))
 		}
 		entries := make([]string, len(batch.Entries))
 		for i, number := range batch.Entries {
 			entries[i] = d.link(number)
 		}
 		members := strings.Join(entries, ", ")
+		// A batch is formed with at least one entry and never loses one (an
+		// entry that departs abandons it), so it has a first; a batch's
+		// entries are all of one lane.
 		if lane := r.laneOfPullRequest(batch.Entries[0]); lane != "" {
 			members += fmt.Sprintf("<br><sub>lane %s</sub>", string(lane))
 		}
@@ -322,7 +357,7 @@ func (d *dashboard) checks(batch *Batch) string {
 		if state == CheckPassed {
 			passed++
 		}
-		label := fmt.Sprintf("%s %s", checkEmoji(state), requirement.Name)
+		label := fmt.Sprintf("%s %s", checkEmoji(state), escapeLinkLabel(string(requirement.Name)))
 		if reported && check.Link != "" {
 			label = fmt.Sprintf("[%s](%s)", label, check.Link)
 		}
@@ -341,30 +376,50 @@ func (d *dashboard) eta(batch *Batch, typical time.Duration) string {
 		return "-"
 	}
 	left := typical - d.now.Sub(formed)
-	if left <= time.Minute {
+	if left <= etaImminent {
 		return "any minute"
 	}
 	return "~" + humanDuration(left)
 }
 
+// waitingRow is an entry waiting for a batch: its place in the serving
+// order, and the pull request it is stacked on, if any.
+type waitingRow struct {
+	position  int
+	number    PullRequestNumber
+	stackedOn PullRequestNumber
+}
+
+// waitingRows are the entries of the serving order that no batch holds.
+func (d *dashboard) waitingRows(order []PullRequestNumber) (rows []waitingRow, stacked bool) {
+	r := d.r
+	batched := map[PullRequestNumber]bool{}
+	for _, batch := range r.state.Batches {
+		for _, number := range batch.Entries {
+			batched[number] = true
+		}
+	}
+	for i, number := range order {
+		if batched[number] {
+			continue
+		}
+		row := waitingRow{position: i + 1, number: number, stackedOn: r.stackedOn(r.snapshot.PullRequests[number])}
+		stacked = stacked || row.stackedOn != 0
+		rows = append(rows, row)
+	}
+	return rows, stacked
+}
+
 func (d *dashboard) queue() {
 	r := d.r
 	order := servingOrder(r.state, r.ordering)
-	var waiting []PullRequestNumber
-	for _, number := range order {
-		if r.state.BatchHolding(number) == nil {
-			waiting = append(waiting, number)
-		}
-	}
+	rows, stacked := d.waitingRows(order)
 	d.line("### Queue")
 	d.line("")
-	if len(waiting) == 0 {
+	if len(rows) == 0 {
 		d.line("Nothing waits for a batch.")
 	} else {
 		lanes := r.settings.lanesOn()
-		stacked := slices.ContainsFunc(waiting, func(number PullRequestNumber) bool {
-			return r.stackedOn(r.snapshot.PullRequests[number]) != 0
-		})
 		header, rule := "| # | Pull request |", "|--:|---|"
 		if lanes {
 			header, rule = header+" Lane |", rule+"---|"
@@ -375,18 +430,18 @@ func (d *dashboard) queue() {
 		}
 		d.line("%s Waiting |", header)
 		d.line("%s--:|", rule)
-		for _, number := range waiting {
-			entry := r.state.Entries[number]
-			pullRequest := r.snapshot.PullRequests[number]
-			row := fmt.Sprintf("| %d | %s |", slices.Index(order, number)+1, d.describe(number, pullRequest))
+		for _, waiting := range rows {
+			entry := r.state.Entries[waiting.number]
+			pullRequest := r.snapshot.PullRequests[waiting.number]
+			row := fmt.Sprintf("| %d | %s |", waiting.position, d.describe(waiting.number, pullRequest))
 			if lanes {
-				row += fmt.Sprintf(" %s |", string(r.laneOfPullRequest(number)))
+				row += fmt.Sprintf(" %s |", string(r.laneOfPullRequest(waiting.number)))
 			}
 			row += fmt.Sprintf(" %s |", d.priority(entry))
 			if stacked {
 				parent := ""
-				if on := r.stackedOn(pullRequest); on != 0 {
-					parent = d.link(on)
+				if waiting.stackedOn != 0 {
+					parent = d.link(waiting.stackedOn)
 				}
 				row += fmt.Sprintf(" %s |", parent)
 			}
@@ -427,20 +482,35 @@ func (d *dashboard) describe(number PullRequestNumber, pullRequest *PullRequest)
 	return d.titled(number, pullRequest.Title, pullRequest.Author)
 }
 
+// titled is a pull request's link, title and author. The author is a bare
+// login, not a mention: GitHub notifies and subscribes whoever an issue's
+// body mentions, and the dashboard is rewritten all day.
 func (d *dashboard) titled(number PullRequestNumber, title, author string) string {
 	text := d.link(number)
 	if title != "" {
 		text += " " + escapeCell(title)
 	}
 	if author != "" {
-		text += fmt.Sprintf("<br><sub>@%s</sub>", author)
+		text += fmt.Sprintf("<br><sub>%s</sub>", escapeCell(author))
 	}
 	return text
 }
 
+var (
+	cellEscaper      = strings.NewReplacer("|", `\|`, "<", "&lt;", ">", "&gt;", "\n", " ")
+	linkLabelEscaper = strings.NewReplacer("[", `\[`, "]", `\]`)
+)
+
 // escapeCell keeps text from breaking a table row or rendering as markup.
+// Titles, logins and check names are whatever their authors typed.
 func escapeCell(text string) string {
-	return strings.NewReplacer("|", "\\|", "<", "&lt;", ">", "&gt;", "\n", " ").Replace(text)
+	return cellEscaper.Replace(text)
+}
+
+// escapeLinkLabel is escapeCell for text that may also be a link's label,
+// which a square bracket would end early.
+func escapeLinkLabel(text string) string {
+	return linkLabelEscaper.Replace(escapeCell(text))
 }
 
 // priority names an entry's priority: hotfix, a level's name, or its number.
@@ -461,7 +531,7 @@ func (d *dashboard) priority(entry *Entry) string {
 
 func (d *dashboard) landed() {
 	var landed []Exit
-	for i := len(d.r.state.History) - 1; i >= 0 && len(landed) < 10; i-- {
+	for i := len(d.r.state.History) - 1; i >= 0 && len(landed) < recentExits; i-- {
 		if exit := d.r.state.History[i]; exit.Kind == ExitLanded && d.withinWindow(exit.At) {
 			landed = append(landed, exit)
 		}
@@ -475,10 +545,8 @@ func (d *dashboard) landed() {
 	d.line("|---|--:|--:|--:|")
 	for _, exit := range landed {
 		inQueue := ""
-		queued, errQueued := time.Parse(time.RFC3339, exit.QueuedAt)
-		at, errAt := time.Parse(time.RFC3339, exit.At)
-		if errQueued == nil && errAt == nil {
-			inQueue = humanDuration(at.Sub(queued))
+		if wait, ok := exit.wait(); ok {
+			inQueue = humanDuration(wait)
 		}
 		ago := d.since(exit.At)
 		if ago != "" {
@@ -497,7 +565,7 @@ func (d *dashboard) landed() {
 func (d *dashboard) evicted() {
 	var evicted []Exit
 	seen := map[PullRequestNumber]bool{}
-	for i := len(d.r.state.History) - 1; i >= 0 && len(evicted) < 10; i-- {
+	for i := len(d.r.state.History) - 1; i >= 0 && len(evicted) < recentExits; i-- {
 		exit := d.r.state.History[i]
 		newest := !seen[exit.PullRequest]
 		seen[exit.PullRequest] = true
@@ -536,7 +604,7 @@ func (d *dashboard) flakes() {
 	d.line("| Check | Flakes | Last on batch |")
 	d.line("|---|--:|--:|")
 	for _, check := range sortedKeys(byCheck) {
-		d.line("| %s | %d | %d |", check, byCheck[check].Count, byCheck[check].Last)
+		d.line("| %s | %d | %d |", escapeCell(string(check)), byCheck[check].Count, byCheck[check].Last)
 	}
 	d.line("")
 	d.line("</details>")
@@ -560,69 +628,79 @@ func (d *dashboard) windowSummary() {
 	d.line("")
 }
 
-// charts are the last ChartDays days' landings and median waits, as
-// GitHub renders mermaid.
-func (d *dashboard) charts() {
-	day := func(at string) (int, bool) {
-		when, err := time.Parse(time.RFC3339, at)
-		if err != nil {
-			return 0, false
-		}
-		today := d.now.UTC().Truncate(24 * time.Hour)
-		index := ChartDays - 1 - int(today.Sub(when.UTC().Truncate(24*time.Hour))/(24*time.Hour))
-		return index, index >= 0 && index < ChartDays
+// chartDay is one UTC day of the charts: the landings on it, and how long
+// each of them waited.
+type chartDay struct {
+	date     time.Time
+	landings int
+	waits    []time.Duration
+}
+
+// dailyLandings are the last ChartDays UTC days up to now's, oldest first,
+// with what landed on each, and whether anything landed on any.
+func dailyLandings(history []Exit, now time.Time) (days []chartDay, landed bool) {
+	today := now.UTC().Truncate(day)
+	days = make([]chartDay, ChartDays)
+	for i := range days {
+		days[i].date = today.AddDate(0, 0, i-(ChartDays-1))
 	}
-	landings := make([]int, ChartDays)
-	waits := make([][]time.Duration, ChartDays)
-	landed := false
-	for _, exit := range d.r.state.History {
-		index, inside := day(exit.At)
-		if exit.Kind != ExitLanded || !inside {
+	for _, exit := range history {
+		at, err := time.Parse(time.RFC3339, exit.At)
+		if exit.Kind != ExitLanded || err != nil {
+			continue
+		}
+		index := ChartDays - 1 - int(today.Sub(at.UTC().Truncate(day))/day)
+		if index < 0 || index >= ChartDays {
 			continue
 		}
 		landed = true
-		landings[index]++
-		queued, errQueued := time.Parse(time.RFC3339, exit.QueuedAt)
-		at, errAt := time.Parse(time.RFC3339, exit.At)
-		if errQueued == nil && errAt == nil {
-			waits[index] = append(waits[index], at.Sub(queued))
+		days[index].landings++
+		if wait, ok := exit.wait(); ok {
+			days[index].waits = append(days[index].waits, wait)
 		}
 	}
+	return days, landed
+}
+
+// charts are the last ChartDays days' landings and median waits, as
+// GitHub renders mermaid. A day on which nothing landed plots a wait of 0:
+// mermaid's xychart cannot leave a point out, so 0 stands for none.
+func (d *dashboard) charts() {
+	days, landed := dailyLandings(d.r.state.History, d.now)
 	if !landed {
 		return
 	}
-	labels := make([]string, ChartDays)
-	counts := make([]string, ChartDays)
-	minutes := make([]string, ChartDays)
-	most, longest := 1, 1
-	for i := range ChartDays {
-		date := d.now.UTC().Truncate(24*time.Hour).AddDate(0, 0, i-ChartDays+1)
-		labels[i] = `"` + date.Format("01-02") + `"`
-		counts[i] = strconv.Itoa(landings[i])
-		most = max(most, landings[i])
-		wait := int(median(waits[i]) / time.Minute)
-		minutes[i] = strconv.Itoa(wait)
-		longest = max(longest, wait)
+	labels := make([]string, len(days))
+	landings := make([]int, len(days))
+	minutes := make([]int, len(days))
+	for i, each := range days {
+		labels[i] = strconv.Quote(each.date.Format("01-02"))
+		landings[i] = each.landings
+		minutes[i] = int(median(each.waits) / time.Minute)
 	}
 	d.line("<details><summary><b>The last %d days</b></summary>", ChartDays)
 	d.line("")
-	d.line("```mermaid")
-	d.line("xychart-beta")
-	d.line(`    title "Pull requests landed per day"`)
-	d.line("    x-axis [%s]", strings.Join(labels, ", "))
-	d.line(`    y-axis "Landed" 0 --> %d`, most)
-	d.line("    bar [%s]", strings.Join(counts, ", "))
-	d.line("```")
-	d.line("")
-	d.line("```mermaid")
-	d.line("xychart-beta")
-	d.line(`    title "Median wait per day (minutes)"`)
-	d.line("    x-axis [%s]", strings.Join(labels, ", "))
-	d.line(`    y-axis "Minutes" 0 --> %d`, longest)
-	d.line("    line [%s]", strings.Join(minutes, ", "))
-	d.line("```")
-	d.line("")
+	d.chart("Pull requests landed per day", "Landed", "bar", labels, landings)
+	d.chart("Median wait per day (minutes)", "Minutes", "line", labels, minutes)
 	d.line("</details>")
+	d.line("")
+}
+
+// chart is one mermaid xychart of a value per label, drawn with mark (bar or
+// line). Its y-axis ends at the largest value, and at 1 when all are 0, so
+// the axis always spans something.
+func (d *dashboard) chart(title, axis, mark string, labels []string, values []int) {
+	plotted := make([]string, len(values))
+	for i, value := range values {
+		plotted[i] = strconv.Itoa(value)
+	}
+	d.line("```mermaid")
+	d.line("xychart-beta")
+	d.line("    title %q", title)
+	d.line("    x-axis [%s]", strings.Join(labels, ", "))
+	d.line("    y-axis %q 0 --> %d", axis, max(1, slices.Max(values)))
+	d.line("    %s [%s]", mark, strings.Join(plotted, ", "))
+	d.line("```")
 	d.line("")
 }
 
