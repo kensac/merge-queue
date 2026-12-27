@@ -4,19 +4,157 @@
 [![Release](https://img.shields.io/github/v/release/kensac/merge-queue?sort=semver)](https://github.com/kensac/merge-queue/releases)
 [![Licence: MIT](https://img.shields.io/github/license/kensac/merge-queue)](LICENSE)
 
-A merge queue for GitHub repositories that cannot use GitHub's own.
+A merge queue for GitHub repositories that cannot use GitHub's own. It runs
+as a GitHub Action in your repository: no app to install, no server to run.
 
-GitHub's merge queue needs a repository owned by an organisation. On a
-repository owned by a user account whose branch protection requires every pull
-request to be up to date before it merges, each merge sends every other open
-pull request back to rebase and rerun CI, and with many open at once nothing
-merges. This queue replaces that loop: label a pull request, and the queue tests
-it together with the others on top of the base branch and lands them all at
-once, by fast-forward, with branch protection still deciding.
+Label a pull request `ready-to-merge`. The queue tests it together with the
+other labelled pull requests on top of the base branch, and when the required
+checks pass it lands them all at once, by fast-forward, with branch
+protection still deciding. A batch that fails is bisected until the pull
+request that broke it is found and removed, with the failing check linked.
 
-It runs as a GitHub Action in the repository it merges for: a single static
-binary, downloaded for the runner and checked before it runs, so a run starts
-in seconds with nothing to install.
+**It is for you if**
+
+- your repository is owned by a user account, or is private without GitHub
+  Enterprise Cloud, so GitHub's merge queue is not offered;
+- branch protection requires pull requests to be up to date before merging,
+  so every merge sends the other open pull requests back to rebase and rerun
+  CI;
+- you want the base branch to hold only commits that passed CI exactly as
+  they landed.
+
+If your repository can use GitHub's merge queue, use that: see
+[the comparison](#compared-with-the-alternatives).
+
+[Quickstart](#quickstart) ·
+[Using the queue](#using-the-queue) ·
+[How it works](#how-it-works) ·
+[What else it does](#what-else-it-does) ·
+[Compared with the alternatives](#compared-with-the-alternatives) ·
+[Troubleshooting](#troubleshooting) ·
+[The action](#the-action) ·
+[Help and contributing](#help-and-contributing)
+
+## Quickstart
+
+[docs/getting-started.md](docs/getting-started.md) walks through these steps
+in detail, with the repository settings to change and what the queue says at
+each stage.
+
+You need a CI workflow that runs on `pull_request`, and a base branch whose
+protection (or ruleset) requires that workflow's checks. No protection? See
+[Without branch protection](#without-branch-protection). Run the commands
+from the root of your repository, with [`gh`](https://cli.github.com) signed
+in.
+
+**1. Add the configuration**, `.github/merge-queue.toml`. One key is
+required: the files, under `.github/workflows`, of the workflows that report
+your required checks.
+
+```toml
+[checks]
+workflows = ["ci.yml"]
+```
+
+Every other key has a default: the base is `main` and the label is
+`ready-to-merge`. If your default branch has another name, add a `[queue]`
+table with `base = "<name>"` under it.
+
+**2. Add the workflow**, `.github/workflows/merge-queue.yml`. This copies
+the example at the latest release and pins the action to that release's
+commit:
+
+```sh
+tag=$(gh release view --repo kensac/merge-queue --json tagName --jq .tagName)
+sha=$(gh api "repos/kensac/merge-queue/commits/$tag" --jq .sha)
+mkdir -p .github/workflows
+curl -fsSL "https://raw.githubusercontent.com/kensac/merge-queue/$tag/examples/merge-queue.yml" |
+  sed "s|merge-queue@<commit> # .*|merge-queue@$sha # $tag|" > .github/workflows/merge-queue.yml
+```
+
+Open it and replace `CI`, in the `workflow_run` trigger and in the
+`reconcile` job's `if:`, with the `name:` of your CI workflow. If yours is
+already named `CI`, there is nothing to edit.
+
+**3. Add a token that opens batch pull requests.** A pull request the
+workflow's own token opens starts no CI, so the queue opens each batch's
+pull request with a token of yours. Create a
+[fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+for this repository only, with **Pull requests: Read and write** and nothing
+else, and store it:
+
+```sh
+gh secret set MERGE_QUEUE_TOKEN
+```
+
+It cannot push: every push and every landing is made with the workflow
+token, which cannot bypass branch protection.
+
+**4. Commit both files to the default branch and start the queue once:**
+
+```sh
+gh workflow run merge-queue.yml
+```
+
+This first run checks that the configuration and the workflow agree, and
+creates the labels. A pull request that adds or changes a workflow cannot go
+through the queue, so merge this one yourself.
+
+**5. Queue a pull request:** add the `ready-to-merge` label, or comment
+`/queue`. You will then see, in order:
+
+1. A status comment on the pull request, which the queue keeps up to date.
+   It starts as `Queued, position 1 of 1`, and says that the pull request
+   joins a batch once its own required checks pass.
+2. A pull request named `Merge queue batch 1`, from the branch
+   `merge-queue/batch-1`, holding one squashed commit per queued pull
+   request. Your CI runs on it, and the status comment names the batch and
+   links to its CI.
+3. When the required checks pass, `main` fast-forwards to that commit. The
+   status comment says `landed on main as <commit>`, the pull request is
+   closed with a link to its commit, and its branch is deleted.
+
+On a public repository, GitHub may block the `pull_request_target` trigger:
+if labelling does nothing until the next scheduled run, see
+[Troubleshooting](#troubleshooting). On a private repository, read
+[what the queue costs in Actions minutes](docs/actions.md#what-it-costs-in-actions-minutes)
+before you leave the five-minute schedule on.
+
+To see what the queue would do without it writing anything, run a preview
+from a checkout of your repository (it needs Go, and `gh` signed in):
+
+```sh
+go run github.com/kensac/merge-queue/v2/cmd/merge-queue@latest run --dry-run --assume-labelled 12,15
+```
+
+`--assume-labelled` plans as if those pull requests, here 12 and 15, carried
+the label; leave it out to preview the queue as it is.
+
+## Using the queue
+
+Intent lives in labels. Comment commands only change labels, so either works,
+and the labels on a pull request always say what was asked for.
+
+| to | label | or comment |
+|---|---|---|
+| queue a pull request | add `ready-to-merge` | `/queue` |
+| queue it at the front | add `ready-to-merge:hotfix` | `/queue hotfix` |
+| take it out | remove the label | `/queue dequeue` |
+| set its priority (with `[priority] levels`) | add `priority:<level>` | `/queue priority <level>`, or `none` to clear it |
+| rewrite its status comment, or hear that it is not queued | | `/queue status` |
+| stop landing, while testing goes on | add `merge-queue:freeze` to any open issue | `/queue freeze` on that issue |
+| start landing again | remove it, or close the issue | `/queue unfreeze` there |
+
+A command is the first thing in its comment. The queue obeys one only from
+the repository's owner, and from members and collaborators who may label a
+pull request (`[queue] command_associations`), and reacts to the comment with
+a thumbs-up once it has applied it. Every label name is a configuration key.
+
+Pushing to a queued pull request takes it out of the queue: what was
+labelled is no longer what would land. Label it again to queue the new
+commits.
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -29,81 +167,140 @@ flowchart LR
     queued -->|label removed, closed, pushed to| withdrawn([withdrawn])
 ```
 
-## How it works
-
-- **Intent lives in labels.** The queue label enqueues a pull request, the
-  hotfix label enqueues it at the front, and removing the label dequeues it.
-  Comment commands (`/queue`, `/queue hotfix`, `/queue priority <level>`,
-  `/queue dequeue`, `/queue freeze`) only change labels, in a job of their
-  own outside the queue's concurrency group, so a cancelled pending run never
-  loses one; `/queue status` rewrites the status comment, or says that the
-  pull request is not queued. A command is the first thing in its comment: the
-  workflow starts no job for a comment that does not begin with `/queue`.
-- **A batch is a branch** built from the base with one squashed commit per pull
-  request (its title and number as the subject, its body as the message), with
-  a pull request into the base named "Merge queue batch N" whose CI judges it.
-  When the required checks pass, the queue fast-forwards the base to that exact
-  commit with the workflow token, which cannot bypass protection.
+- **A batch is a branch** built from the base with one squashed commit per
+  pull request (its title and number as the subject, its body as the
+  message), and a pull request into the base named "Merge queue batch N"
+  whose CI judges it. When the required checks pass, the queue fast-forwards
+  the base to that exact commit with the workflow token, which cannot bypass
+  protection.
 - **A failed batch is bisected.** Its pull requests are retested in halves
   until the one that fails on its own is removed, with the failing check
-  linked.
-- **Progress lives in a state file** on its own branch, written with
-  compare-and-swap. Everything else is read back from GitHub on every run, so
-  a crashed run loses nothing.
+  linked. The others land.
 - **A landed pull request is closed**, not merged, with a link to its commit
-  on the base, and its branch is deleted. With `[queue] landing = "merge"` a
-  batch holds a merge commit per pull request instead, and GitHub shows each
+  on the base, and its branch is deleted. With `[queue] landing = "merge"`
+  each pull request lands under a merge commit instead, and GitHub shows it
   as merged.
-- **The queue keeps a status comment** on each pull request it holds:
-  position, batch, CI link, or why it was removed and what to do about it.
-- A pull request that changes `.github/workflows` cannot be pushed with the
-  workflow token, so the queue removes it and says so: merge it directly.
+- **Every run reconciles everything.** Events only decide when a run
+  happens, so a missed event costs latency, never correctness. Progress
+  lives in a state file on its own branch, written with compare-and-swap;
+  everything else is read back from GitHub, so a crashed run loses nothing.
+- **The queue never runs a pull request's code.** It merges commits with git
+  and pushes the result; your CI tests it.
+- **Every departure has a reason**, written in the pull request's status
+  comment with what to do about it. While the pull request is queued, the
+  comment has its position, its batch and the CI link.
 
 [docs/design.md](docs/design.md) has the design in full: its vocabulary, the
 invariants and how each is tested.
 
-### What else it does
+## What else it does
 
-Each is off until configured; [docs/configuration.md](docs/configuration.md)
-has every key.
+Each is off until configured, except those that need nothing.
+[docs/configuration.md](docs/configuration.md) lists every key with its
+default, and
+[`examples/merge-queue.toml`](examples/merge-queue.toml) is a commented
+configuration to copy from.
 
-- **Batching:** wait for more entries, size batches adaptively, and test
-  risky pull requests (by label or path) alone.
-- **No waiting on a pull request's own CI:** `[batching] own_checks =
-  "supersede"` batches a pull request as soon as it is labelled and cancels
-  its own CI runs, so labelling right after a push costs one CI run, not
-  two in a row.
-- **Priorities:** named levels, each a label (`priority:high`), set with
-  `/queue priority high`; a hotfix goes first.
-- **Stacks:** a pull request targeting another's head branch queues behind
-  it, batches after it and is retargeted at the base once it lands.
-- **Lanes:** path globs, or a command for monorepo tools, keep unrelated
-  pull requests out of each other's batches.
-- **Flaky checks:** rerun a failed batch's checks before bisecting it, and
-  record the ones that pass as flakes.
-- **Optimistic landing:** a later batch that passed lands the ones before it.
-- **Two check stages:** expensive checks run only on batches whose cheap
-  ones passed.
-- **Freezes:** `/queue freeze` on any issue stops landing (testing goes on)
-  until `/queue unfreeze` there or the issue is closed.
-- **Analytics:** every job summary sums up the last week.
-- **Dashboard:** with `[dashboard] issue = true`, one issue shows the queue
-  at a glance: badges for its state, the batches testing with each check
-  and an ETA, the queue, what landed, what was evicted, flaky checks and two
-  weeks of charts. Its boxes act: reconcile now, freeze or unfreeze, and
-  remove, hotfix or requeue a pull request. Ticking one is an edit of the
-  issue, so the workflow needs `issues: types: [edited]` and its command job
-  must accept the event (see examples/merge-queue.yml); `check-setup` says
-  so when it is missing. Only people who can write to the repository are
-  obeyed, and every box is unticked once acted on. Where an Actions policy
-  limits the queue's workflow's events, a workflow of its own can run the
-  action with `mode: command` on `issues` and `reconcile-workflow:` set to
-  the queue's workflow file.
-- **Notifications:** Slack, Discord, ntfy, or a webhook taking signed JSON.
-- **No branch protection:** list the required checks yourself (see
-  [Without branch protection](#without-branch-protection)).
+| feature | what it does | configure |
+|---|---|---|
+| Batching | Wait for more pull requests to share one CI run, shrink batches after a failure, and test risky pull requests (by label or path) alone. | [`[batching]`](docs/configuration.md#batching) `wait`, `adaptive`, `isolate_label`, `isolate_paths` |
+| No waiting on a pull request's own CI | Batch a pull request as soon as it is labelled; `supersede` also cancels its own CI runs, so labelling right after a push costs one CI run, not two in a row. | [`[batching]`](docs/configuration.md#batching) `own_checks` |
+| Priorities | Named levels, each a label; a hotfix goes ahead of all of them. | [`[priority]`](docs/configuration.md#priority) `levels` |
+| Stacks | A pull request targeting another's head branch queues behind it, batches after it and is retargeted at the base once it lands. | nothing |
+| Lanes | Path globs, or a command for monorepo tools, keep unrelated pull requests out of each other's batches. | [`[lanes]`](docs/configuration.md#lanes) `paths` or `command` |
+| Flaky checks | Rerun a failed batch's checks before bisecting it, and record the ones that then pass as flakes. | [`[checks]`](docs/configuration.md#checks) `retries` |
+| Optimistic landing | A later batch that passed lands the batches before it. | [`[checks]`](docs/configuration.md#checks) `optimistic`, `pending_failure_depth` |
+| Two check stages | Expensive checks run only on batches whose cheap ones passed. | [`[checks]`](docs/configuration.md#checks) `second_stage_workflows`, `second_stage_checks` |
+| Workflows after a landing | Dispatch a build or a deploy on the base, since a fast-forward made with the workflow token starts none. | [`[checks]`](docs/configuration.md#checks) `after_land_dispatch` |
+| Admission rules | Refuse a pull request whose title or body, its commit message on the base, matches a pattern. | [`[admission]`](docs/configuration.md#admission) `reject_patterns` |
+| Freezes | `/queue freeze` on any issue stops landing, while testing goes on, until `/queue unfreeze` there or the issue is closed. | nothing |
+| Dashboard | One issue shows the queue at a glance, with boxes to tick that act on it. See [Dashboard](#dashboard). | [`[dashboard]`](docs/configuration.md#dashboard) `issue` |
+| Notifications | Tell Slack, Discord, ntfy or a webhook what landed and what was evicted. See [Notifications](#notifications). | [`[notify]`](docs/configuration.md#notify) |
+| Analytics | Every job summary sums up the last week: landings, evictions, waits and flakes. | nothing |
+| No branch protection | List the required checks yourself. See [Without branch protection](#without-branch-protection). | [`[checks]`](docs/configuration.md#checks) `required` |
 
-### Compared with GitHub's merge queue
+A number that bounds the queue (`wait`, `retries`, `max_batch_size` and the
+like) needs a `<key>_reason` beside it saying why that number, or the queue
+refuses to start: a limit cannot be picked and forgotten.
+
+### Without branch protection
+
+GitHub Free protects no branch of a private repository, by protection or by
+rulesets. The queue still works there: list the required checks yourself,
+named as GitHub shows them on a pull request (the job's `name`, or its id).
+
+```toml
+[checks]
+workflows = ["ci.yml"]
+required = ["test", "lint"]
+```
+
+A pull request is ready when its own head passed these, and a batch lands
+when its commit passed them. What changes is who enforces it:
+
+- Nothing on GitHub refuses a fast-forward to a commit that failed. The queue
+  checks the verdict itself before it lands, but only the queue does.
+- Anyone who can write can still push to the base or merge a pull request by
+  hand. The queue sees the base move, abandons the batches in flight and
+  builds them again, so the CI they ran is spent twice.
+- A check named here that no job reports leaves every batch waiting.
+
+With a second stage, list its checks here too: `second_stage_checks` must be
+among `required`.
+
+### Dashboard
+
+```toml
+[checks]
+workflows = ["ci.yml"]
+
+[dashboard]
+issue = true
+```
+
+The queue keeps one issue, labelled `merge-queue:dashboard`, up to date:
+badges for its state, the batches testing with each check and an ETA, the
+queue, what landed, what was evicted, flaky checks and two weeks of charts.
+Its boxes act: reconcile now, freeze or unfreeze, and remove, hotfix or
+requeue a pull request. Ticking one is an edit of the issue, so the workflow
+needs the `issues: types: [edited]` trigger and a command job that accepts
+it, as the example workflow has; the setup check says so when it is missing.
+Only people who can write to the repository are obeyed, and every box is
+unticked once acted on.
+
+### Notifications
+
+```toml
+[checks]
+workflows = ["ci.yml"]
+
+[notify]
+slack = "MERGE_QUEUE_SLACK_URL"
+```
+
+Each `[notify]` value names the environment variable holding the URL, never
+the URL: a webhook URL is its own credential. Keep it in a repository secret
+and set the variable on the action's step:
+
+```yaml
+- uses: kensac/merge-queue@<sha> # v2.2.0
+  env:
+    MERGE_QUEUE_SLACK_URL: ${{ secrets.MERGE_QUEUE_SLACK_URL }}
+```
+
+Each run sends at most one message to each destination, once its state is
+saved: what landed, what was evicted and why, flakes, and the queue freezing
+and unfreezing. `discord`, `ntfy` (with `ntfy_token`) and `webhook` work the
+same way. The webhook's body is
+`{"repository": "o/r", "items": [{"kind": "landed", "text": "..."}]}`, signed
+with `webhook_secret`'s secret in
+`X-Merge-Queue-Signature-256: sha256=<HMAC-SHA256 of the body, hex>`. A
+failed delivery is a warning in the run, never a failed run.
+
+## Compared with the alternatives
+
+**GitHub's merge queue.** If your repository can use it, prefer it: it needs
+no workflow of yours to run. This queue is for the repositories that cannot.
 
 | | this queue | GitHub's merge queue |
 |---|---|---|
@@ -113,168 +310,57 @@ has every key.
 | State | a JSON file on a branch of your repository | GitHub's |
 | Without branch protection | `[checks] required` | not available |
 
-If your repository can use GitHub's merge queue, prefer it: it needs no
-workflow of yours to run. This queue is for the repositories that cannot.
+**Hosted queues and merge bots** (Mergify, Aviator, Trunk, Graphite and
+others) are GitHub Apps run by a vendor. You install the app and grant it
+access; the queue's decisions and state are then in their service, which
+costs you no Actions minutes for the queue itself and no workflow to
+maintain. This queue is the opposite trade: nothing is installed and nothing
+leaves your repository. It is a workflow you can read, running with your
+workflow token under your branch protection, and what it costs is
+[Actions minutes](docs/actions.md#what-it-costs-in-actions-minutes). Choose a
+hosted queue if you would rather rely on a vendor than own a workflow.
 
-## Use it
-
-[docs/getting-started.md](docs/getting-started.md) walks through these steps
-from nothing to the first landed pull request, with the repository settings
-to change and what the queue says at each stage.
-[docs/troubleshooting.md](docs/troubleshooting.md) has the queue's messages
-by symptom, and what to do about each.
-
-1. Copy [`examples/merge-queue.toml`](examples/merge-queue.toml) to
-   `.github/merge-queue.toml` and name the workflows that produce your
-   required checks in `[checks] workflows`.
-2. Copy [`examples/merge-queue.yml`](examples/merge-queue.yml) to
-   `.github/workflows/merge-queue.yml`. Its `workflow_run` trigger names the
-   same workflows, and its `if:` filters events by the labels and batch prefix
-   in the configuration. It has two jobs: `command` applies /queue comments
-   with `mode: command`, and `reconcile` runs the queue in the `merge-queue`
-   concurrency group. Keep comments out of that group: GitHub keeps one
-   pending run per group and cancels the rest, and a comment's intent is only
-   in its event until it is a label.
-3. Optionally add a `MERGE_QUEUE_TOKEN` secret: a fine-grained token with pull
-   requests write and no contents access. It opens each batch's pull request,
-   because a pull request the workflow token opens starts no CI. Without it
-   the run log and the job summary say which batch branch "needs a batch
-   pull request", and someone opens it with the command they give:
-   `gh pr create --base main --head merge-queue/batch-N --fill`.
-
-4. Optionally tell people what the queue does: `[notify]` names, for Slack,
-   Discord, ntfy or a webhook taking signed JSON, the environment variable
-   holding its URL. A webhook URL is its own credential, so keep it in a
-   repository secret and set the variable on the action's step:
-
-   ```yaml
-   - uses: kensac/merge-queue@<sha> # v2.2.0
-     env:
-       MERGE_QUEUE_SLACK_URL: ${{ secrets.MERGE_QUEUE_SLACK_URL }}
-   ```
-
-   Each reconcile sends at most one message to each, once its state is
-   saved: what landed, what was evicted and why, flakes, and the queue
-   freezing and unfreezing. The webhook's body is
-   `{"repository": "o/r", "items": [{"kind": "landed", "text": "..."}]}`,
-   signed with `webhook_secret`'s secret in `X-Merge-Queue-Signature-256:
-   sha256=<HMAC-SHA256 of the body, hex>`. A failed delivery is a warning
-   in the run, never a failed reconcile.
-
-Before every reconcile the action checks that the configuration and the
-calling workflow agree (named workflows exist, workflows dispatched after a
-landing can be dispatched, the calling workflow filters by the configured
-labels, can be dispatched for the watch hand-over, and applies comment
-commands with `mode: command` if it receives comments), and fails the run if
-they do not. Run the same check in your CI so a pull request that breaks the
-wiring fails before it lands:
-
-```
-GITHUB_WORKFLOW_REF=owner/repo/.github/workflows/merge-queue.yml@ci \
-  go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.2.0 check-setup
-```
-
-Run it at the release your `uses:` line pins (`@vX.Y.Z`, or `@<sha>` of that
-commit), so it reads your configuration as the action does. The module path
-ends in `/v2`, as Go requires of a module at a v2 version. v2.0.0 cannot be
-installed with `go`; use v2.0.1 or later.
-
-Pin the action by commit, as for any action:
-`uses: kensac/merge-queue@<sha> # v2.2.0`.
-
-### How the action gets its binary
-
-Each release commits, before it is tagged, the SHA-256 of every release
-binary (`release/checksums.txt`) and a digest of the source they are built
-from (`release/source.sha256`). The binaries are reproducible: the same source
-and Go toolchain give the same bytes wherever they are built, and the release
-workflow refuses to publish binaries that differ from the committed checksums.
-
-When the action runs at a commit whose source matches that digest, it
-downloads the release binary for the runner's OS and architecture
-(Linux, macOS or Windows; x64 or ARM64) and runs it only if its SHA-256
-matches the checksum committed at that same commit, so nothing downloaded is
-trusted beyond the commit you pinned. At any other commit (a branch you are
-trying, or a commit after a release) it builds the binary from the checkout
-with Go instead, which takes about a minute longer.
-
-Each release also carries an SPDX SBOM per binary and a build provenance
-attestation: `gh attestation verify merge-queue_linux_amd64 --repo kensac/merge-queue`.
-
-### Inputs
-
-| input | default | |
-|---|---|---|
-| `mode` | `reconcile` | `reconcile` runs the queue, in a job in the queue's concurrency group; `command` applies the /queue command of an issue_comment event, or the boxes ticked on the dashboard issue in an issues event, in a job outside that group, then dispatches `reconcile-workflow` if that changed something |
-| `github-token` | `github.token` | pushes batches and fast-forwards the base |
-| `pull-request-token` | empty | opens batch pull requests only |
-| `config` | `.github/merge-queue.toml` | relative to the checkout |
-| `watch-minutes` | `0` | keep reconciling while a batch is in flight, up to this long, then hand over to a fresh run by dispatch |
-| `dry-run` | `false` | log every write instead of making it |
-| `reconcile-workflow` | empty | with `mode: command`, the workflow file to dispatch for a reconcile; empty is the calling workflow, which is right when one workflow both reconciles and applies commands |
-
-## Without branch protection
-
-GitHub Free protects no branch of a private repository, by protection or by
-rulesets. The queue still works there: list the required checks yourself.
-
-```toml
-[checks]
-workflows = ["ci.yml"]
-required = ["test", "lint"]
-```
-
-`required` replaces reading protection (`sources` and `fallback` then do not
-apply). A pull request is ready when its own head passed these, and a batch
-lands when its candidate passed them; the second stage's checks must be among
-them. What changes is who enforces it:
-
-- Nothing on GitHub refuses a fast-forward to a commit that failed. The queue
-  checks the verdict itself before it lands (invariant 1), but only the queue
-  does.
-- Anyone who can write can still push to the base or merge a pull request by
-  hand. The queue sees the base move, abandons the batches in flight and
-  builds them again, so the CI they ran is spent twice.
-- A check named here that no job reports leaves every batch waiting. Name
-  checks as GitHub shows them on a pull request (the job's `name`, or its id).
-
-## What it costs in Actions minutes
-
-Public repositories run standard GitHub-hosted runners free. A private one
-pays for minutes beyond the plan's included ones, and GitHub bills each job
-rounded up to a whole minute, so the queue's own runs count, not just its
-CI. With the example workflow:
-
-- **The schedule.** A reconcile every 5 minutes is 288 jobs a day, each
-  billed as at least a minute: about 8,600 minutes a month while idle, more
-  than GitHub Free includes. On a private repository schedule it hourly
-  (`0 * * * *`, about 720 minutes a month): the schedule is only the safety
-  net for events GitHub did not deliver, so this costs latency on a missed
-  event, never correctness.
-- **The watch.** With `watch-minutes: 50` one job keeps reconciling while a
-  batch is in flight, so busy hours cost their wall-clock time. Other
-  triggers meanwhile wait in the concurrency group or are cancelled before
-  they start, which costs nothing. The watch polls each batch's checks
-  every five seconds by ETag, which GitHub does not count against the rate
-  limit while nothing changed, so it lands within seconds of the last check.
-  `watch-minutes: 0` costs about a minute per event instead, and lands a
-  batch at the next event after its checks finish rather than at once.
-- **Batches.** Each batch runs every `[checks] workflows` workflow once, on
-  top of each pull request's own CI (cut short with `own_checks =
-  "supersede"` when the pull request is batched before it finishes): 1/b runs per pull request in batches of
-  b. A failed batch of n is bisected, up to about 2 log2(n) more runs to find
-  the culprit; batches built on it are abandoned and their runs lost, unless
-  `optimistic` or `pending_failure_depth` lets them stand. `retries` reruns
-  only the failed jobs. A second stage runs only on batches whose first
-  stage passed.
-- **Commands.** Each `/queue` comment is one short job.
+**Auto-merge with a bot that updates branches** takes pull requests one at
+a time: each is brought up to date with the base, runs CI alone and merges,
+so ten pull requests cost ten CI runs in a row. A queue tests them together,
+in one run when they pass.
 
 ## Troubleshooting
 
-**A labelled pull request does nothing until the next schedule; runs end in
-`startup_failure`.** GitHub blocks `pull_request_target` on public
-repositories unless an Actions policy allows it. Allow it for the queue's
-workflow only, under Settings, Actions, Policies, or with the API:
+[docs/troubleshooting.md](docs/troubleshooting.md) has every message by
+symptom; these are the ones met most.
+
+The queue says what is wrong in one of three places: the pull request's
+status comment (why it left the queue), the run's log and job summary (what
+the queue could not do), and the `Check the setup` step, which fails a run
+whose configuration and workflow disagree.
+
+| you see | what it means, and what to do |
+|---|---|
+| Labelling does nothing until the next scheduled run; runs end in `startup_failure` | GitHub blocked `pull_request_target`. See [below](#pull_request_target-is-blocked). |
+| `/queue` does nothing | The comment's author is not the owner, or a member or collaborator who may label pull requests (the run log says `ignoring /queue`), the command is not the first thing in the comment, or the workflow is not on the default branch yet: GitHub runs `issue_comment` workflows from there. |
+| Status: `Queued, position N of M; this PR's own checks are waiting on: ...` | By default a pull request joins a batch once its own required checks passed. A check that never reports is one no workflow runs on the pull request: make its name match the job's. `[batching] own_checks = "concurrent"` batches without waiting. |
+| Run summary: `Waiting: merge-queue/batch-N needs a batch pull request` | No `MERGE_QUEUE_TOKEN`, so nothing opened the batch's pull request and its CI never started. Add the token (Quickstart, step 3), or open it by hand: `gh pr create --base main --head merge-queue/batch-N --fill`. |
+| Run fails: `the pull-request-token was refused` | The token expired, was revoked, or cannot open pull requests here; the error says which. See [below](#rotate-the-pull-request-token). |
+| Run fails: `could not discover any check requirement` | The base branch has no required status checks the queue can read. Require your CI's checks in branch protection or a ruleset, or list them in `[checks] required`. |
+| Setup check: `.github/workflows/<name>` `... does not exist` | `[checks] workflows` (or `after_land_dispatch`, `second_stage_workflows`) names a file that is not in `.github/workflows`. Use the file's name, not the workflow's `name:`. |
+| Setup check: `... does not filter events by '<name>'` | You renamed a label or the batch branch prefix in the configuration and not in the workflow's `if:` conditions. Use the same names in both. |
+| Setup check: `... has no workflow_dispatch` | The queue's workflow, and every workflow the queue dispatches, needs a `workflow_dispatch` trigger. |
+| Run fails: `[...] <key> needs <key>_reason saying why` | A number that bounds the queue needs its reason beside it: add `<key>_reason = "..."`. |
+| Removed: `it changes .github/workflows, which the workflow token cannot push` | GitHub lets no workflow token push a workflow change. Merge that pull request yourself. |
+| Removed: `it does not apply cleanly` | It conflicts with the base, or with a pull request ahead of it. Rebase it and label it again. |
+| Removed: `a required check failed on the pull request's own head` | Its own CI failed before it was batched. Fix it, or rerun the check if it is flaky, and label it again. |
+| Removed: `its batch failed and it failed again when tested on its own` | Bisection found it: the linked check fails with this pull request alone on top of the base. Fix it and label it again; for flaky checks, see `[checks] retries`. |
+| Removed: `new commits were pushed after it was queued` | The queue lands what was labelled, not what came after. Label it again. |
+| Run warning: `landing batch N: ...` | Branch protection refused the fast-forward; GitHub's reason follows. The batch stays, and the next run tries again. |
+| A landed pull request shows as closed, not merged | That is squash landing: its change is on the base as one commit, linked from the status comment. `[queue] landing = "merge"` keeps its commits and shows it as merged. |
+| A workflow that runs on pushes to the base did not run after a landing | A push made with the workflow token starts no workflow. Give it a `workflow_dispatch` trigger and name it in `[checks] after_land_dispatch`. |
+
+### pull_request_target is blocked
+
+GitHub blocks `pull_request_target` on public repositories unless an Actions
+policy allows it. Allow it for the queue's workflow only, under Settings,
+Actions, Policies, or with the API:
 
 ```
 gh api -X POST repos/OWNER/REPO/actions/policies --input - <<'JSON'
@@ -290,75 +376,67 @@ JSON
 
 `allowed_events` is an allowlist: name every event the workflow uses. Leave
 out `issues` and the dashboard's boxes do nothing, unless a workflow of its
-own applies them (see the Dashboard in [What else it does](#what-else-it-does)).
-Without the policy the queue still works, from the schedule and CI
-completions, a few minutes later.
+own runs the action with `mode: command` on `issues` and
+`reconcile-workflow:` set to the queue's workflow file. Without the policy
+the queue still works, from the schedule and CI completions, a few minutes
+later.
 
-**A run fails with "the pull-request-token was refused".** The token that
-opens batch pull requests was revoked, has expired, or cannot open pull
-requests in this repository; the error says which. Batches built meanwhile
-wait, and get their pull requests on the first run after the token works.
-Without any token the run log says which batch needs a pull request opened
-by hand.
+### Rotate the pull request token
 
-To rotate the token: create a new fine-grained token for this repository
-only, with Pull requests: read and write and nothing else; store it in the
-secret the workflow passes as `pull-request-token` (`gh secret set
-MERGE_QUEUE_TOKEN`); dispatch the queue's workflow to check a run succeeds;
-then revoke the old token.
+Batches built while the token is refused wait, and get their pull requests
+on the first run after it works. Create a new fine-grained token for this
+repository only, with Pull requests: read and write and nothing else; store
+it in the secret the workflow passes as `pull-request-token`
+(`gh secret set MERGE_QUEUE_TOKEN`); dispatch the queue's workflow to check
+a run succeeds; then revoke the old token.
 
-## Preview a run
+### Check the setup in your CI
 
-From the root of a checkout of the repository the queue merges for, with `gh`
-signed in:
+Before every reconcile the action checks that the configuration and the
+calling workflow agree, and fails the run if they do not. Run the same check
+in your CI, so a pull request that breaks the wiring fails before it lands:
 
 ```
-go run github.com/kensac/merge-queue/v2/cmd/merge-queue@latest run --dry-run [--assume-labelled 12,15]
+GITHUB_WORKFLOW_REF=owner/repo/.github/workflows/merge-queue.yml@ci \
+  go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.2.0 check-setup
 ```
 
-## Try a change to the queue
+Run it at the release your `uses:` line pins (`@vX.Y.Z`, or `@<sha>` of that
+commit), so it reads your configuration as the action does. The module path
+ends in `/v2`, as Go requires of a module at a v2 version. v2.0.0 cannot be
+installed with `go`; use v2.0.1 or later.
 
-Push the change to a branch here, point a branch of the calling repository's
-workflow at it (`uses: kensac/merge-queue@<branch>`), and dispatch that
-workflow on that branch with `dry_run` set.
+## The action
 
-## It lands its own changes
+Pin the action by commit, as for any action:
+`uses: kensac/merge-queue@<sha> # v2.2.0`. The action downloads the release
+binary for the runner (Linux, macOS or Windows; x64 or ARM64) and runs it
+only if its SHA-256 matches the checksum committed at the commit you pinned,
+so a run starts in seconds and trusts nothing beyond that commit.
+[docs/actions.md](docs/actions.md) says how, what the example workflow's two
+jobs are for, and what the queue costs in Actions minutes.
 
-This repository lands every pull request through its own queue: label it
-`ready-to-merge`. The queue that runs here
-([.github/workflows/merge-queue.yml](.github/workflows/merge-queue.yml),
-[.github/merge-queue.toml](.github/merge-queue.toml)) is pinned to a release
-by commit, never to the branch under test, so a broken change cannot break
-the queue that is landing it. Renovate moves the pin with each release.
+| input | default | |
+|---|---|---|
+| `mode` | `reconcile` | `reconcile` runs the queue, in a job in the queue's concurrency group; `command` applies the /queue command of an issue_comment event, or the boxes ticked on the dashboard issue in an issues event, in a job outside that group, then dispatches `reconcile-workflow` if that changed something |
+| `github-token` | `github.token` | pushes batches and fast-forwards the base |
+| `pull-request-token` | empty | opens batch pull requests only |
+| `config` | `.github/merge-queue.toml` | relative to the checkout |
+| `watch-minutes` | `0` | keep reconciling while a batch is in flight, up to this long, then hand over to a fresh run by dispatch |
+| `dry-run` | `false` | log every write instead of making it |
+| `reconcile-workflow` | empty | with `mode: command`, the workflow file to dispatch for a reconcile; empty is the calling workflow, which is right when one workflow both reconciles and applies commands |
 
-What may land is decided by the `main` ruleset, which requires this
-repository's CI by name (lint, both test jobs, coverage, macOS and Windows,
-the release files, `go run` of the module and the e2e dry run). The queue
-reads the same list from the ruleset, and the ruleset judges each
-fast-forward.
+## Help and contributing
 
-A pull request that changes a workflow is merged by hand, as for any user of
-the queue: the workflow token cannot push a workflow change.
-
-## Develop
-
-The queue is written in Go (`cmd/merge-queue`, `internal/`). v1 was Python;
-v2 reads the state v1 wrote, and v1 ignores what v2 adds, so a repository can
-move between them by its pin.
-
-```
-go vet ./... && go test ./...      # about 20s; add -race where cgo is available
-go test -short ./...               # skips the two sweeps of the queue's logic
-scripts/release-files.sh --check   # release/ matches what this source builds
-```
-
-To release: on a branch, run `scripts/release-files.sh vX.Y.Z`, which also
-pins the setup in this README and examples/merge-queue.yml to it, commit
-that with the changelog, land it, then tag the landed commit `vX.Y.Z`
-and push the tag. The release workflow builds, checks, attests and publishes;
-a tag with a suffix (`v2.0.0-rc.1`) is a pre-release. A pre-release leaves
-the pins on the last release, and the test that checks them skips until the
-next release.
+- **A question, or something that does not work:**
+  [open an issue](https://github.com/kensac/merge-queue/issues), with the
+  status comment or the failing run's summary: they say what the queue
+  decided and why.
+- **What changed between releases:** [CHANGELOG.md](CHANGELOG.md).
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) has the layout of the
+  code and how to make a change, and
+  [docs/maintaining.md](docs/maintaining.md) how this repository tests,
+  lands and releases its own changes: through its own queue.
 
 ## Licence
 
