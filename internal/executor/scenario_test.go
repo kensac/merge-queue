@@ -384,6 +384,11 @@ func TestWithoutAPullRequestTokenTheReconcileSaysWhoMustOpenTheBatchPullRequest(
 	if !strings.Contains(out.String(), "## Merge queue") {
 		t.Fatalf("no job summary:\n%s", out.String())
 	}
+	// The log and the summary both say how, to someone who has only them.
+	byHand := "`gh pr create --base main --head merge-queue/batch-1 --fill`"
+	if strings.Count(out.String(), byHand) != 2 {
+		t.Fatalf("the output does not say twice how to open the batch pull request:\n%s", out.String())
+	}
 }
 
 func TestABatchBuildThatFailsKeepsItsPullRequestsQueuedAndSaysSo(t *testing.T) {
