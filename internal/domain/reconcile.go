@@ -62,9 +62,10 @@ type Reconciliation struct {
 	events    []Event
 	// baseHead is the base head as this reconcile leaves it.
 	baseHead CommitSHA
-	// departed are entries that left this reconcile: their labels are only
-	// removed when the actions run, so they must not be queued again from
-	// those same labels.
+	// departed are entries that left this reconcile, withdrawn, evicted or
+	// landed by the reconcile before: their labels are only removed when
+	// the actions run, so they must not be queued again from those same
+	// labels.
 	departed map[PullRequestNumber]bool
 	// deleted are the branches this reconcile deletes.
 	deleted map[BranchName]bool
@@ -134,7 +135,9 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (
 	if pullRequest.Draft {
 		return WithdrawnDraft, ""
 	}
-	if pullRequest.BaseBranch != r.settings.Base {
+	// One this reconcile retargets at the base (what it was stacked on
+	// landed) targets the base once the plan is applied.
+	if pullRequest.BaseBranch != r.settings.Base && !r.retargeted[pullRequest.Number] {
 		// A pull request stacked on a queued or landed entry is queued
 		// behind it.
 		parent, head := r.stackedOnHead(pullRequest)
@@ -154,34 +157,11 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (
 	return nil, ""
 }
 
-// completeUnrecordedLandings completes the landings a reconcile made and
-// stopped before recording: the base holds those batches, and the state
-// still does too. It comes before the entries are reconciled with their pull
-// requests, which the landing changed: the reconcile that stopped may have
-// closed them, and under the merge landing GitHub marked them merged the
-// moment the base held their heads. Asked first, they would be withdrawn as
-// closed and their landed batch abandoned.
-func (r *Reconciliation) completeUnrecordedLandings() {
-	for len(r.state.Batches) > 0 && r.snapshot.LandedBatches[r.state.Batches[0].ID] {
-		first := r.state.Batches[0]
-		for _, number := range first.Entries {
-			// One the reconcile that stopped did not get to is still open
-			// and labelled until this reconcile's actions run.
-			r.departed[number] = true
-		}
-		r.completeLanding(first)
-	}
-	// The base head read this reconcile holds them, and may have moved on
-	// since: what is built on the last of them is checked against it.
-	r.baseHead = r.snapshot.BaseHead
-}
-
 // AdmitAndWithdraw reconciles the entries with what their pull requests now
 // say: withdraws or evicts the ones that changed, and queues newly labelled
-// pull requests. Entries that landed in a reconcile that stopped before
-// recording it leave as landed first.
+// pull requests.
 func (r *Reconciliation) AdmitAndWithdraw() {
-	r.completeUnrecordedLandings()
+	r.completeLandingsMade()
 	labels := r.settings.QueueLabels()
 	for _, number := range r.state.QueuedEntries() {
 		entry := r.state.Entries[number]
@@ -229,6 +209,30 @@ func (r *Reconciliation) AdmitAndWithdraw() {
 		r.admitStacked(r.state.Entries[number], pullRequest)
 		r.record(EntryQueued{Entry: number})
 	}
+}
+
+// completeLandingsMade completes the landings a reconcile made and then
+// stopped before writing the state: the base holds their candidate commits.
+//
+// Before anything is withdrawn, because that reconcile may have got as far
+// as taking the queue label off a landed pull request or closing it (and
+// GitHub marks one landed by merge as merged the moment the base moves). An
+// entry that landed is told so and closed, whatever its pull request says
+// now; read as an entry that lost its label, it would be told it was
+// removed and left open, and the entries stacked on it withdrawn with it.
+func (r *Reconciliation) completeLandingsMade() {
+	for len(r.state.Batches) > 0 && r.snapshot.LandedBatches[r.state.Batches[0].ID] {
+		landed := r.state.Batches[0]
+		r.completeLanding(landed)
+		// Its pull requests may still be open and labelled, until the
+		// actions run: they are not to be queued again.
+		for _, number := range landed.Entries {
+			r.departed[number] = true
+		}
+	}
+	// The base head read this reconcile holds them, and may have moved on
+	// since: what is built on the last of them is checked against it.
+	r.baseHead = r.snapshot.BaseHead
 }
 
 func sortedNumbers[T any](items map[PullRequestNumber]T) []PullRequestNumber {

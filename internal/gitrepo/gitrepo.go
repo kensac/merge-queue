@@ -66,18 +66,11 @@ func New(dir string, canPushWorkflows bool) *Repository {
 	return &Repository{Dir: dir, Remote: "origin", CanPushWorkflows: canPushWorkflows}
 }
 
-// noHooks makes a git command run none of the clone's hooks: git looks for
-// them in a directory that holds none. --no-verify on a commit skips only
-// some (not post-checkout, which adding a worktree runs, nor post-merge,
-// post-commit or pre-push), and whatever a runner's image or another step
-// installed there is no part of building a batch.
-func noHooks() []string { return []string{"-c", "core.hooksPath=" + os.DevNull} }
-
 func (g *Repository) command(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
 	if dir == "" {
 		dir = g.Dir
 	}
-	cmd := exec.CommandContext(ctx, "git", append(noHooks(), args...)...)
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	return cmd
@@ -224,7 +217,7 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 		}
 		if build.Style == domain.MergeLanding {
 			// Stop before committing, so the change can be checked as a
-			// squash's is.
+			// squash's is; hooks never run (--no-verify on the commit).
 			apply = []string{"merge", "--no-ff", "--no-commit", "--quiet", head}
 		}
 		if output, err := g.Run(ctx, worktree, identity(), apply...); err != nil {

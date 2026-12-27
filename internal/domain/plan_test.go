@@ -908,6 +908,14 @@ var scenarios = map[string]func(f *fixture){
 		f.snapshot.BaseHead = "b1"
 		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
 	},
+	"an unrecorded landing retargets the entry stacked on it and keeps it queued": func(f *fixture) {
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(1, 2)
+		f.batch(&passed, 1)
+		f.batch(&pending, 2)
+		f.snapshot.BaseHead = "b1"
+		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
+	},
 	"an unrecorded landing the base has moved past is completed and the batch built on it abandoned": func(f *fixture) {
 		f.queued(1, 2)
 		f.batch(&passed, 1)

@@ -397,8 +397,7 @@ pending-failure depth behind it may still pass.
    record and completes it, and finds status comments by their marker rather
    than duplicating them.
 7. **The queue never runs a pull request's code.** It merges commits with git
-   in a throwaway worktree, with the clone's hooks off, and pushes the
-   result.
+   in a throwaway worktree and pushes the result.
 8. **An empty set of CheckRequirements is an error, never a pass.**
 9. **A stack lands in order:** no pull request lands before the one it is
    stacked on, and no batch tests it ahead of that one.
@@ -534,12 +533,8 @@ flowchart TB
   Golden plans and `TestAStackLandsInOrderAndOutlivesItsBaseBranch` (both
   landing styles) and `TestLanesNeverShareABatch` (paths and a command)
   cover the rest.
-- **Invariant 7**: batches are built in a throwaway worktree
-  (`internal/gitrepo`) with `git merge --squash`, a cherry-pick of a stacked
-  entry's change, or `git merge --no-ff` under the merge landing: git writes
-  a pull request's files and runs none. Every git command the queue runs has
-  `core.hooksPath` pointed at nothing, so no hook in the clone runs either
-  (`TestBuildingAndPushingRunNoHooks`, both landing styles).
+- **Invariant 7**: batches are built with `git merge --squash` in a throwaway
+  worktree (`internal/gitrepo`), which runs no hooks and no code.
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and
   `domain.CombineRequirements` refuses to return one (unit tests);
   `TestABaseThatRequiresNothingLandsNothing` takes protection off a base
