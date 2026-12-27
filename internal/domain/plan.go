@@ -9,9 +9,10 @@ import (
 type Snapshot struct {
 	Repository   string
 	Requirements []CheckRequirement
-	// PullRequests holds every open pull request carrying a queue label and
-	// every pull request the state names, whatever its state now, each with
-	// its own verdict judged.
+	// PullRequests holds every open pull request carrying a queue label,
+	// every pull request the state names, whatever its state now, and the
+	// pull requests those are stacked on, which the stack order is read
+	// from; each with its own verdict judged.
 	PullRequests map[PullRequestNumber]*PullRequest
 	BaseHead     CommitSHA
 	// BatchVerdicts is each batch's candidate commit judged.
@@ -66,7 +67,9 @@ type (
 		Label  LabelName
 		Colour string
 	}
-	// PushBatchBranch pushes a built batch to its branch.
+	// PushBatchBranch pushes a built batch to its branch. It is never
+	// planned: it is the second half of the BuildBatch step, which the
+	// executor makes itself to report and log the push.
 	PushBatchBranch struct {
 		Batch     BatchID
 		Branch    BranchName

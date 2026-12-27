@@ -1,5 +1,6 @@
 events:
   - landed batch 1 (#1)
+  - recorded check as flaky: it failed on batch 2, which landed
   - landed batch 2 (#2)
   - landed batch 3 (#3)
 actions:
@@ -24,3 +25,4 @@ actions:
   - dispatch deploy.yml on main
 state:
   next batch: 4
+  flake: check on batch 2 (#2) at 2026-01-01T00:10:00+00:00
