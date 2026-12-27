@@ -2,6 +2,7 @@ package githubapi_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -236,5 +237,62 @@ func TestTheDashboardIsWrittenOnlyOverAnIssueTheQueueWrote(t *testing.T) {
 	opened := gh.PullRequests[8]
 	if opened == nil || opened.Body != body || len(gh.PullRequests) != 4 || other.Body != "It has been an hour." || pullRequest.Body != description {
 		t.Fatalf("opened %+v among %d; issue #6 says %q, pull request #7 says %q", opened, len(gh.PullRequests), other.Body, pullRequest.Body)
+	}
+}
+
+// An error from the adapter says what the queue was doing, and still carries
+// GitHub's status for the callers that act on it.
+func TestAnAdapterErrorSaysWhatTheQueueWasDoingAndKeepsGitHubsStatus(t *testing.T) {
+	t.Parallel()
+	const refused = http.StatusUnprocessableEntity
+	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(refused)
+		_, _ = fmt.Fprint(w, `{"message": "Validation Failed"}`)
+	})
+	r := &githubapi.Repository{Client: c, PullRequestClient: c}
+	ctx := context.Background()
+	for doing, do := range map[string]func() error{
+		"comparing 1111111 with 2222222":              func() error { _, err := r.Contains(ctx, head, oldCommit); return err },
+		"finding the open pull request from feature":  func() error { _, err := r.OpenPullRequestFrom(ctx, "feature"); return err },
+		"finding an open pull request into feature":   func() error { _, err := r.HasOpenPullRequestInto(ctx, "feature"); return err },
+		"reading octocat's permission":                func() error { _, err := r.Permission(ctx, "octocat"); return err },
+		"reading the body of #5":                      func() error { _, err := r.IssueBody(ctx, 5); return err },
+		"writing the body of #5":                      func() error { return r.SetIssueBody(ctx, 5, "body") },
+		"finding the dashboard issue":                 func() error { return r.WriteDashboard(ctx, "dashboard", "body") },
+		"creating the label ready-to-merge":           func() error { return r.CreateLabel(ctx, "ready-to-merge", "0e8a16") },
+		"fast-forwarding main to 1111111":             func() error { return r.FastForward(ctx, "main", head) },
+		"opening a pull request from batch into main": func() error { return r.OpenPullRequest(ctx, "batch", "main", "title", "body") },
+		"finding the status comment on #1":            func() error { _, err := r.WriteStatusComment(ctx, 1, nil, "body"); return err },
+		"replying on #1":                              func() error { return r.ReplyToComment(ctx, 1, "body") },
+		"acknowledging comment 9":                     func() error { return r.AcknowledgeComment(ctx, 9) },
+		"setting the commit status on 1111111":        func() error { return r.SetCommitStatus(ctx, head, domain.StatusPending, "queued") },
+		"labelling #1":                                func() error { return r.AddLabels(ctx, 1, []domain.LabelName{"a"}) },
+		"removing the label a from #1":                func() error { _, err := r.RemoveLabel(ctx, 1, "a"); return err },
+		"closing #1":                                  func() error { return r.ClosePullRequest(ctx, 1) },
+		"retargeting #1 to main":                      func() error { return r.RetargetPullRequest(ctx, 1, "main") },
+		"turning off auto-merge":                      func() error { return r.DisableAutoMerge(ctx, "PR_1") },
+		"rerunning the failed jobs of workflow run 7": func() error { return r.RerunFailedJobs(ctx, 7) },
+		"dispatching ci.yml on merge-queue/batch-1":   func() error { return r.DispatchWorkflow(ctx, "ci.yml", "merge-queue/batch-1") },
+		"listing the repository's labels":             func() error { _, err := r.MissingLabels(ctx, []domain.LabelName{"a"}); return err },
+	} {
+		err := do()
+		if githubapi.StatusOf(err) != refused || !strings.HasPrefix(err.Error(), doing+": ") {
+			t.Errorf("err = %v; want status %d and %q", err, refused, doing)
+		}
+	}
+	// A branch already gone, or one GitHub will not delete twice, is deleted.
+	if err := r.DeleteBranch(ctx, "feature"); err != nil {
+		t.Errorf("deleting a branch GitHub answers %d for: %v", refused, err)
+	}
+}
+
+// The pull request token being refused is still that error, under what the
+// queue was doing with it.
+func TestARefusedPullRequestTokenIsStillThatErrorOnceItSaysWhatWasBeingDone(t *testing.T) {
+	t.Parallel()
+	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	err := (&githubapi.Repository{PullRequestClient: c}).OpenPullRequest(context.Background(), "batch", "main", "title", "body")
+	if !errors.Is(err, githubapi.ErrPullRequestToken) || githubapi.StatusOf(err) != http.StatusUnauthorized {
+		t.Fatalf("err = %v", err)
 	}
 }

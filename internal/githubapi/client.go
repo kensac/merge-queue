@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -135,8 +134,6 @@ type Client struct {
 	// Sleep waits between attempts, returning early with an error when ctx
 	// is done; tests replace it.
 	Sleep func(ctx context.Context, wait time.Duration) error
-	// Calls counts requests made, for the reconcile's summary.
-	Calls atomic.Int64
 
 	// cached keeps each GET's last answer by its ETag. Asking again with
 	// If-None-Match costs nothing against the rate limit when GitHub answers
@@ -320,7 +317,6 @@ func (c *Client) send(ctx context.Context, method, target string, payload []byte
 	if etag != "" {
 		request.Header.Set("If-None-Match", etag)
 	}
-	c.Calls.Add(1)
 	response, err := c.HTTP.Do(request)
 	if err != nil {
 		return nil, nil, fmt.Errorf("sending the request: %w", err)
