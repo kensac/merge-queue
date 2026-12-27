@@ -286,3 +286,35 @@ func TestTheFirstSaveRetriesTheTreeAndCommitButNotTheRef(t *testing.T) {
 		t.Fatalf("calls = %v", calls)
 	}
 }
+
+// The version of a first save is worked out, not read back: a read that
+// races the new ref finds nothing, and would report no version at all.
+func TestTheFirstSaveKnowsItsVersionWithoutReadingItBack(t *testing.T) {
+	t.Parallel()
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprint(w, `{"sha": "object"}`)
+	}))
+	t.Cleanup(server.Close)
+	api := githubapi.New("token", "o/r", server.URL)
+	api.Sleep = func(time.Duration) {}
+	store := &statestore.Branch{API: api, Branch: "merge-queue/state", Path: "state.json"}
+
+	version, err := store.Save(context.Background(), domain.NewState(), "", "first")
+	if err != nil || version == "" {
+		t.Fatalf("version = %q, err = %v", version, err)
+	}
+	want := []string{
+		"GET /repos/o/r/git/ref/heads/merge-queue/state",
+		"POST /repos/o/r/git/trees", "POST /repos/o/r/git/commits", "POST /repos/o/r/git/refs",
+	}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("calls = %v", calls)
+	}
+}

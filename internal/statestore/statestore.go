@@ -164,8 +164,9 @@ func (b *Branch) create(ctx context.Context, content []byte, message string) (st
 	if err := b.createBranch(ctx, content, message); err != nil {
 		return "", err
 	}
-	_, saved, err := b.Load(ctx)
-	return saved, err
+	// Not read back: a read racing the new ref may not find it, and one that
+	// fails would report a save that succeeded as failed.
+	return blobSHA(content), nil
 }
 
 // put writes the state file over the blob version, or as a new file when
