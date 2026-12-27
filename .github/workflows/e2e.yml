@@ -35,6 +35,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # go.yml's test jobs keep the cache; see there.
+          cache: false
       - run: go build -o merge-queue ./cmd/merge-queue
       - name: Plan against this repository
         env:
@@ -81,6 +83,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - if: steps.sandbox.outputs.configured == 'true'
         run: go build -o merge-queue ./cmd/merge-queue
       - if: steps.sandbox.outputs.configured == 'true'

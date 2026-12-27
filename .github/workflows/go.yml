@@ -17,8 +17,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Each job runs alongside the others; setup-go caches modules and the build
-  # cache, keyed on go.sum. The whole run's budget is about three minutes.
+  # Each job runs alongside the others. The whole run's budget is about three
+  # minutes, and each job's timeout is several times what the job takes, so a
+  # hung test or download costs minutes and not GitHub's default of six hours.
+  #
+  # setup-go saves one cache of modules and compiled packages per runner
+  # system, keyed on go.sum, the first time a job ends without one, and never
+  # replaces it. So only the test jobs keep one, whose race-detector build of
+  # the standard library is the slow part every run repeats; a job that
+  # compiles something else, or nothing, says `cache: false`, or its cache
+  # would be the one every job restores.
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -27,6 +35,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
@@ -129,6 +138,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - run: scripts/release-files.sh --check
 
   go-run:
