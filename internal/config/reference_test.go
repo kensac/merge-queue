@@ -57,8 +57,17 @@ func TestTheExampleUsesOnlyDocumentedKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range undocumentedKeys(string(text)) {
+		t.Errorf("the example sets %s, which the parser does not know", name)
+	}
+}
+
+// undocumentedKeys is the keys a configuration sets, or shows commented out,
+// that the parser does not know, as "[table] key".
+func undocumentedKeys(text string) []string {
+	var unknown []string
 	table := ""
-	for _, line := range strings.Split(string(text), "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#"))
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") && !strings.Contains(line, " ") {
 			table = strings.Trim(line, "[]")
@@ -69,7 +78,8 @@ func TestTheExampleUsesOnlyDocumentedKeys(t *testing.T) {
 			continue
 		}
 		if !slices.Contains(config.Known()[table], name) {
-			t.Errorf("the example sets [%s] %s, which the parser does not know", table, name)
+			unknown = append(unknown, "["+table+"] "+name)
 		}
 	}
+	return unknown
 }

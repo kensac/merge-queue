@@ -1,0 +1,13 @@
+# The smallest configuration. Copy to .github/merge-queue.toml and name the
+# workflow files, in .github/workflows, whose jobs are your required checks.
+# It is the one key with no default: the workflows are the repository's own,
+# and a batch is judged by nothing else.
+#
+# Everything else has a default: the queue lands on "main", the label
+# "ready-to-merge" queues a pull request, each lands as one squashed commit,
+# and the required checks are read from the base's branch protection and
+# rulesets. The queue creates its labels on its first run.
+# docs/configuration.md lists every key.
+
+[checks]
+workflows = ["ci.yml"]

@@ -1,0 +1,21 @@
+# A monorepo: keep unrelated pull requests out of each other's batches, so a
+# failure in one part is bisected among that part's pull requests only.
+# Copy to .github/merge-queue.toml.
+
+[checks]
+workflows = ["ci.yml"]
+
+[lanes]
+# A lane is a name and the globs of its files: `*` matches within one
+# directory, `**` spans directories. A pull request is in every lane one of
+# its changed files matches; one in several lanes is batched with those in
+# the same set of lanes, and one in none with the others in none.
+paths = { web = ["web/**"], api = ["api/**", "proto/**"], docs = ["docs/**", "*.md"] }
+# Or let your build tool decide, instead of paths: a command run with sh in
+# the base's checkout, reading the changed files on standard input and
+# printing the lanes, one per line.
+# command = "scripts/merge-queue-lanes"
+
+[batching]
+# A pull request changing one of these is tested in a batch of its own.
+isolate_paths = ["db/migrations/**"]
