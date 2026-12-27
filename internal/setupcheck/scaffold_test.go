@@ -131,10 +131,12 @@ func TestTheNameOfAWorkflowIsItsNameKeyOrItsPath(t *testing.T) {
 		"none.yml":    "on: push\njobs:\n  a:\n    name: not this\n",
 		"comment.yml": "name: # nothing\non: push\n",
 		"both.yml":    "name: 'CI' # quoted\n",
+		"crlf.yml":    "name: CI\r\non: push\r\n",
 	})
 	for file, want := range map[string]string{
 		"plain.yml": "Build and test", "single.yml": "it's CI", "double.yml": `CI: "all"`,
 		"none.yml": ".github/workflows/none.yml", "comment.yml": ".github/workflows/comment.yml", "both.yml": "CI",
+		"crlf.yml": "CI",
 	} {
 		if got, err := setupcheck.WorkflowName(dir, file); err != nil || got != want {
 			t.Errorf("%s: name = %q, %v; want %q", file, got, err, want)

@@ -213,7 +213,7 @@ func unquoteYAML(scalar string) string {
 }
 
 var (
-	topLevelName = regexp.MustCompile(`(?m)^name\s*:[ \t]*(\S.*?)[ \t]*$`)
+	topLevelName = regexp.MustCompile(`(?m)^name\s*:[ \t]*(\S.*?)[ \t\r]*$`)
 	yamlComment  = regexp.MustCompile(`\s+#.*$`)
 )
 

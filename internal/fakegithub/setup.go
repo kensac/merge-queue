@@ -24,6 +24,9 @@ type Setup struct {
 	Policies   []Policy
 	// Secrets names the repository's Actions secrets.
 	Secrets []string
+	// OrganizationSecrets names the secrets its organisation shares with it;
+	// with none, the repository is a user account's.
+	OrganizationSecrets []string
 	// Releases is the action's releases, each tag's commit; LatestRelease is
 	// the tag of the latest.
 	Releases      map[string]string
@@ -36,6 +39,7 @@ type Policy struct {
 	Enforcement string
 	// Include lists the workflow paths it applies to.
 	Include       []string
+	Exclude       []string
 	AllowedEvents []string
 }
 
@@ -49,6 +53,7 @@ func init() {
 		r("GET", `/actions/policies`, (*Fake).listPolicies),
 		r("GET", `/actions/policies/(\d+)`, (*Fake).getPolicy),
 		r("GET", `/actions/secrets/([^/]+)`, (*Fake).getSecret),
+		r("GET", `/actions/organization-secrets`, (*Fake).listOrganizationSecrets),
 		action("GET", `/releases/latest`, (*Fake).latestRelease),
 		action("GET", `/commits/([^/]+)`, (*Fake).releaseCommit),
 	)
@@ -89,7 +94,7 @@ func (f *Fake) getPolicy(match []string, _ url.Values, _ []byte) answer {
 	policy := f.Setup.Policies[index]
 	return ok(map[string]any{
 		"id": index + 1, "name": policy.Name, "enforcement": policy.Enforcement,
-		"conditions": map[string]any{"workflow_path": map[string]any{"include": policy.Include, "exclude": []string{}}},
+		"conditions": map[string]any{"workflow_path": map[string]any{"include": policy.Include, "exclude": policy.Exclude}},
 		"rules": []any{map[string]any{"type": "restrict_action_events",
 			"parameters": map[string]any{"allowed_events": policy.AllowedEvents}}},
 	})
@@ -105,6 +110,19 @@ func (f *Fake) getSecret(match []string, _ url.Values, _ []byte) answer {
 		}
 	}
 	return fail(404)
+}
+
+// GitHub refuses the question for a repository no organisation owns
+// (measured 2026-12-27: 422).
+func (f *Fake) listOrganizationSecrets(_ []string, _ url.Values, _ []byte) answer {
+	if len(f.Setup.OrganizationSecrets) == 0 {
+		return fail(422)
+	}
+	secrets := []any{}
+	for _, name := range f.Setup.OrganizationSecrets {
+		secrets = append(secrets, map[string]any{"name": name})
+	}
+	return ok(map[string]any{"total_count": len(secrets), "secrets": secrets})
 }
 
 func (f *Fake) latestRelease(_ []string, _ url.Values, _ []byte) answer {

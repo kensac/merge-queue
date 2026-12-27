@@ -435,7 +435,8 @@ flowchart TB
   compare-and-swap).
 - **`internal/config`** reads `.github/merge-queue.toml`;
   **`internal/commands`** parses comment commands into label changes;
-  **`internal/setupcheck`** checks the calling repository's wiring.
+  **`internal/setupcheck`** checks the calling repository's wiring, and writes
+  it for a new one from `examples/`, which the binary embeds.
 - **`internal/fakegithub`** is a fake GitHub served over HTTP, with refs and
   commits in a real bare git repository. Tests run the real adapters against
   it, so what is tested is what runs.

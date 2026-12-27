@@ -167,6 +167,38 @@ func TestInitTakesTheBaseAndTheCheckWorkflowsFromFlagsOnAPrivateRepository(t *te
 	}
 }
 
+// A repository already running the queue from a workflow of another name is
+// not given a second one.
+func TestInitKeepsAWorkflowOfAnotherNameThatRunsTheQueue(t *testing.T) {
+	_, remote, env := checkout(t)
+	dir := remote.Clone
+	if code, out, stderr := run(t, dir, env, "init"); code != 0 {
+		t.Fatalf("code = %d, out = %q, stderr = %q", code, out, stderr)
+	}
+	const other = ".github/workflows/queue.yml"
+	if err := os.Rename(filepath.Join(dir, workflowFile), filepath.Join(dir, other)); err != nil {
+		t.Fatal(err)
+	}
+	// A label a shell would split is quoted in the command that creates it.
+	for _, name := range []string{configFile, other} {
+		text := strings.NewReplacer(`"ready-to-merge"`, `"queue me"`, `'ready-to-merge'`, `'queue me'`).Replace(read(t, dir, name))
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, _ := run(t, dir, env, "init")
+	if code != 0 || !strings.Contains(out, "Kept "+other) || strings.Contains(out, "Warning") {
+		t.Fatalf("code = %d, out = %q", code, out)
+	}
+	if err := os.Remove(filepath.Join(dir, other)); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ = run(t, dir, env, "init"); code != 0 || !strings.Contains(out, "Wrote "+workflowFile) ||
+		!strings.Contains(out, "gh label create 'queue me' --repo o/r") {
+		t.Fatalf("code = %d, out = %q", code, out)
+	}
+}
+
 func TestInitPinsTheLatestReleaseFromABuildThatIsNotOne(t *testing.T) {
 	gh, remote, env := checkout(t)
 	gh.Setup.Releases = map[string]string{"v3.0.0": releaseCommit}
@@ -332,7 +364,7 @@ func TestDoctorSaysWhatItCouldNotCheck(t *testing.T) {
 	gh, remote, env := ready(t)
 	gh.Setup.Unreadable = true
 	code, out, _ := run(t, remote.Clone, env, "doctor")
-	if code != 0 || !strings.HasSuffix(out, "\nEverything the queue needs is in place.\n") {
+	if code != 0 || !strings.HasSuffix(out, "\nNo problem found. 0 warnings, and 3 things could not be checked (see each note).\n") {
 		t.Fatalf("code = %d, out = %q", code, out)
 	}
 	for _, want := range []string{
@@ -390,5 +422,27 @@ func TestDoctorChecksTheCheckoutsWiring(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "problem  no workflow in .github/workflows runs the queue") ||
 		!strings.Contains(out, "problem  .github/workflows/ci.yml") {
 		t.Fatalf("code = %d, out = %q", code, out)
+	}
+}
+
+// What opens batch pull requests need not be the repository's own secret,
+// and a policy that excludes the queue's workflow allows it nothing.
+func TestDoctorReadsWhereTheTokenComesFromAndWhatAPolicyExcludes(t *testing.T) {
+	gh, remote, env := ready(t)
+	dir := remote.Clone
+	gh.Setup.Secrets, gh.Setup.OrganizationSecrets = nil, []string{"OTHER", "MERGE_QUEUE_TOKEN"}
+	gh.Setup.Policies[2].Include, gh.Setup.Policies[2].Exclude = nil, []string{".github/workflows/merge-*.yml"}
+	code, out, _ := run(t, dir, env, "doctor")
+	if code != 0 || !strings.Contains(out, "ok       the organisation's secret MERGE_QUEUE_TOKEN") ||
+		!strings.Contains(out, "warning  no Actions policy allows "+workflowFile) ||
+		!strings.HasSuffix(out, "\nThe queue can run. 1 warning.\n") {
+		t.Fatalf("code = %d, out = %q", code, out)
+	}
+	text := strings.Replace(read(t, dir, workflowFile), "secrets.MERGE_QUEUE_TOKEN", "steps.app.outputs.token", 1)
+	if err := os.WriteFile(filepath.Join(dir, workflowFile), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ = run(t, dir, env, "doctor"); !strings.Contains(out, "ok       the workflow passes the action a pull-request-token") {
+		t.Fatalf("out = %q", out)
 	}
 }

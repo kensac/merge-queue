@@ -42,7 +42,7 @@ type level string
 const (
 	// fine is something checked and in place.
 	fine level = "ok"
-	// note is something doctor could not check, or that needs no action.
+	// note is something doctor could not check.
 	note level = "note"
 	// warning is something the queue works without, less well.
 	warning level = "warning"
@@ -96,6 +96,11 @@ func doctor(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintf(env.Stdout, "%d %s to fix, %d %s.\n", counts[problem], plural(counts[problem], "problem", "problems"),
 			counts[warning], plural(counts[warning], "warning", "warnings"))
 		return 1
+	case counts[note] > 0:
+		// What was not checked is not in place for all doctor knows.
+		fmt.Fprintf(env.Stdout, "No problem found. %d %s, and %d %s could not be checked (see each note).\n",
+			counts[warning], plural(counts[warning], "warning", "warnings"),
+			counts[note], plural(counts[note], "thing", "things"))
 	case counts[warning] > 0:
 		fmt.Fprintf(env.Stdout, "The queue can run. %d %s.\n", counts[warning], plural(counts[warning], "warning", "warnings"))
 	default:
@@ -318,6 +323,7 @@ type policy struct {
 	Conditions  struct {
 		WorkflowPath struct {
 			Include []string `json:"include"`
+			Exclude []string `json:"exclude"`
 		} `json:"workflow_path"`
 	} `json:"conditions"`
 	Rules []struct {
@@ -333,11 +339,13 @@ func (p policy) appliesTo(workflowPath string) bool {
 	if p.Enforcement != "active" {
 		return false
 	}
-	include := p.Conditions.WorkflowPath.Include
-	return len(include) == 0 || slices.ContainsFunc(include, func(pattern string) bool {
+	names := func(pattern string) bool {
 		matched, err := path.Match(pattern, workflowPath)
 		return pattern == workflowPath || (err == nil && matched)
-	})
+	}
+	paths := p.Conditions.WorkflowPath
+	return (len(paths.Include) == 0 || slices.ContainsFunc(paths.Include, names)) &&
+		!slices.ContainsFunc(paths.Exclude, names)
 }
 
 // examinePolicy checks, on a public repository, that an Actions policy lets
@@ -400,9 +408,13 @@ func examinePolicy(ctx context.Context, client *githubapi.Client, workflow, text
 	return []finding{{level: fine, what: fmt.Sprintf("an Actions policy allows %s its events, %s among them", name, target)}}
 }
 
-// tokenSecret finds the secret a workflow passes as the action's
-// pull-request-token.
-var tokenSecret = regexp.MustCompile(`(?m)^\s*pull-request-token\s*:\s*\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}`)
+var (
+	// tokenInput finds what a workflow passes as the action's
+	// pull-request-token.
+	tokenInput = regexp.MustCompile(`(?m)^[ \t]*pull-request-token[ \t]*:[ \t]*([^\s#].*)$`)
+	// tokenSecret is that input when it is one secret.
+	tokenSecret = regexp.MustCompile(`^["']?\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}`)
+)
 
 // examineSecret checks that the secret holding the token that opens batch
 // pull requests exists.
@@ -412,20 +424,45 @@ func examineSecret(ctx context.Context, client *githubapi.Client, text, server s
 	create := fmt.Sprintf("create a fine-grained token for %s with \"Pull requests: Read and write\" and nothing "+
 		"else at %s/settings/personal-access-tokens/new, then `gh secret set %%s --repo %s`",
 		client.Repository, server, client.Repository)
-	match := tokenSecret.FindStringSubmatch(text)
-	if match == nil {
+	input := tokenInput.FindStringSubmatch(text)
+	if input == nil {
 		return []finding{{warning, "the workflow passes the action no pull-request-token", why,
 			fmt.Sprintf(create, pullRequestTokenSecret) + ", and pass it to the action's reconcile step: " +
 				"`pull-request-token: ${{ secrets." + pullRequestTokenSecret + " }}`"}}
+	}
+	match := tokenSecret.FindStringSubmatch(input[1])
+	if match == nil {
+		// Such as a GitHub App's token, made by a step before.
+		return []finding{{level: fine, what: "the workflow passes the action a pull-request-token"}}
 	}
 	secret := match[1]
 	switch err := client.Get(ctx, client.Repo("/actions/secrets/"+githubapi.Quote(secret)), nil); {
 	case err == nil:
 		return []finding{{level: fine, what: fmt.Sprintf("the secret %s, which opens batch pull requests, is set", secret)}}
 	case githubapi.StatusOf(err) == http.StatusNotFound:
+		if organizationSecret(ctx, client, secret) {
+			return []finding{{level: fine, what: fmt.Sprintf(
+				"the organisation's secret %s, which opens batch pull requests, is shared with this repository", secret)}}
+		}
 		return []finding{{warning, fmt.Sprintf("the secret %s is not set", secret), why, fmt.Sprintf(create, secret)}}
 	default:
 		return []finding{{level: note, what: fmt.Sprintf("the secret %s could not be read with this token "+
 			"(`gh secret list` shows whether it is set)", secret)}}
 	}
+}
+
+// organizationSecret reports whether the repository's organisation shares a
+// secret with it. A repository of a user account has none, and GitHub
+// answers the question with an error.
+func organizationSecret(ctx context.Context, client *githubapi.Client, name string) bool {
+	found := false
+	err := githubapi.Paginate(ctx, client, client.Repo("/actions/organization-secrets"), "secrets",
+		func(secret struct {
+			Name string `json:"name"`
+		},
+		) error {
+			found = found || strings.EqualFold(secret.Name, name)
+			return nil
+		})
+	return err == nil && found
 }

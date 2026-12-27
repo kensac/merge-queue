@@ -40,7 +40,8 @@ Writes what a repository needs to run the queue, from the root of its checkout:
 Both are the documented examples with this repository's names in them: its
 default branch as the base, the workflows that run on its pull requests as the
 ones producing the required checks, and the action pinned to this release by
-commit. A file that exists is kept as it is; --force writes it again.
+commit. A file that exists is kept as it is; --force writes it again. A
+workflow of another name that already runs the queue counts as the second.
 
 flags:
 `
@@ -252,6 +253,16 @@ func writeSetup(ctx context.Context, o initOptions, env Env) error {
 		}
 	}
 	workflow := setupFile{name: setupcheck.Workflows + "/" + setupcheck.QueueWorkflow}
+	if !exists(filepath.Join(env.Dir, filepath.FromSlash(workflow.name))) {
+		// A second workflow running the queue would only double its runs.
+		running, err := setupcheck.ReconcileWorkflows(env.Dir)
+		if err != nil {
+			return err
+		}
+		if len(running) > 0 {
+			workflow.name = setupcheck.Workflows + "/" + running[0]
+		}
+	}
 	workflowPath := filepath.Join(env.Dir, filepath.FromSlash(workflow.name))
 	var warning string
 	if !exists(workflowPath) || o.force {
@@ -351,8 +362,19 @@ func nextSteps(c *config.Config, repository string, facts repositoryFacts, serve
 		repository, server, pullRequestTokenSecret, repository)
 	b.WriteString("  3. Check that everything the queue needs is in place:\n       merge-queue doctor\n")
 	fmt.Fprintf(&b, "  4. Label a pull request '%s'. The queue creates the label on its first run; to have it\n"+
-		"     before then:\n       gh label create %s --repo %s\n", c.QueueLabel, c.QueueLabel, repository)
+		"     before then:\n       gh label create %s --repo %s\n", c.QueueLabel, shellWord(string(c.QueueLabel)), repository)
 	return b.String()
+}
+
+// plainWord is a word a shell reads as it is.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:-]+$`)
+
+// shellWord writes a string as one word of a shell command.
+func shellWord(value string) string {
+	if plainWord.MatchString(value) {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func plural(count int, one, many string) string {
