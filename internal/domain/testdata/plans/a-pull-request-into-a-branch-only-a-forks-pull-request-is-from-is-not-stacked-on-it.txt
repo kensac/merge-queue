@@ -1,0 +1,16 @@
+events:
+  - queued #1
+  - withdrew #2: it does not target the queue's base branch (it targets branch-1)
+  - formed batch 1 on base as b1: #1 (the only ready entry)
+actions:
+  - write the status comment on #2: **Merge queue:** removed from the queue: it does not target the queue's base branch (it targets branch-1).
+  - remove labels ready-to-merge from #2
+  - set merge-queue status failure on h2: Removed: it does not target the queue's base branch
+  - build batch 1 on base from #1 and push it to merge-queue/batch-1 -> applied #1
+  - open the pull request for merge-queue/batch-1
+  - write the status comment on #1: **Merge queue:** Testing in batch 1 (starting checks).
+  - set merge-queue status pending on h1: Testing in batch 1 (starting checks)
+state:
+  next batch: 2
+  entry #1: queued head h1, priority 0, in batch 1
+  batch 1: #1 on base, candidate b1
