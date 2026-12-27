@@ -391,6 +391,11 @@ func TestWithoutAPullRequestTokenTheReconcileSaysWhoMustOpenTheBatchPullRequest(
 	if !strings.Contains(out.String(), "## Merge queue") {
 		t.Fatalf("no job summary:\n%s", out.String())
 	}
+	// The log and the summary both say how, to someone who has only them.
+	byHand := "`gh pr create --base main --head merge-queue/batch-1 --fill`"
+	if strings.Count(out.String(), byHand) != 2 {
+		t.Fatalf("the output does not say twice how to open the batch pull request:\n%s", out.String())
+	}
 }
 
 func TestABatchBuildThatFailsKeepsItsPullRequestsQueuedAndSaysSo(t *testing.T) {
@@ -586,7 +591,8 @@ func TestARefusedLandingIsReportedAndRetried(t *testing.T) {
 	}
 	w.reconcileOK()
 	w.gh.Fault = nil
-	if !strings.Contains(w.output, "Warning: landing batch 1: ") || !strings.Contains(w.output, "422") {
+	if !strings.Contains(w.output, "Warning: landing batch 1: ") || !strings.Contains(w.output, "422") ||
+		!strings.Contains(w.output, "the batch stays and the next reconcile tries again") {
 		t.Fatalf("the refusal is not reported:\n%s", w.output)
 	}
 	if strings.Contains(w.output, "  - fast-forward the base") {

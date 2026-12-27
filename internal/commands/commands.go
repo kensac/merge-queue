@@ -132,11 +132,24 @@ type UnknownLevelError struct {
 }
 
 func (e *UnknownLevelError) Error() string {
+	if len(e.Levels) == 0 {
+		// "Use one of: none" would read as if `none` were a level to set.
+		return "This queue has no priority levels: `[priority] levels` in its configuration names them. " +
+			"`/queue hotfix` queues a pull request first."
+	}
 	known := strings.Join(append(slices.Clone(e.Levels), NoPriority), ", ")
 	if e.Level == "" {
 		return fmt.Sprintf("`/queue priority` needs a level. Use one of: %s.", known)
 	}
 	return fmt.Sprintf("Unknown priority `%s`. Use /queue priority with one of: %s.", echoed(e.Level), known)
+}
+
+// NotQueuedReply is the reply to /queue status on a pull request the saved
+// state does not hold. A label is only an entry once a reconcile has seen
+// it, so one just labelled is told to wait rather than to label it again.
+func NotQueuedReply(queueLabel domain.LabelName) string {
+	return fmt.Sprintf("This pull request is not in the queue. If it was just labelled, the next reconcile queues it; "+
+		"otherwise label it `%s`, or comment `/queue`, to queue it.", queueLabel)
 }
 
 // LabelChange is what a command does to a pull request's labels.

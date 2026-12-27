@@ -1,4 +1,4 @@
 <!-- merge-queue-status -->
 **Merge queue:** removed from the queue: the queue label was removed.
 
-Fix it and label it again, or comment `/queue`, to requeue.
+To requeue, label it `ready-to-merge` again, or comment `/queue`.

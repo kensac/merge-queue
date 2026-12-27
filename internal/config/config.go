@@ -365,15 +365,16 @@ func (c *Config) check() error {
 	case c.QueueLabel == "" || c.HotfixLabel == "":
 		return errorf("[queue] label and hotfix_label must not be empty")
 	case c.QueueLabel.Is(c.HotfixLabel):
-		return errorf("the queue and hotfix labels must differ")
+		return errorf("[queue] label and hotfix_label must differ; GitHub matches labels without regard to case")
 	case c.FreezeLabel == "" || c.FreezeLabel.Is(c.QueueLabel) || c.FreezeLabel.Is(c.HotfixLabel):
 		return errorf("[queue] freeze_label must be a label of its own")
 	case c.DashboardLabel == "" || slices.ContainsFunc([]domain.LabelName{c.QueueLabel, c.HotfixLabel, c.FreezeLabel}, c.DashboardLabel.Is):
 		return errorf("[dashboard] label must be a label of its own")
 	case c.BatchBranchPrefix == "":
-		return errorf("[queue] batch_branch_prefix must not be empty")
+		return errorf("[queue] batch_branch_prefix must not be empty: it is how the queue tells its batch branches from others")
 	case strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix):
-		return errorf("the state branch must not look like a batch branch")
+		return errorf("[queue] state_branch %q starts with batch_branch_prefix %q: the state branch must not "+
+			"look like a batch branch, which the queue deletes when no batch owns it", c.StateBranch, c.BatchBranchPrefix)
 	case c.StateBranch == "" || c.StatePath == "":
 		return errorf("[queue] state_branch and state_path must not be empty")
 	case c.StateBranch == c.Base:
@@ -383,7 +384,8 @@ func (c *Config) check() error {
 	case strings.HasPrefix(string(c.Base), c.BatchBranchPrefix):
 		return errorf("[queue] base must not look like a batch branch")
 	case len(c.CheckWorkflows) == 0:
-		return errorf("[checks] workflows must name the workflows that produce required checks")
+		return errorf("[checks] workflows must name the workflows that produce required checks, " +
+			"by file name in .github/workflows, like [\"ci.yml\"]")
 	}
 	return c.labelClashes()
 }
@@ -571,7 +573,12 @@ func oneOf[T ~string](values []T) string {
 func parseBatching(batching table, c *Config) error {
 	var found problems
 	var wait string
-	found.add(text(batching, "wait", &wait))
+	if _, quoted := batching.values["wait"].(string); batching.values["wait"] != nil && !quoted {
+		// A bare number is the likeliest mistake, and has no unit.
+		found.add(errorf("[batching] wait must be a duration in quotes, like \"5m\", not %v", batching.values["wait"]))
+	} else {
+		found.add(text(batching, "wait", &wait))
+	}
 	if wait != "" {
 		duration, err := time.ParseDuration(wait)
 		switch {
