@@ -10,8 +10,9 @@ import (
 const LaneSeparator = "+"
 
 // Lane is the set of lanes a pull request is in, its names joined by
-// LaneSeparator; "" is no lane. Entries share a batch only with entries of the same lane,
-// so a batch that fails is bisected among one lane's pull requests.
+// LaneSeparator; "" is no lane. Entries share a batch only with entries of
+// the same lane, so a batch that fails is bisected among one lane's pull
+// requests.
 type Lane string
 
 // lanesOn reports whether [lanes] is configured.
