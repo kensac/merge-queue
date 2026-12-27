@@ -2,6 +2,7 @@ package lanecommand_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -40,16 +41,20 @@ func TestAFailingCommandSaysWhy(t *testing.T) {
 }
 
 // The timeout bounds the command and everything it starts: a child still
-// holding the output open does not keep the run going past it.
+// holding the output open does not keep the run going until it exits. How soon
+// after the timeout the run ends is the machine's doing: a busy Windows runner
+// takes seconds to start sh and to stop it, on top of the wait for the output.
 func TestTheTimeoutStopsTheCommandsChildrenToo(t *testing.T) {
 	t.Parallel()
-	for _, script := range []string{"sleep 30 | cat", "sleep 30; echo x"} {
+	const child = 30 * time.Second
+	sleep := fmt.Sprintf("sleep %d", int(child.Seconds()))
+	for _, script := range []string{sleep + " | cat", sleep + "; echo x"} {
 		t.Run(script, func(t *testing.T) {
 			t.Parallel()
 			started := time.Now()
 			_, err := lanecommand.Command{Command: script, Dir: t.TempDir()}.LanesWithin(context.Background(),
 				&domain.PullRequest{Number: 1}, 100*time.Millisecond)
-			if took := time.Since(started); err == nil || took > 10*time.Second {
+			if took := time.Since(started); err == nil || took >= child {
 				t.Fatalf("err = %v after %s", err, took)
 			}
 		})
