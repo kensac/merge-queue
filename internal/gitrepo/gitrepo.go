@@ -80,13 +80,20 @@ func New(dir string, canPushWorkflows bool) *Repository {
 	return &Repository{Dir: dir, Remote: "origin", CanPushWorkflows: canPushWorkflows}
 }
 
+// command is git with args in dir ("" for the clone), cut off from what the
+// machine it runs on could add to a build:
+//
+//   - no hook runs. The clone's hooks directory, or a core.hooksPath a
+//     runner sets, would otherwise run on the worktree's checkout, on each
+//     merge and on each commit;
+//   - git never waits at a prompt for credentials nobody is there to type.
 func (g *Repository) command(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
 	if dir == "" {
 		dir = g.Dir
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	return cmd
 }
 
@@ -99,7 +106,12 @@ func (g *Repository) run(ctx context.Context, dir string, env []string, args ...
 
 // output is run's output untrimmed, for output whose spaces matter.
 func (g *Repository) output(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := g.command(ctx, dir, env, args...)
+	return capture(g.command(ctx, dir, env, args...), args)
+}
+
+// capture runs a git command and returns its output, or a CommandError
+// naming args with what git said.
+func capture(cmd *exec.Cmd, args []string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

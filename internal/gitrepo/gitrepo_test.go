@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -253,6 +255,35 @@ func TestBuildingLeavesTheCheckoutUntouched(t *testing.T) {
 	}
 	if worktrees := testutil.Git(t, r.Clone, "worktree", "list"); strings.Count(worktrees, "\n") != 0 {
 		t.Fatalf("a worktree was left behind: %s", worktrees)
+	}
+}
+
+// A hook in the clone (a runner's, or a setup step's) is code the build
+// would run on every checkout, merge and commit. It runs none.
+func TestBuildingRunsNoHookOfTheClone(t *testing.T) {
+	t.Parallel()
+	r, heads := fixture(t)
+	hooks, marker := filepath.Join(r.Clone, ".git", "hooks"), filepath.Join(r.Clone, "hook-ran")
+	script := "#!/bin/sh\necho ran >>'" + filepath.ToSlash(marker) + "'\n"
+	if err := os.MkdirAll(hooks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, hook := range []string{"post-checkout", "post-merge", "prepare-commit-msg", "post-commit", "pre-push"} {
+		if err := os.WriteFile(filepath.Join(hooks, hook), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, landing := range []domain.LandingStyle{domain.SquashLanding, domain.MergeLanding} {
+		result := buildLanding(t, r, landing, r.Base, false, candidate(1, heads, ""), candidate(2, heads, ""))
+		if !slices.Equal(result.order, []int{1, 2}) {
+			t.Fatalf("%s: order = %v", landing, result.order)
+		}
+		if err := gitrepo.New(r.Clone, false).Push(context.Background(), domain.CommitSHA(result.head), "merge-queue/batch-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ran, err := os.ReadFile(marker); err == nil {
+		t.Fatalf("a hook ran: %s", ran)
 	}
 }
 
