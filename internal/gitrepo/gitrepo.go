@@ -17,7 +17,10 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
@@ -234,7 +237,7 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 			if err := reset(); err != nil {
 				return outcome, err
 			}
-			files := strings.Join(conflicted, ", ")
+			files := joinPaths(conflicted)
 			if files == "" {
 				files = "unknown files"
 			}
@@ -272,7 +275,7 @@ func (g *Repository) applyCandidates(ctx context.Context, worktree string, build
 				return outcome, err
 			}
 			outcome.LeftOut[candidate.Entry] = domain.LeftOut{
-				Reason: domain.EvictedWorkflowChange, Detail: strings.Join(workflows, ", "),
+				Reason: domain.EvictedWorkflowChange, Detail: joinPaths(workflows),
 			}
 			continue
 		}
@@ -313,6 +316,22 @@ func (g *Repository) changedPaths(ctx context.Context, worktree string, args ...
 		}
 	}
 	return paths, nil
+}
+
+// joinPaths names paths in a departure's detail, which goes in the status
+// comment, the run log and notifications. A path is its author's to choose
+// and may hold anything but a NUL: one with a control character (a line break
+// would start a line of the log, where the runner reads workflow commands)
+// is quoted as Go quotes a string, and every other is as it is in the tree.
+func joinPaths(paths []string) string {
+	named := make([]string, len(paths))
+	for i, path := range paths {
+		named[i] = path
+		if strings.ContainsFunc(path, unicode.IsControl) || !utf8.ValidString(path) {
+			named[i] = strconv.Quote(path)
+		}
+	}
+	return strings.Join(named, ", ")
 }
 
 // stackedChange is a commit holding what a stacked candidate adds to the
