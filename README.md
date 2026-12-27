@@ -322,8 +322,9 @@ the queue that is landing it. Renovate moves the pin with each release.
 
 What may land is decided by the `main` ruleset, which requires this
 repository's CI by name (lint, both test jobs, coverage, macOS and Windows,
-the release files and the e2e dry run). The queue reads the same list from
-the ruleset, and the ruleset judges each fast-forward.
+the release files, `go run` of the module and the e2e dry run). The queue
+reads the same list from the ruleset, and the ruleset judges each
+fast-forward.
 
 A pull request that changes a workflow is merged by hand, as for any user of
 the queue: the workflow token cannot push a workflow change.
