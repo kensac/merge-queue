@@ -302,7 +302,11 @@ func CombineRequirements(readings []RequirementReading, fallback []CheckName) ([
 		}
 	}
 	if len(found) == 0 {
-		return nil, fmt.Errorf("%w; set [checks] fallback in .github/merge-queue.toml", ErrNoRequirementsFound)
+		// The first error of a repository without protection: name the key
+		// the README gives for it, not only the fallback.
+		return nil, fmt.Errorf("%w: no source in [checks] sources reports a required status check on it. "+
+			"Require the checks in branch protection or a ruleset, or, without either, list them in "+
+			"[checks] required in .github/merge-queue.toml", ErrNoRequirementsFound)
 	}
 	out := make([]CheckRequirement, 0, len(found))
 	for _, requirement := range found {

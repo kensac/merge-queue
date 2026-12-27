@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -120,5 +121,17 @@ func TestTheQueuedCommentNamesTheLabelsThePullRequestCarries(t *testing.T) {
 				t.Errorf("the queued comment does not end %q:\n%s", tc.says, body)
 			}
 		})
+	}
+}
+
+// A base that requires nothing the queue can read is the first error of a
+// repository without branch protection: it names the key that lists the
+// required checks instead.
+func TestNoRequirementsFoundSaysWhereToListThem(t *testing.T) {
+	t.Parallel()
+	_, err := domain.CombineRequirements([]domain.RequirementReading{{Source: domain.SourceRulesets, Readable: true}}, nil)
+	if !errors.Is(err, domain.ErrNoRequirementsFound) || !strings.Contains(err.Error(), "[checks] required") ||
+		!strings.Contains(err.Error(), "branch protection or a ruleset") {
+		t.Fatalf("err = %v", err)
 	}
 }

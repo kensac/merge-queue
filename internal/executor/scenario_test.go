@@ -557,7 +557,8 @@ func TestARefusedLandingIsReportedAndRetried(t *testing.T) {
 	}
 	w.reconcileOK()
 	w.gh.Fault = nil
-	if !strings.Contains(w.output, "Warning: landing batch 1: ") || !strings.Contains(w.output, "422") {
+	if !strings.Contains(w.output, "Warning: landing batch 1: ") || !strings.Contains(w.output, "422") ||
+		!strings.Contains(w.output, "the batch stays and the next reconcile tries again") {
 		t.Fatalf("the refusal is not reported:\n%s", w.output)
 	}
 	if strings.Contains(w.output, "  - fast-forward the base") {

@@ -13,7 +13,7 @@ import (
 // text's digest changes, so matching them byte for byte means switching
 // implementations rewrites no comment. A departed comment is written once,
 // as its entry leaves, and no digest of it is kept: its text is the queue's
-// own, ending with the next step for its reason (nextstep_test.go).
+// own, ending with the next step for its reason (usertext_test.go).
 func TestStatusCommentsMatchTheirGoldenText(t *testing.T) {
 	t.Parallel()
 	batch := &domain.Batch{ID: 4, Branch: "merge-queue/batch-4", BatchBase: domain.CommitSHA(strings.Repeat("a", 40)),
