@@ -548,6 +548,7 @@ var routes = []route{
 	r("GET", `/commits/([0-9a-f]+)/check-runs`, (*Fake).checkRuns),
 	r("GET", `/commits/([0-9a-f]+)/status`, (*Fake).combinedStatus),
 	r("POST", `/statuses/([0-9a-f]+)`, (*Fake).postStatus),
+	r("GET", `/labels`, (*Fake).listLabels),
 	r("GET", `/labels/(.+)`, (*Fake).getLabel),
 	r("POST", `/labels`, (*Fake).createLabel),
 	r("POST", `/issues/(\d+)/labels`, (*Fake).addLabels),
@@ -987,6 +988,14 @@ func (f *Fake) postStatus(match []string, _ url.Values, body []byte) answer {
 // without regard to case, and so does the fake.
 func carries(labels []string, name string) bool {
 	return slices.ContainsFunc(labels, func(label string) bool { return strings.EqualFold(label, name) })
+}
+
+func (f *Fake) listLabels(_ []string, query url.Values, _ []byte) answer {
+	var items []any
+	for _, name := range slices.Sorted(maps.Keys(f.Labels)) {
+		items = append(items, map[string]string{"name": name})
+	}
+	return f.paginate("/repos/"+Repository+"/labels", query, items)
 }
 
 func (f *Fake) getLabel(match []string, _ url.Values, _ []byte) answer {

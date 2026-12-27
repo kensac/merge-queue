@@ -723,10 +723,32 @@ func (r *Repository) BatchBranches(ctx context.Context) ([]domain.BranchName, er
 	return branches, nil
 }
 
-// MissingLabels implements the port.
+// restPage is the REST API's largest page.
+const restPage = 100
+
+// MissingLabels implements the port. The first page of the repository's
+// labels answers for every label on it, in one request however many labels
+// the queue has; only in a repository with more labels than a page is a
+// label not on it asked for by name.
 func (r *Repository) MissingLabels(ctx context.Context, labels []domain.LabelName) ([]domain.LabelName, error) {
+	type listed struct {
+		Name domain.LabelName `json:"name"`
+	}
+	var page []listed
+	headers, err := r.Client.Request(ctx, http.MethodGet, r.path(fmt.Sprintf("/labels?per_page=%d", restPage)), nil, &page)
+	if err != nil {
+		return nil, fmt.Errorf("listing the repository's labels: %w", err)
+	}
+	more := nextLink(headers.Get("Link")) != ""
 	var missing []domain.LabelName
 	for _, label := range labels {
+		if slices.ContainsFunc(page, func(item listed) bool { return item.Name.Is(label) }) {
+			continue
+		}
+		if !more {
+			missing = append(missing, label)
+			continue
+		}
 		err := r.Client.Get(ctx, r.path("/labels/"+Quote(string(label))), nil)
 		switch {
 		case err == nil:
