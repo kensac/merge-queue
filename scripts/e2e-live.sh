@@ -5,6 +5,9 @@
 #
 #   SANDBOX_REPOSITORY=owner/name GITHUB_TOKEN=... scripts/e2e-live.sh <binary>
 #
+# It runs on Actions only (.github/workflows/e2e.yml): anywhere else the
+# queue leaves landing to the reconcile on Actions, so nothing would land.
+#
 # The sandbox needs .github/merge-queue.toml, a CI workflow its required
 # checks come from (on pull_request), and branch protection or a ruleset
 # requiring them, and no merge-queue workflow of its own (this script is the
@@ -13,7 +16,15 @@
 set -eu
 binary=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 : "${SANDBOX_REPOSITORY:?}" "${GITHUB_TOKEN:?}"
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+	echo "run this on Actions (the e2e workflow's live job): off Actions the queue does not land" >&2
+	exit 2
+fi
 export GH_TOKEN=$GITHUB_TOKEN GITHUB_REPOSITORY=$SANDBOX_REPOSITORY
+# The workflow this runs in is not the sandbox's: a watch that runs out with
+# a batch in flight has no reconcile to dispatch there. The rounds below are
+# the hand-over.
+unset GITHUB_WORKFLOW_REF
 # How many of the base's newest commits are searched for this run's: GitHub's
 # largest page, far more than other runs sharing the sandbox land meanwhile.
 recent_commits=100
@@ -52,7 +63,12 @@ echo "opened #$number"
 # a batch to be built, tested and landed.
 for round in 1 2 3 4 5 6; do
 	echo "reconcile $round"
-	"$binary" event --watch-minutes 5 || true
+	# Not a failure of the run: a watch that runs out with a batch in flight
+	# exits non-zero for want of a workflow to hand over to. Whether the pull
+	# request landed is what decides.
+	status=0
+	"$binary" event --watch-minutes 5 || status=$?
+	echo "reconcile $round exited $status"
 	state=$(gh pr view "$number" --repo "$SANDBOX_REPOSITORY" --json state --jq .state)
 	if [ "$state" != OPEN ]; then
 		break
