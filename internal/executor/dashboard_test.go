@@ -171,6 +171,34 @@ func TestBoxesTickedWithoutWriteAccessAreOnlyUnticked(t *testing.T) {
 	}
 }
 
+// A dry run of a ticked box changes no label, leaves the box ticked and
+// dispatches nothing.
+func TestADryRunOfATickedBoxWritesNothing(t *testing.T) {
+	t.Parallel()
+	w := dashboardWorld(t)
+	w.openPullRequest(1, file("a.txt"), label)
+	w.reconcileOK()
+	issue := w.dashboard()
+	var event executor.IssueEvent
+	event.Action = "edited"
+	event.Issue.Number = issue.Number
+	event.Issue.Body = strings.ReplaceAll(issue.Body, "- [ ]", "- [x]")
+	for _, label := range issue.Labels {
+		event.Issue.Labels = append(event.Issue.Labels, struct {
+			Name string `json:"name"`
+		}{label})
+	}
+	event.Sender.Login = "owner"
+	issue.Body = event.Issue.Body
+	before := len(w.gh.Writes())
+	if err := w.executor(true).ApplyDashboardEdit(context.Background(), event, "merge-queue.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if writes := w.gh.Writes()[before:]; len(writes) != 0 {
+		t.Fatalf("a dry run wrote: %v", writes)
+	}
+}
+
 func TestAnUnknownTickedBoxIsUntickedAndIgnored(t *testing.T) {
 	t.Parallel()
 	w := dashboardWorld(t)

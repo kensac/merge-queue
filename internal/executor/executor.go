@@ -594,7 +594,8 @@ func (e *Executor) DispatchReconcile(ctx context.Context, workflow string) error
 // It reads the State and never writes it, so it runs outside the queue's
 // concurrency group and is never superseded there. The next reconcile still
 // compares against the digest it saved and rewrites the comment whenever
-// what it finds differs.
+// what it finds differs. In a dry run it reads all the same and logs the two
+// writes instead of making them.
 func (e *Executor) RefreshStatusComment(ctx context.Context, number domain.PullRequestNumber) (bool, error) {
 	state, _, err := e.Store.Load(ctx)
 	if err != nil {
@@ -630,11 +631,17 @@ func (e *Executor) RefreshStatusComment(ctx context.Context, number domain.PullR
 		return false, nil
 	}
 	body := domain.QueuedComment(view, e.GitHub.Repository(), e.settings().QueueLabel)
-	if _, err := e.GitHub.WriteStatusComment(ctx, number, entry.StatusComment, body); err != nil {
+	err = e.writeCommand(fmt.Sprintf("rewrite the status comment on %s", number), func() error {
+		_, err := e.GitHub.WriteStatusComment(ctx, number, entry.StatusComment, body)
+		return err
+	})
+	if err != nil {
 		return false, err
 	}
 	description := domain.CommitStatusDescription(view.Summary)
-	return true, e.GitHub.SetCommitStatus(ctx, entry.QueuedHead, domain.StatusPending, description)
+	return true, e.writeCommand(fmt.Sprintf("set the commit status on %s", entry.QueuedHead.Short()), func() error {
+		return e.GitHub.SetCommitStatus(ctx, entry.QueuedHead, domain.StatusPending, description)
+	})
 }
 
 // BatchInFlight reports whether the saved state has a batch testing.

@@ -129,6 +129,45 @@ func TestStatusRewritesTheCommentFromTheSavedStateWithoutSavingIt(t *testing.T) 
 	}
 }
 
+// A dry run of /queue status reads what the comment would say and writes
+// neither it nor the commit status.
+func TestADryRunOfStatusWritesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(7, map[string]string{"a.txt": "a\n"}, "ready-to-merge")
+	state := domain.NewState()
+	state.Entries[7] = &domain.Entry{PullRequest: 7, QueuedHead: domain.CommitSHA(w.gh.PullRequests[7].Head), QueuedAt: "2026-01-01T00:00:00+00:00"}
+	dryRun := w.executor(true)
+	dryRun.Store = statestore.NewMemory(state)
+	before := len(w.gh.Writes())
+	if err := w.command(dryRun, commentEvent(7, "/queue status", "OWNER"), "q.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if writes := w.gh.Writes()[before:]; len(writes) != 0 {
+		t.Fatalf("a dry run wrote: %v", writes)
+	}
+}
+
+// A dry run of a command that changes labels changes none, acknowledges
+// nothing and dispatches nothing.
+func TestADryRunOfALabelCommandWritesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(7, map[string]string{"a.txt": "a\n"}, "ready-to-merge")
+	before := len(w.gh.Writes())
+	for _, body := range []string{"/queue hotfix", "/queue dequeue"} {
+		if err := w.command(w.executor(true), commentEvent(7, body, "OWNER"), "q.yml"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if writes := w.gh.Writes()[before:]; len(writes) != 0 {
+		t.Fatalf("a dry run wrote: %v", writes)
+	}
+	if labels := w.gh.PullRequests[7].Labels; !slices.Equal(labels, []string{"ready-to-merge"}) {
+		t.Fatalf("labels = %v", labels)
+	}
+}
+
 func TestAnUnauthorisedCommandChangesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "")
