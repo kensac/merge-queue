@@ -72,7 +72,7 @@ func ActsOnDashboardEdits(text string) bool {
 // is not taken for a trigger, and a form of `on:` YAML allows is not refused.
 type onBlock struct {
 	// inline is the value beside `on:`: an event, or a flow list or mapping
-	// of them.
+	// of them, which may also start on the next line.
 	inline string
 	// lines are otherwise the lines under it, up to the next top-level key,
 	// without comments and blank lines.
@@ -107,6 +107,11 @@ func readOn(text string) onBlock {
 		}
 		if match[1] != "" {
 			return onBlock{inline: listValue(match[1], under)}
+		}
+		if len(under) > 0 {
+			if first := strings.TrimSpace(under[0]); strings.HasPrefix(first, "[") || strings.HasPrefix(first, "{") {
+				return onBlock{inline: listValue(first, under[1:])}
+			}
 		}
 		return onBlock{lines: under}
 	}
