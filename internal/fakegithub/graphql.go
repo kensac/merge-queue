@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var alias = regexp.MustCompile(`(p\d+): pullRequest\(number: (\d+)\)`)
@@ -82,7 +83,7 @@ func (f *Fake) labelledPage(variables map[string]any, asked pageSizes) map[strin
 	var matching []*PullRequest
 	for _, number := range slices.Sorted(maps.Keys(f.PullRequests)) {
 		pullRequest := f.PullRequests[number]
-		if pullRequest.State == "OPEN" && slices.ContainsFunc(pullRequest.Labels, func(label string) bool {
+		if !pullRequest.Issue && pullRequest.State == "OPEN" && slices.ContainsFunc(pullRequest.Labels, func(label string) bool {
 			return carries(wanted, label)
 		}) {
 			matching = append(matching, pullRequest)
@@ -133,7 +134,7 @@ func (f *Fake) node(pullRequest *PullRequest, asked pageSizes) map[string]any {
 	}
 	var autoMerge any
 	if pullRequest.AutoMerge {
-		autoMerge = map[string]string{"enabledAt": "2026-01-01T00:00:00Z"}
+		autoMerge = map[string]string{"enabledAt": epoch.Format(time.RFC3339)}
 	}
 	node := map[string]any{
 		"id": pullRequest.nodeID(), "number": pullRequest.Number, "state": pullRequest.State, "isDraft": pullRequest.Draft,
