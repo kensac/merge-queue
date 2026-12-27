@@ -449,11 +449,13 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 	r.record(BatchLanded{Batch: batch})
 	r.recordFlakes(batch)
 	repository := r.snapshot.Repository
+	landedHeads := map[PullRequestNumber]CommitSHA{}
 	for _, number := range batch.Entries {
 		var comment *CommentID
 		var head CommitSHA
 		if entry := r.state.Entries[number]; entry != nil {
 			comment, head = entry.StatusComment, entry.QueuedHead
+			landedHeads[number] = head
 			delete(r.state.Entries, number)
 			r.rememberLanded(number, head)
 			r.remember(Exit{PullRequest: number, Kind: ExitLanded, QueuedAt: entry.QueuedAt,
@@ -483,11 +485,13 @@ func (r *Reconciliation) completeLanding(batch *Batch) {
 		r.retargetStackedOn(batch, number)
 	}
 	// Only once every entry is closed or retargeted, so that none stacked
-	// in the same batch still targets a head branch being deleted.
+	// in the same batch still targets a head branch being deleted. A branch
+	// pushed to since the landing (one a stopped reconcile made and this one
+	// completes) holds a commit that did not land, and is kept.
 	for _, number := range batch.Entries {
 		pullRequest := r.snapshot.PullRequests[number]
 		if pullRequest != nil && r.settings.DeleteHeadBranch && pullRequest.HeadRepository == repository &&
-			pullRequest.HeadBranch != r.settings.Base {
+			pullRequest.HeadBranch != r.settings.Base && pullRequest.Head == landedHeads[number] {
 			r.act(DeleteHeadBranch{Entry: number, Branch: pullRequest.HeadBranch})
 		}
 	}
