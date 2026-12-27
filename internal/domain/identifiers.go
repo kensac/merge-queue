@@ -5,6 +5,7 @@ package domain
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -50,6 +51,23 @@ type LabelName string
 // Is reports whether two names name the same label: GitHub matches label
 // names without regard to case.
 func (l LabelName) Is(other LabelName) bool { return strings.EqualFold(string(l), string(other)) }
+
+// repositoryURL is the address of a page of a repository ("owner/name"), such
+// as pull/7 or commit/<sha>. Every link the queue writes is built here, and
+// here alone the queue takes the repository to be on github.com.
+func repositoryURL(repository string, page ...string) string {
+	return "https://github.com/" + repository + "/" + strings.Join(page, "/")
+}
+
+// pullRequestURL is the address of a pull request's page.
+func pullRequestURL(repository string, number PullRequestNumber) string {
+	return repositoryURL(repository, "pull", strconv.Itoa(int(number)))
+}
+
+// commitURL is the address of a commit's page.
+func commitURL(repository string, commit CommitSHA) string {
+	return repositoryURL(repository, "commit", string(commit))
+}
 
 // Numbers renders pull request numbers as "#1, #2".
 func Numbers(entries []PullRequestNumber) string {

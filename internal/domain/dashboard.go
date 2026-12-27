@@ -164,7 +164,7 @@ func (d *dashboard) link(number PullRequestNumber) string {
 	if d.r.snapshot.Repository == "" {
 		return number.String()
 	}
-	return fmt.Sprintf("[%s](https://github.com/%s/pull/%d)", number, d.r.snapshot.Repository, int(number))
+	return fmt.Sprintf("[%s](%s)", number, pullRequestURL(d.r.snapshot.Repository, number))
 }
 
 // since is how long ago at was, to the minute; "" when the render leaves out
@@ -301,7 +301,7 @@ func (d *dashboard) batches() {
 	for _, batch := range r.state.Batches {
 		name := fmt.Sprintf("**%d**", batch.ID)
 		if number := r.snapshot.BatchPullRequests[batch.Branch]; number != 0 && r.snapshot.Repository != "" {
-			name = fmt.Sprintf("[**%d**](https://github.com/%s/pull/%d)", batch.ID, r.snapshot.Repository, int(number))
+			name = fmt.Sprintf("[**%d**](%s)", batch.ID, pullRequestURL(r.snapshot.Repository, number))
 		}
 		entries := make([]string, len(batch.Entries))
 		for i, number := range batch.Entries {
