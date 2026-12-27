@@ -11,8 +11,8 @@ The queue tells you what it is doing in three places:
 - **The run's log.** In the repository's Actions, open the latest "Merge
   queue" run, the `reconcile` job, the "Reconcile" step. It ends with a
   report: the required checks it found, its capacity, what happened
-  ("Events") and what it wrote ("Actions"), then a line starting `Waiting:`,
-  `Error:` or `Warning:` for anything that needs a person.
+  ("Events"), a line starting `Waiting:`, `Error:` or `Warning:` for
+  anything that may need a person, and what it wrote ("Actions").
 - **The job summary** of the same run, which has the same report and a week
   of analytics.
 
@@ -191,8 +191,11 @@ See [The dashboard's boxes do nothing](#the-dashboards-boxes-do-nothing).
 
 ## The "Reconcile" step fails
 
-The log ends with a line holding `msg="reconcile failed"` and the error,
-and the job summary has the same error after "Error:".
+The log has a line holding `msg="reconcile failed"` and the error, and the
+job summary has the same error after "Error:". If the report has a line
+starting `Error: batch` instead, the queue could not build or push that
+batch: the rest of the line is what git or GitHub answered, its pull requests
+stay queued, and the next reconcile tries again.
 
 > could not discover any check requirement
 
@@ -271,11 +274,10 @@ Read its status comment.
 > It joins a batch once its own required checks pass on its head.
 
 The line above it names the checks it is waiting on. The pull request joins
-a batch once they have passed on its own head. If its CI has finished and a check is still named,
-
-the required check's name on the base matches no job. Compare the name
-with the checks listed at the bottom of the pull request: a renamed job
-needs the rule (or `[checks] required`) renamed too.
+a batch once they have passed on its own head. If its CI has finished and a check is
+still named, the required check's name on the base matches no job. Compare
+the name with the checks listed at the bottom of the pull request: a renamed
+job needs the rule (or `[checks] required`) renamed too.
 
 To batch pull requests without waiting for their own CI at all, set
 `[batching] own_checks = "concurrent"` or `"supersede"`.
@@ -304,7 +306,7 @@ request (a pull request the workflow's own token opens starts no workflow).
 Open it yourself, and CI starts:
 
 ```sh
-gh pr create --base main --head merge-queue/batch-N --fill
+gh pr create --base main --head merge-queue/batch-N --title "Merge queue batch N" --body ""
 ```
 
 To stop doing that by hand, add the `MERGE_QUEUE_TOKEN` secret: step 5 of

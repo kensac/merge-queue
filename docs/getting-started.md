@@ -52,7 +52,8 @@ workflows = ["ci.yml"]
 
 That is a complete configuration. Every other key has a default:
 the base is `main`, the label is `ready-to-merge`, each pull request lands
-as one squashed commit. [configuration.md](configuration.md) lists every
+as one squashed commit. If your default branch is not `main`, name it in
+`base` under `[queue]`. [configuration.md](configuration.md) lists every
 key, and [`examples/merge-queue.toml`](../examples/merge-queue.toml) is a
 commented file to start from when you want more.
 
@@ -147,7 +148,7 @@ few minutes behind. To allow the trigger, see
 
 ```sh
 gh workflow run merge-queue.yml
-gh run watch "$(gh run list --workflow merge-queue.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run watch   # choose the "Merge queue" run; try again if it is not listed yet
 ```
 
 (Or: Actions, Merge queue, Run workflow.) The `reconcile` job's "Reconcile"
@@ -225,7 +226,7 @@ Waiting: merge-queue/batch-4 needs a batch pull request into the base to start i
 ```
 
 ```sh
-gh pr create --base main --head merge-queue/batch-4 --fill
+gh pr create --base main --head merge-queue/batch-4 --title "Merge queue batch 4" --body ""
 ```
 
 **Landed.** The required checks passed on the batch's commit, so the queue
