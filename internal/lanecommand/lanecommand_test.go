@@ -55,3 +55,14 @@ func TestTheTimeoutStopsTheCommandsChildrenToo(t *testing.T) {
 		})
 	}
 }
+
+// A pull request that changes no file gives the command no line to read: an
+// empty line would be a file with no name.
+func TestNoChangedFilesIsNoInputLine(t *testing.T) {
+	t.Parallel()
+	command := lanecommand.Command{Command: `while read -r f; do echo "file:$f"; done; echo end`, Dir: t.TempDir()}
+	lanes, err := command.LanesOf(context.Background(), &domain.PullRequest{Number: 7})
+	if err != nil || !slices.Equal(lanes, []string{"end"}) {
+		t.Fatalf("lanes = %q, %v", lanes, err)
+	}
+}

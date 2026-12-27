@@ -58,8 +58,16 @@ var EventKinds = []string{Landed, Evicted, Flaky, Frozen, Unfrozen}
 // [notify] webhook_secret's secret, as sha256=<hex>.
 const SignatureHeader = "X-Merge-Queue-Signature-256"
 
-// Timeout bounds one delivery.
+// Timeout bounds one delivery. Deliveries are made one after another inside
+// the reconcile, which holds the queue's concurrency group: ten seconds is
+// long for a webhook to answer in, and with every kind of destination down
+// it delays the next reconcile by well under a minute.
 const Timeout = 10 * time.Second
+
+// errorDetailLimit is how many bytes of a refusal's body are quoted in the
+// warning, which goes to the log and the job summary: enough for a service's
+// JSON error, not a whole error page.
+const errorDetailLimit = 500
 
 // Destination is where to send: Variable names the environment variable that
 // held URL, which is a secret (a webhook URL is its own credential).
@@ -98,9 +106,13 @@ type Payload struct {
 }
 
 // KindOf is the kind of an event worth telling people about, or "".
+//
+// A domain.BatchLandedThrough is not one: it is recorded before the base is
+// asked to move, which protection may refuse, and every batch that did land
+// through another has its own domain.BatchLanded.
 func KindOf(event domain.Event) string {
 	switch e := event.(type) {
-	case domain.BatchLanded, domain.BatchLandedThrough:
+	case domain.BatchLanded:
 		return Landed
 	case domain.EntryDeparted:
 		if e.Reason.Evicted() {
@@ -152,17 +164,18 @@ func (n Notifier) send(ctx context.Context, destination Destination, items []Ite
 		lines[i] = "- " + item.Text
 	}
 	heading := "Merge queue on " + n.Repository + ":\n"
-	text := heading + strings.Join(lines, "\n")
 	header := http.Header{"Content-Type": {"application/json"}}
 	var body []byte
 	switch destination.Kind {
 	case Slack:
-		body, _ = json.Marshal(map[string]string{"text": text})
+		body, _ = json.Marshal(map[string]string{"text": slackEscape(heading + strings.Join(lines, "\n"))})
 	case Discord:
 		// Discord would ping a mention; the queue only reports.
-		body, _ = json.Marshal(map[string]any{"content": fit(heading, lines, discordLimit), "allowed_mentions": map[string]any{"parse": []string{}}})
+		content := fit(heading, lines, discordLimit, utf8.RuneCountInString)
+		body, _ = json.Marshal(map[string]any{"content": content, "allowed_mentions": map[string]any{"parse": []string{}}})
 	case Ntfy:
-		body = []byte(strings.Join(lines, "\n"))
+		// The heading is the Title header, so the body is the lines alone.
+		body = []byte(fit("", lines, ntfyLimit, func(text string) int { return len(text) }))
 		header.Set("Content-Type", "text/plain")
 		header.Set("Title", "Merge queue on "+n.Repository)
 		if destination.Token != "" {
@@ -197,8 +210,10 @@ func (n Notifier) send(ctx context.Context, destination Destination, items []Ite
 		return fmt.Errorf("sending to %s: %w", destination.Variable, err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode >= 300 {
-		detail, _ := io.ReadAll(io.LimitReader(response.Body, 500))
+	// The client follows redirects, so anything that is not a success here is
+	// a refusal.
+	if response.StatusCode >= http.StatusMultipleChoices {
+		detail, _ := io.ReadAll(io.LimitReader(response.Body, errorDetailLimit))
 		return fmt.Errorf("sending to %s: %s: %s", destination.Variable, response.Status, strings.TrimSpace(string(detail)))
 	}
 	return nil
@@ -208,24 +223,45 @@ func unset(variable string) error {
 	return fmt.Errorf("%s is not set in the action step's environment", variable)
 }
 
+// slackEscaper escapes the three characters Slack gives a meaning in a
+// message's text, and no others, as its formatting rules ask: unescaped, a
+// title or a check's name holding <!channel> pings the channel, and one
+// holding < or & is mangled.
+var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// slackEscape is text as Slack shows it literally: the queue only reports,
+// and much of what it reports (an issue's title, a check's name) is written
+// by other people.
+func slackEscape(text string) string { return slackEscaper.Replace(text) }
+
 // discordLimit is the most characters (runes) Discord takes in a message's
 // content; it refuses a longer one whole.
 const discordLimit = 2000
 
-// fit is heading and the lines, one to a line, in at most limit runes: the
-// whole lines that fit, then "- ... and N more" for those left out. A first
-// line too long by itself is cut, ending in an ellipsis.
-func fit(heading string, lines []string, limit int) string {
-	if text := heading + strings.Join(lines, "\n"); utf8.RuneCountInString(text) <= limit {
+// ntfyLimit is the most bytes ntfy takes as a message: a longer body becomes
+// an attachment named attachment.txt, or is refused where the server keeps
+// none. It is the server's default (message-size-limit, 4k), which a
+// self-hosted server can change.
+const ntfyLimit = 4096
+
+// ellipsis ends a line that was cut.
+const ellipsis = "…"
+
+// fit is heading and the lines, one to a line, in at most limit of what size
+// measures (runes for Discord, bytes for ntfy): the whole lines that fit,
+// then "- ... and N more" for those left out. A first line too long by
+// itself is cut, ending in an ellipsis.
+func fit(heading string, lines []string, limit int, size func(string) int) string {
+	if text := heading + strings.Join(lines, "\n"); size(text) <= limit {
 		return text
 	}
 	more := func(left int) string { return fmt.Sprintf("- ... and %d more", left) }
-	room := limit - utf8.RuneCountInString(heading)
+	room := limit - size(heading)
 	kept := 0
 	for used := 0; kept < len(lines); kept++ {
 		// Each line kept leaves room for its newline and the marker's.
-		used += utf8.RuneCountInString(lines[kept]) + 1
-		if used+utf8.RuneCountInString(more(len(lines)-kept-1)) > room {
+		used += size(lines[kept]) + 1
+		if used+size(more(len(lines)-kept-1)) > room {
 			break
 		}
 	}
@@ -236,11 +272,22 @@ func fit(heading string, lines []string, limit int) string {
 	if len(lines) > 1 {
 		tail = "\n" + more(len(lines)-1)
 	}
-	first := []rune(lines[0])
-	if cut := room - utf8.RuneCountInString(tail) - 1; cut > 0 && cut < len(first) {
-		first = append(first[:cut], '…')
+	return heading + cut(lines[0], room-size(tail)-size(ellipsis), size) + ellipsis + tail
+}
+
+// cut is the longest run of whole characters from the start of text that
+// size measures at no more than limit, so a limit in bytes never splits a
+// character.
+func cut(text string, limit int, size func(string) int) string {
+	end := 0
+	for end < len(text) {
+		_, width := utf8.DecodeRuneInString(text[end:])
+		if limit -= size(text[end : end+width]); limit < 0 {
+			break
+		}
+		end += width
 	}
-	return heading + string(first) + tail
+	return text[:end]
 }
 
 // Sign is a webhook body's signature header value.

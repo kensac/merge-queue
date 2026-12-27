@@ -4,7 +4,8 @@
 //	merge-queue doctor            check everything the queue needs
 //	merge-queue run [--dry-run]   one reconcile run
 //	merge-queue event             reconcile for an Actions event
-//	merge-queue command           apply the /queue command in an issue_comment event
+//	merge-queue command           apply the /queue command in an issue_comment event, or the
+//	                              boxes ticked on the dashboard issue in an issues event
 //	merge-queue check-setup       check the calling repository's wiring
 //	merge-queue version           print the version
 //
