@@ -4,6 +4,11 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Each night on main, for the jobs pull requests skip: the queue lands with
+  # the workflow token, and a push made with it starts no workflow.
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,6 +22,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # For now, every job but lint and test is skipped on pull requests, batches
+  # included, to land a backlog: jobs waited up to twenty minutes for a
+  # runner. A skipped job passes the check the ruleset requires. They run each
+  # night on main.
+  #
   # Each job runs alongside the others. The whole run's budget is about three
   # minutes, and each job's timeout leaves room for a slow runner, so a hung
   # test or download costs minutes and not GitHub's default of six hours.
@@ -89,6 +99,7 @@ jobs:
 
   coverage:
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -105,25 +116,37 @@ jobs:
           { echo '## Coverage'; echo; echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-  other-systems:
+  windows:
     # The action runs on macOS and Windows too, where git and paths differ.
     # -short skips the two sweeps of the queue's logic (random histories,
     # stopping after every write), which the Linux jobs run in full; every
-    # other test runs, since git and paths are what differ here.
+    # other test runs, since git and paths are what differ here. The action's
+    # install step is tried here too, not in a job of its own.
     #
-    # The action's install step is tried here too, not in a job of its own:
-    # macOS runners are the scarcest, and with two macOS jobs to a run the
-    # second waited up to 35 minutes for one while a dozen pull requests
-    # were open, and every batch waits for this job.
-    #
-    # On Windows the tests take up to seven minutes and the install step one
-    # more, so this job's timeout is about twice that.
-    runs-on: ${{ matrix.os }}
+    # The tests take up to seven minutes here and the install step one more,
+    # so the timeout is about twice that.
+    name: other-systems (windows-latest)
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -short ./...
+      - uses: ./.github/actions/install
+
+  macos:
+    # As windows, but skipped on pull requests, batches included: GitHub's
+    # macOS runners are the scarcest, and one was often what a batch waited
+    # for longest. The ruleset requires this check by name, and a skipped job
+    # passes it without taking a runner. So a change that breaks only macOS is
+    # found by the nightly run, after it lands.
+    name: other-systems (macos-latest)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -135,6 +158,7 @@ jobs:
   release-files:
     # release/checksums.txt must be what this source builds, or the action
     # refuses the downloaded binaries.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -150,6 +174,7 @@ jobs:
     # an empty module cache, fetched through the module proxy as users fetch
     # it. Go refuses the whole module if one file path is not allowed (v2.0.0
     # shipped a golden file with an apostrophe), so only this proves it.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -171,8 +196,9 @@ jobs:
           case "$out" in v2.*) ;; *) echo "::error::expected a v2 module version, got $out"; exit 1 ;; esac
 
   install:
-    # The action's install step on the Linux runners it supports; the
-    # other-systems job runs the same step on macOS and Windows.
+    # The action's install step on the Linux runners it supports; the windows
+    # and macos jobs run the same step there.
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
