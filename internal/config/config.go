@@ -90,20 +90,24 @@ func Default() Config {
 	}
 }
 
-// known is every key the parser accepts, by table: the keys of Reference,
-// and the reason beside each number that needs one. Reference is the one
-// list, so a key cannot be accepted and undocumented.
-var known = knownKeys()
+// tableNames are the tables the parser accepts, in the order of Reference,
+// and known every key of each: the keys of Reference, and the reason beside
+// each number that needs one. Reference is the one list, so a key cannot be
+// accepted and undocumented.
+var tableNames, known = knownKeys()
 
-func knownKeys() map[string][]string {
-	keys := map[string][]string{}
+func knownKeys() (names []string, keys map[string][]string) {
+	keys = map[string][]string{}
 	for _, key := range Reference {
+		if _, seen := keys[key.Table]; !seen {
+			names = append(names, key.Table)
+		}
 		keys[key.Table] = append(keys[key.Table], key.Name)
 		if key.Reasoned {
 			keys[key.Table] = append(keys[key.Table], key.Name+reasonSuffix)
 		}
 	}
-	return keys
+	return names, keys
 }
 
 // reasonSuffix names the key holding the reason for a number: wait_reason
@@ -142,12 +146,9 @@ func (p problems) err() error { return errors.Join(p...) }
 
 // Parse checks a decoded configuration and fills in the defaults.
 func Parse(data map[string]any) (Config, error) {
-	tables, err := tablesOf(data)
-	if err != nil {
-		return Config{}, err
-	}
 	c := Default()
 	var found problems
+	tables := tablesOf(data, &found)
 	// Reference says which keys bound behaviour with a number, so the
 	// documented keys and the refused ones are the same.
 	for _, key := range Reference {
@@ -171,9 +172,10 @@ func Parse(data map[string]any) (Config, error) {
 }
 
 // tablesOf is the configuration's tables by name, each known one present
-// (empty when the file leaves it out), refusing a section or a key the
-// parser does not know.
-func tablesOf(data map[string]any) (map[string]table, error) {
+// (empty when the file leaves it out), adding to found each section and key
+// the parser does not know. Tables are visited in the order of the
+// reference, so one file is refused with the same words on every run.
+func tablesOf(data map[string]any, found *problems) map[string]table {
 	var sections []string
 	for name := range data {
 		if _, ok := known[name]; !ok {
@@ -182,28 +184,30 @@ func tablesOf(data map[string]any) (map[string]table, error) {
 	}
 	if len(sections) > 0 {
 		sort.Strings(sections)
-		return nil, errorf("unknown sections: %s", quoteAll(sections))
+		found.add(errorf("unknown sections: %s", quoteAll(sections)))
 	}
 	tables := map[string]table{}
-	for name, keys := range known {
+	for _, name := range tableNames {
 		raw, present := data[name]
 		values, ok := raw.(map[string]any)
 		if present && !ok {
-			return nil, errorf("[%s] must be a table", name)
+			found.add(errorf("[%s] must be a table", name))
 		}
 		var unknown []string
 		for key := range values {
-			if !slices.Contains(keys, key) {
+			if !slices.Contains(known[name], key) {
 				unknown = append(unknown, key)
 			}
 		}
 		if len(unknown) > 0 {
 			sort.Strings(unknown)
-			return nil, errorf("unknown keys in [%s]: %s", name, quoteAll(unknown))
+			found.add(errorf("unknown keys in [%s]: %s", name, quoteAll(unknown)))
 		}
+		// A section that is not a table is read as an empty one: its
+		// problem is recorded, and the other tables are still checked.
 		tables[name] = table{name, values}
 	}
-	return tables, nil
+	return tables
 }
 
 // parseQueue reads [queue]: the branches and labels the queue works with,
@@ -638,7 +642,7 @@ func parseLanes(lanes table, c *Config) error {
 		return found.err()
 	}
 	c.LanePaths = map[string][]string{}
-	for name := range paths {
+	for _, name := range slices.Sorted(maps.Keys(paths)) {
 		if name == "" || strings.ContainsAny(name, "+ \t") {
 			found.add(errorf("[lanes] paths: %q cannot name a lane", name))
 			continue

@@ -135,6 +135,25 @@ func TestCommandAssociationsAreLoadedInCapitals(t *testing.T) {
 	}
 }
 
+// A typo in each of several tables is one edit to fix, and the same file is
+// refused with the same words on every run.
+func TestUnknownKeysInSeveralTablesAreAllReportedInAStableOrder(t *testing.T) {
+	t.Parallel()
+	text := "notify = 1\n[queue]\nx = 1\n[capacity]\nz = 1\ny = 1\n[lanes]\npaths = { b = 1, \"a+\" = [], c = 2 }\n"
+	const want = `unknown keys in [queue]: "x"
+unknown keys in [capacity]: "y", "z"
+[notify] must be a table
+[lanes] paths: "a+" cannot name a lane
+[lanes] paths: b must be a list of globs
+[lanes] paths: c must be a list of globs`
+	for range 20 {
+		_, err := config.ParseTOML(text)
+		if err == nil || err.Error() != want {
+			t.Fatalf("err = %v\nwant\n%s", err, want)
+		}
+	}
+}
+
 func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 	t.Parallel()
 	_, err := config.ParseTOML(checksSection + "[queue]\nbase = 1\nlabel = 2\n")
