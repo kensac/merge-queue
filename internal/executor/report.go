@@ -32,9 +32,10 @@ func (e *Executor) ReconcileAndReport(ctx context.Context, out, summary io.Write
 		}
 		return true
 	}
-	writeReport(report, e.DryRun, out)
+	base := e.settings().Base
+	writeReport(report, base, e.DryRun, out)
 	if summary != nil {
-		writeSummary(report, summary)
+		writeSummary(report, base, summary)
 	}
 	return len(report.Errors) > 0
 }
@@ -47,7 +48,14 @@ func joinCheckNames(names []domain.CheckName) string {
 	return strings.Join(parts, ", ")
 }
 
-func writeReport(report *Report, dryRun bool, out io.Writer) {
+// openByHand is how a batch waiting for its pull request gets one: the
+// reader of a run log has the branch and nothing else.
+func openByHand(branch, base domain.BranchName) string {
+	return fmt.Sprintf("set the action's pull-request-token, or open it with "+
+		"`gh pr create --base %s --head %s --fill`", base, branch)
+}
+
+func writeReport(report *Report, base domain.BranchName, dryRun bool, out io.Writer) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Check requirements: %s\n", joinCheckNames(report.Requirements))
 	fmt.Fprintf(&b, "Capacity: %d batches (%s)\n", report.Capacity, report.CapacityReason)
@@ -60,7 +68,8 @@ func writeReport(report *Report, dryRun bool, out io.Writer) {
 		fmt.Fprintf(&b, "  - %s\n", line)
 	}
 	for _, branch := range report.AwaitingPullRequest {
-		fmt.Fprintf(&b, "Waiting: %s needs a batch pull request into the base to start its checks\n", branch)
+		fmt.Fprintf(&b, "Waiting: %s needs a batch pull request into the base to start its checks: %s\n",
+			branch, openByHand(branch, base))
 	}
 	for _, line := range report.Errors {
 		fmt.Fprintf(&b, "Error: %s\n", line)
@@ -83,7 +92,7 @@ func writeReport(report *Report, dryRun bool, out io.Writer) {
 	_, _ = io.WriteString(out, b.String())
 }
 
-func writeSummary(report *Report, out io.Writer) {
+func writeSummary(report *Report, base domain.BranchName, out io.Writer) {
 	var b strings.Builder
 	b.WriteString("## Merge queue\n\n")
 	fmt.Fprintf(&b, "Check requirements: %s\n\n", joinCheckNames(report.Requirements))
@@ -96,7 +105,8 @@ func writeSummary(report *Report, out io.Writer) {
 		fmt.Fprintf(&b, "- %s\n", line)
 	}
 	for _, branch := range report.AwaitingPullRequest {
-		fmt.Fprintf(&b, "\n**Waiting:** `%s` needs a batch pull request into the base\n", branch)
+		fmt.Fprintf(&b, "\n**Waiting:** `%s` needs a batch pull request into the base to start its checks: %s\n",
+			branch, openByHand(branch, base))
 	}
 	for _, line := range report.Errors {
 		fmt.Fprintf(&b, "\n**Error:** %s\n", line)

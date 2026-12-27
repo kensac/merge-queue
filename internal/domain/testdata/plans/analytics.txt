@@ -6,7 +6,7 @@
 
 | Evicted because | Pull requests |
 | --- | --: |
-| it does not apply cleanly; rebase it onto main and label it again | 1 |
+| it does not apply cleanly; rebase it and label it again | 1 |
 
 | Flaky check | Flakes |
 | --- | --: |

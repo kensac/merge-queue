@@ -647,7 +647,11 @@ func (a *applier) fastForwardBase(ctx context.Context, landing domain.FastForwar
 	})
 	if err != nil {
 		slog.Warn("landing was refused", "batch", int(landing.Batch), "error", err)
-		a.report.Warnings = append(a.report.Warnings, fmt.Sprintf("landing batch %d: %v", landing.Batch, err))
+		// Say what follows: a bare 422 reads as a failure someone must fix,
+		// and most are protection waiting on something that then arrives.
+		a.report.Warnings = append(a.report.Warnings, fmt.Sprintf("landing batch %d: GitHub refused the fast-forward, "+
+			"so the batch stays and the next reconcile tries again (protection may require more than the queue's "+
+			"required checks, such as each pull request's own): %v", landing.Batch, err))
 		return false
 	}
 	return true
@@ -711,8 +715,7 @@ func (e *Executor) DispatchReconcile(ctx context.Context, workflow string) error
 // queued.
 //
 // It reads the State and never writes it, so it runs outside the queue's
-// concurrency group and is never superseded there. In a dry run the comment
-// and the commit status are logged instead of written. The next reconcile still
+// concurrency group and is never superseded there. The next reconcile still
 // compares against the digest it saved and rewrites the comment whenever
 // what it finds differs. In a dry run it reads all the same and logs the two
 // writes instead of making them.

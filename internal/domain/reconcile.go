@@ -290,7 +290,10 @@ func (r *Reconciliation) removeEntry(number PullRequestNumber, reason DepartureR
 func (r *Reconciliation) announceDeparture(number PullRequestNumber, head CommitSHA, comment *CommentID,
 	reason DepartureReason, detail string,
 ) {
-	r.act(WriteStatusComment{Entry: number, Comment: comment, Body: DepartedComment(reason, detail)})
+	r.act(WriteStatusComment{
+		Entry: number, Comment: comment,
+		Body: DepartedComment(reason, detail, r.settings.Base, r.settings.QueueLabel),
+	})
 	if pullRequest := r.snapshot.PullRequests[number]; pullRequest != nil && pullRequest.State == PullRequestOpen {
 		if labels := pullRequest.LabelsAmong(r.settings.QueueLabels()...); len(labels) > 0 {
 			r.act(RemoveLabels{Entry: number, Labels: labels})
@@ -989,6 +992,9 @@ func viewOf(settings Settings, state *State, snapshot *Snapshot, position, total
 ) EntryView {
 	view := EntryView{Position: position, Total: total, Freezes: snapshot.Freezes,
 		Base: settings.Base, Style: settings.landingStyle()}
+	if pullRequest := snapshot.PullRequests[number]; pullRequest != nil {
+		view.QueueLabels = pullRequest.LabelsAmong(settings.QueueLabels()...)
+	}
 	if batch := state.BatchHolding(number); batch != nil {
 		progress := "starting checks"
 		if verdict, judged := snapshot.BatchVerdicts[batch.ID]; judged {

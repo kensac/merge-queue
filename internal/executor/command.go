@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/kensac/merge-queue/v2/internal/commands"
 	"github.com/kensac/merge-queue/v2/internal/domain"
@@ -84,8 +85,11 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		return nil
 	}
 	if !commands.Authorised(event.Comment.AuthorAssociation, associations) {
-		slog.Warn("ignoring /queue from an author without write access", "entry", int(number),
-			"user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation)
+		// What decides is the association, not write access: say which
+		// were allowed, so the log shows the key to change.
+		slog.Warn("ignoring /queue from an author whose association is not in [queue] command_associations",
+			"entry", int(number), "user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation,
+			"allowed", strings.Join(associations, ","))
 		return nil
 	}
 	mayCommand, permissionErr := e.roleMayCommand(ctx, number, event)
@@ -116,8 +120,19 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		return err
 	}
 	if command == commands.Status {
-		if _, err := e.RefreshStatusComment(ctx, number); err != nil {
+		queued, err := e.RefreshStatusComment(ctx, number)
+		if err != nil {
 			return err
+		}
+		if !queued {
+			// No status comment to rewrite: without a reply, whoever asked
+			// would get a reaction and no status.
+			err := e.writeCommand(fmt.Sprintf("reply that %s is not queued", number), func() error {
+				return e.GitHub.ReplyToComment(ctx, number, commands.NotQueuedReply(e.settings().QueueLabel))
+			})
+			if err != nil {
+				return err
+			}
 		}
 	}
 	err = e.writeCommand(fmt.Sprintf("acknowledge /queue %s on %s", command, number), func() error {

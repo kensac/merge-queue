@@ -51,7 +51,7 @@
 
 ### Evicted
 
-- [ ] Requeue [#9](https://github.com/o/r/pull/9) Rename \| things: it does not apply cleanly; rebase it onto main and label it again, 4h 0m ago <!-- mq:action=requeue pr=9 -->
+- [ ] Requeue [#9](https://github.com/o/r/pull/9) Rename \| things: it does not apply cleanly; rebase it and label it again, 4h 0m ago <!-- mq:action=requeue pr=9 -->
 
 <details><summary><b>Flaky checks this week</b> (1)</summary>
 
@@ -71,7 +71,7 @@ Failed on a batch, then passed when the queue retried them.
 
 | Evicted because | Pull requests |
 | --- | --: |
-| it does not apply cleanly; rebase it onto main and label it again | 1 |
+| it does not apply cleanly; rebase it and label it again | 1 |
 
 </details>
 

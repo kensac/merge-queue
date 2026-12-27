@@ -36,9 +36,9 @@ flowchart LR
   Comment commands (`/queue`, `/queue hotfix`, `/queue priority <level>`,
   `/queue dequeue`, `/queue freeze`) only change labels, in a job of their
   own outside the queue's concurrency group, so a cancelled pending run never
-  loses one; `/queue status` rewrites the status comment. A command is the
-  first thing in its comment: the workflow starts no job for a comment that
-  does not begin with `/queue`.
+  loses one; `/queue status` rewrites the status comment, or says that the
+  pull request is not queued. A command is the first thing in its comment: the
+  workflow starts no job for a comment that does not begin with `/queue`.
 - **A batch is a branch** built from the base with one squashed commit per pull
   request (its title and number as the subject, its body as the message), with
   a pull request into the base named "Merge queue batch N" whose CI judges it.
@@ -51,9 +51,11 @@ flowchart LR
   compare-and-swap. Everything else is read back from GitHub on every run, so
   a crashed run loses nothing.
 - **A landed pull request is closed**, not merged, with a link to its commit
-  on the base, and its branch is deleted.
+  on the base, and its branch is deleted. With `[queue] landing = "merge"` a
+  batch holds a merge commit per pull request instead, and GitHub shows each
+  as merged.
 - **The queue keeps a status comment** on each pull request it holds:
-  position, batch, CI link, or why it was removed.
+  position, batch, CI link, or why it was removed and what to do about it.
 - A pull request that changes `.github/workflows` cannot be pushed with the
   workflow token, so the queue removes it and says so: merge it directly.
 
@@ -136,7 +138,8 @@ by symptom, and what to do about each.
 3. Optionally add a `MERGE_QUEUE_TOKEN` secret: a fine-grained token with pull
    requests write and no contents access. It opens each batch's pull request,
    because a pull request the workflow token opens starts no CI. Without it
-   the run log says "needs a pull request", and someone opens it:
+   the run log and the job summary say which batch branch "needs a batch
+   pull request", and someone opens it with the command they give:
    `gh pr create --base main --head merge-queue/batch-N --fill`.
 
 4. Optionally tell people what the queue does: `[notify]` names, for Slack,
