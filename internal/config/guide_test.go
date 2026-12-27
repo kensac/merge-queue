@@ -105,7 +105,7 @@ func TestTheReferenceShowsRealRefusals(t *testing.T) {
 var recipes = map[string]func(c *config.Config) bool{
 	"minimal.toml": func(c *config.Config) bool {
 		want := config.Default()
-		return c.Settings.Base == want.Base && c.QueueLabel == want.QueueLabel && c.LandingStyle == want.LandingStyle &&
+		return c.Base == want.Base && c.QueueLabel == want.QueueLabel && c.LandingStyle == want.LandingStyle &&
 			slices.Equal(c.RequirementSources, want.RequirementSources) && len(c.Notify) == 0 && len(c.LanePaths) == 0
 	},
 	"no-branch-protection.toml": func(c *config.Config) bool {
