@@ -116,9 +116,9 @@ func (e *Executor) now() string {
 func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*domain.Snapshot, error) {
 	settings := e.settings()
 	snapshot := &domain.Snapshot{
-		Repository: e.GitHub.Repository(), BatchVerdicts: map[domain.BatchID]domain.Verdict{},
-		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: e.now(),
-		BatchPullRequests: map[domain.BranchName]domain.PullRequestNumber{},
+		Repository: e.GitHub.Repository(), Now: e.now(),
+		OpenBatchPullRequests: map[domain.BranchName]bool{},
+		BatchPullRequests:     map[domain.BranchName]domain.PullRequestNumber{},
 	}
 	labels := append(append(settings.QueueLabels(), settings.FreezeLabel), settings.PriorityLabels()...)
 	if settings.Dashboard {
@@ -128,8 +128,8 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 	for _, batch := range state.Batches {
 		named = append(named, batch.Entries...)
 	}
-	batchChecks := make([][]domain.Check, len(state.Batches))
 	var reads reads
+	batchChecks := e.readBatchChecks(ctx, &reads, state.Batches)
 	reads.do(func() (err error) {
 		snapshot.MissingLabels, err = e.GitHub.MissingLabels(ctx, labels)
 		return err
@@ -150,31 +150,7 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		snapshot.Freezes, err = e.GitHub.Freezes(ctx, settings.FreezeLabel)
 		return err
 	})
-	for i, batch := range state.Batches {
-		reads.do(func() (err error) {
-			batchChecks[i], err = e.GitHub.ChecksOn(ctx, batch.Candidate)
-			return err
-		})
-	}
-	// Every batch branch, not only the state's: a reconcile that stopped
-	// before writing the state may have opened the pull request of a batch
-	// this one rebuilds under the same BatchID.
-	reads.do(func() (err error) {
-		if snapshot.BatchBranches, err = e.GitHub.BatchBranches(ctx); err != nil {
-			return err
-		}
-		numbers, err := e.batchPullRequests(ctx, snapshot.BatchBranches)
-		if err != nil {
-			return err
-		}
-		for i, branch := range snapshot.BatchBranches {
-			if numbers[i] != 0 {
-				snapshot.OpenBatchPullRequests[branch] = true
-				snapshot.BatchPullRequests[branch] = numbers[i]
-			}
-		}
-		return nil
-	})
+	reads.do(func() error { return e.readBatchPullRequests(ctx, snapshot) })
 	reads.do(func() (err error) {
 		snapshot.Capacity, snapshot.CapacityReason, err = e.GitHub.Capacity(ctx)
 		return err
@@ -187,31 +163,72 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		return nil, err
 	}
 	var err error
-	for i, batch := range state.Batches {
-		if snapshot.BatchVerdicts[batch.ID], err = domain.Judge(batchChecks[i], snapshot.Requirements); err != nil {
-			return nil, err
-		}
+	if snapshot.BatchVerdicts, err = judgeBatches(state.Batches, batchChecks, snapshot.Requirements); err != nil {
+		return nil, err
 	}
 	if snapshot.WorkflowRunsGoing, err = e.workflowRunsGoing(ctx, state, snapshot); err != nil {
 		return nil, err
 	}
-	snapshot.LandedBatches = map[domain.BatchID]bool{}
-	if len(state.Batches) > 0 && snapshot.BaseHead != state.Batches[0].BatchBase {
-		// A landing through a later batch lands every batch before it.
-		for _, batch := range state.Batches {
-			landed := snapshot.BaseHead == batch.Candidate
-			if !landed {
-				if landed, err = e.GitHub.Contains(ctx, batch.Candidate, snapshot.BaseHead); err != nil {
-					return nil, err
-				}
-			}
-			if !landed {
-				break
-			}
-			snapshot.LandedBatches[batch.ID] = true
-		}
+	if snapshot.LandedBatches, err = e.landedBatches(ctx, state.Batches, snapshot.BaseHead); err != nil {
+		return nil, err
 	}
 	return snapshot, nil
+}
+
+// readBatchChecks has reads read the checks on each batch's candidate
+// commit. The checks, in the batches' order, are there once reads has
+// waited.
+func (e *Executor) readBatchChecks(ctx context.Context, reads *reads, batches []*domain.Batch) [][]domain.Check {
+	checks := make([][]domain.Check, len(batches))
+	for i, batch := range batches {
+		reads.do(func() (err error) {
+			checks[i], err = e.GitHub.ChecksOn(ctx, batch.Candidate)
+			return err
+		})
+	}
+	return checks
+}
+
+// judgeBatches judges each batch's checks, in the batches' order, against
+// the requirements.
+func judgeBatches(batches []*domain.Batch, checks [][]domain.Check, requirements []domain.CheckRequirement,
+) (map[domain.BatchID]domain.Verdict, error) {
+	verdicts := make(map[domain.BatchID]domain.Verdict, len(batches))
+	for i, batch := range batches {
+		verdict, err := domain.Judge(checks[i], requirements)
+		if err != nil {
+			return nil, err
+		}
+		verdicts[batch.ID] = verdict
+	}
+	return verdicts, nil
+}
+
+// landedBatches are the batches the base already contains, as after a
+// landing whose reconcile stopped before writing the State. A landing
+// through a later batch lands every batch before it, so they are the first
+// batches up to one the base does not contain; none while the base is where
+// the first batch was built.
+func (e *Executor) landedBatches(ctx context.Context, batches []*domain.Batch, baseHead domain.CommitSHA,
+) (map[domain.BatchID]bool, error) {
+	landed := map[domain.BatchID]bool{}
+	if len(batches) == 0 || baseHead == batches[0].BatchBase {
+		return landed, nil
+	}
+	for _, batch := range batches {
+		contained := baseHead == batch.Candidate
+		if !contained {
+			var err error
+			if contained, err = e.GitHub.Contains(ctx, batch.Candidate, baseHead); err != nil {
+				return nil, err
+			}
+		}
+		if !contained {
+			break
+		}
+		landed[batch.ID] = true
+	}
+	return landed, nil
 }
 
 // readCommandLanes names the lanes of the snapshot's open pull requests with
@@ -248,11 +265,17 @@ func (e *Executor) readCommandLanes(ctx context.Context, snapshot *domain.Snapsh
 	return nil
 }
 
-// batchPullRequests reads the open pull request from each batch branch (0
-// where there is none): one request a branch, at once like the snapshot's
-// other reads, since one after another they are the slowest read of a chain
-// of batches.
-func (e *Executor) batchPullRequests(ctx context.Context, branches []domain.BranchName) ([]domain.PullRequestNumber, error) {
+// readBatchPullRequests reads the batch branches and the open pull request
+// from each: one request a branch, at once like the snapshot's other reads,
+// since one after another they are the slowest read of a chain of batches.
+// Every batch branch, not only the state's: a reconcile that stopped before
+// writing the state may have opened the pull request of a batch this one
+// rebuilds under the same BatchID.
+func (e *Executor) readBatchPullRequests(ctx context.Context, snapshot *domain.Snapshot) error {
+	branches, err := e.GitHub.BatchBranches(ctx)
+	if err != nil {
+		return err
+	}
 	numbers := make([]domain.PullRequestNumber, len(branches))
 	var reads reads
 	for i, branch := range branches {
@@ -261,7 +284,17 @@ func (e *Executor) batchPullRequests(ctx context.Context, branches []domain.Bran
 			return err
 		})
 	}
-	return numbers, reads.wait()
+	if err := reads.wait(); err != nil {
+		return err
+	}
+	snapshot.BatchBranches = branches
+	for i, branch := range branches {
+		if numbers[i] != 0 {
+			snapshot.OpenBatchPullRequests[branch] = true
+			snapshot.BatchPullRequests[branch] = numbers[i]
+		}
+	}
+	return nil
 }
 
 // workflowRunsGoing reads which of the batches' workflow runs to rerun have
@@ -440,9 +473,15 @@ func (a *applier) write(action domain.Action, write func() error) error {
 	return nil
 }
 
+// domainTypeName is the name of a domain action's or event's type, as the
+// logs name it: FastForwardBase, BatchLanded.
+func domainTypeName(value any) string {
+	return strings.TrimPrefix(fmt.Sprintf("%T", value), "domain.")
+}
+
 // eventAttributes are an event's structured log keys.
 func eventAttributes(event domain.Event) []any {
-	attributes := []any{"event", strings.TrimPrefix(fmt.Sprintf("%T", event), "domain.")}
+	attributes := []any{"event", domainTypeName(event)}
 	switch e := event.(type) {
 	case domain.EntryQueued:
 		attributes = append(attributes, "entry", int(e.Entry))
@@ -463,7 +502,7 @@ func eventAttributes(event domain.Event) []any {
 // logAttributes are an action's structured log keys: action, and entry,
 // batch and attempt where it has them.
 func logAttributes(action domain.Action) []any {
-	attributes := []any{"action", strings.TrimPrefix(fmt.Sprintf("%T", action), "domain.")}
+	attributes := []any{"action", domainTypeName(action)}
 	switch act := action.(type) {
 	case domain.PushBatchBranch:
 		attributes = append(attributes, "batch", int(act.Batch))
