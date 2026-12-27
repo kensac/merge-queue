@@ -41,25 +41,43 @@ func MatchPathGlob(pattern, name string) bool {
 	return matchSegments(strings.Split(pattern, "/"), strings.Split(name, "/"))
 }
 
+// matchSegments matches segment by segment, in time proportional to the
+// pattern's length times the path's whatever the pattern holds: a pull
+// request's paths are its author's to choose, and every reconcile matches
+// each of them. Since ** matches any run of segments, only the last ** met
+// ever needs to take one more: a mismatch after it restarts there, never at
+// an earlier one.
 func matchSegments(pattern, name []string) bool {
-	for len(pattern) > 0 {
-		if pattern[0] == "**" {
-			for skip := 0; skip <= len(name); skip++ {
-				if matchSegments(pattern[1:], name[skip:]) {
-					return true
-				}
-			}
+	p, n := 0, 0
+	// lastStar is the last ** met, or -1, and taken how many of the path's
+	// segments are behind what it has matched so far.
+	lastStar, taken := -1, 0
+	for n < len(name) {
+		switch {
+		case p < len(pattern) && pattern[p] == "**":
+			lastStar, taken = p, n
+			p++
+		case p < len(pattern) && matchSegment(pattern[p], name[n]):
+			p++
+			n++
+		case lastStar >= 0:
+			taken++
+			p, n = lastStar+1, taken
+		default:
 			return false
 		}
-		if len(name) == 0 {
-			return false
-		}
-		if ok, err := path.Match(pattern[0], name[0]); err != nil || !ok {
-			return false
-		}
-		pattern, name = pattern[1:], name[1:]
 	}
-	return len(name) == 0
+	for p < len(pattern) && pattern[p] == "**" {
+		p++
+	}
+	return p == len(pattern)
+}
+
+// matchSegment matches one segment; a malformed pattern matches nothing
+// (internal/config refuses one).
+func matchSegment(pattern, name string) bool {
+	matched, err := path.Match(pattern, name)
+	return err == nil && matched
 }
 
 // sizeLimit is the bound on the next batch's size, and where it comes from:
