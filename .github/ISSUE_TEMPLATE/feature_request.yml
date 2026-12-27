@@ -1,0 +1,33 @@
+name: Feature request
+description: Something the queue cannot do yet, or makes harder than it should be.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [docs/configuration.md](https://github.com/kensac/merge-queue/blob/main/docs/configuration.md) lists every key the queue has today, and [docs/design.md](https://github.com/kensac/merge-queue/blob/main/docs/design.md) the vocabulary and the invariants every change keeps. A request in the design's words is the quickest to answer.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do with your repository's queue, and what gets in the way today. A real case helps more than a general one.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: The behaviour you want, as a user would see it. If it needs configuration, the key and table you would expect to write.
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Configuration
+      description: Your `.github/merge-queue.toml`, if the request depends on how your queue is set up.
+      render: toml
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead today
+      description: Any workaround, and why it is not enough.
