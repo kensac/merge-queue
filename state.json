@@ -1,23 +1,25 @@
 {
   "batches": [
     {
-      "base": "e988808d496f99dd95245ac13a4120d3f817ef0c",
-      "branch": "merge-queue/batch-43",
+      "base": "204f8afeb12fa4a35b8e1304d7fe69e608c941bb",
+      "branch": "merge-queue/batch-44",
       "commits": {
-        "92": "204f8afeb12fa4a35b8e1304d7fe69e608c941bb"
+        "110": "6984e10674e42490f6e77770eedf9f7ffa640a6e",
+        "99": "ca2b528408fadd71b4607013dcd0eb5ce7d56439"
       },
-      "created_at": "2026-12-27T13:00:06+00:00",
-      "head": "204f8afeb12fa4a35b8e1304d7fe69e608c941bb",
-      "id": 43,
+      "created_at": "2026-12-27T13:29:29+00:00",
+      "head": "ca2b528408fadd71b4607013dcd0eb5ce7d56439",
+      "id": 44,
       "prs": [
-        92
+        110,
+        99
       ],
-      "why": "the only ready entry"
+      "why": "both ready entries"
     }
   ],
-  "dashboard_digest": "47ceb0bf32ba4eab",
-  "dashboard_times_digest": "c18205a5e0f75157",
-  "dashboard_written_at": "2026-12-27T13:25:57+00:00",
+  "dashboard_digest": "8c92ca4240d70a3b",
+  "dashboard_times_digest": "d76bd57ba89a92d0",
+  "dashboard_written_at": "2026-12-27T13:29:29+00:00",
   "entries": {
     "102": {
       "batch_limit": null,
@@ -26,7 +28,7 @@
       "head": "eac8b01f924c84b1c54f37474c5b40e964026815",
       "pr": 102,
       "priority": 0,
-      "status_digest": "bf9844a479c34b16"
+      "status_digest": "175ffaa167341279"
     },
     "106": {
       "batch_limit": null,
@@ -35,7 +37,7 @@
       "head": "26fa7bfc58863c6075a8d3a2892ad950d4b0c261",
       "pr": 106,
       "priority": 0,
-      "status_digest": "782352a7f9fc4998"
+      "status_digest": "659163db62fb49db"
     },
     "108": {
       "batch_limit": null,
@@ -44,7 +46,16 @@
       "head": "64556aafd5f18961d52ac0241acabbd8b5b49b05",
       "pr": 108,
       "priority": 0,
-      "status_digest": "8b0f2b9f78703042"
+      "status_digest": "ab8ade5aa1283449"
+    },
+    "109": {
+      "batch_limit": null,
+      "comment_id": 8121472462,
+      "enqueued_at": "2026-12-27T13:29:29+00:00",
+      "head": "5a3dbc90d4aca7c281004b56034114862b56c66e",
+      "pr": 109,
+      "priority": 0,
+      "status_digest": "55c5deb59dfd3cbf"
     },
     "110": {
       "batch_limit": null,
@@ -53,7 +64,7 @@
       "head": "389733342fd74955cfb89f763995cc028053e92b",
       "pr": 110,
       "priority": 0,
-      "status_digest": "0d4bcec1d38fc050"
+      "status_digest": "350fc27266706f76"
     },
     "111": {
       "batch_limit": null,
@@ -62,7 +73,7 @@
       "head": "f0f141a8af39bd4a96fc8ab4cae1c7ad3a7b55fe",
       "pr": 111,
       "priority": 0,
-      "status_digest": "fb9ad6684d975403"
+      "status_digest": "3d179c156a6aa163"
     },
     "112": {
       "batch_limit": null,
@@ -71,7 +82,7 @@
       "head": "084dc1346003277dd3ccfd4fe8fcbfe47297e2cf",
       "pr": 112,
       "priority": 0,
-      "status_digest": "738c7ca34293b975"
+      "status_digest": "2e7eef5f11d40581"
     },
     "113": {
       "batch_limit": null,
@@ -80,7 +91,7 @@
       "head": "3d7480831052da209d7856ee435cab960154c7c8",
       "pr": 113,
       "priority": 0,
-      "status_digest": "d248ae18746ffdad"
+      "status_digest": "36b029d9b6484440"
     },
     "114": {
       "batch_limit": null,
@@ -89,16 +100,16 @@
       "head": "70067bc22ae015028cfb8b13f0b5e18c1516b2f8",
       "pr": 114,
       "priority": 0,
-      "status_digest": "82bae8bfcf785dad"
+      "status_digest": "96bb9293d7e02a50"
     },
-    "92": {
+    "91": {
       "batch_limit": null,
-      "comment_id": 8120901798,
-      "enqueued_at": "2026-12-27T13:00:06+00:00",
-      "head": "18db7fa8066279319f51f74bb5042039514e6e8f",
-      "pr": 92,
+      "comment_id": 8121469068,
+      "enqueued_at": "2026-12-27T13:29:29+00:00",
+      "head": "888bdef4791568e099e0a01f49dedeb4003e8ba3",
+      "pr": 91,
       "priority": 0,
-      "status_digest": "33e63291d671ce94"
+      "status_digest": "8b2442ee9a3d88e4"
     },
     "93": {
       "batch_limit": null,
@@ -107,7 +118,7 @@
       "head": "a40473e5e62db379b9adc0dbe4fcf535fbd1acdb",
       "pr": 93,
       "priority": 0,
-      "status_digest": "70ba70cebccefb01"
+      "status_digest": "837a618fa8453c1c"
     },
     "94": {
       "batch_limit": null,
@@ -116,7 +127,7 @@
       "head": "784c853664ea7f42a4079b6efefe13a8fadfa1ec",
       "pr": 94,
       "priority": 0,
-      "status_digest": "6e1cc52c0e1d8cd8"
+      "status_digest": "65692291b06a92e9"
     },
     "95": {
       "batch_limit": null,
@@ -125,16 +136,16 @@
       "head": "c2ae712d82d1242b112f221d3dcbd4566fe98601",
       "pr": 95,
       "priority": 0,
-      "status_digest": "c11901e9d959d3f5"
+      "status_digest": "1908cd69297c39df"
     },
-    "96": {
+    "97": {
       "batch_limit": null,
-      "comment_id": 8121196558,
-      "enqueued_at": "2026-12-27T13:15:34+00:00",
-      "head": "21cb87dbdae04eaadac43c7a32da61a336698bab",
-      "pr": 96,
+      "comment_id": 8121470432,
+      "enqueued_at": "2026-12-27T13:29:29+00:00",
+      "head": "189953be2aabc477e8384a9101be71f4357bdb8f",
+      "pr": 97,
       "priority": 0,
-      "status_digest": "8d00d08403893e39"
+      "status_digest": "87cbbe7539193bcb"
     },
     "98": {
       "batch_limit": null,
@@ -143,7 +154,7 @@
       "head": "a25b387c97556877a8c6683311378c267d28fd85",
       "pr": 98,
       "priority": 0,
-      "status_digest": "202c7a8439f3f9e0"
+      "status_digest": "4a9b61f3554efec5"
     },
     "99": {
       "batch_limit": null,
@@ -152,7 +163,7 @@
       "head": "2646d6516be2e3fe8b994a10eaa95ae1b5f92ea2",
       "pr": 99,
       "priority": 0,
-      "status_digest": "dff759498958a048"
+      "status_digest": "350fc27266706f76"
     }
   },
   "history": [
@@ -519,6 +530,26 @@
       "queued_at": "2026-12-27T13:15:34+00:00",
       "reason": "a required check failed on the pull request's own head",
       "title": "Suggest the key a configuration meant, group the reference by goal, and add tested recipes for the common setups"
+    },
+    {
+      "at": "2026-12-27T13:29:29+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 96,
+      "queued_at": "2026-12-27T13:15:34+00:00",
+      "reason": "a required check failed on the pull request's own head",
+      "title": "Keep the whole window of history, name authors without mentioning them, and escape check names on the dashboard"
+    },
+    {
+      "at": "2026-12-27T13:29:29+00:00",
+      "author": "kensac",
+      "batch": 43,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 92,
+      "queued_at": "2026-12-27T13:00:06+00:00",
+      "tested_since": "2026-12-27T13:00:06+00:00",
+      "title": "Leave the state unwritten when nothing changed, and read labels and changed files in one request each"
     }
   ],
   "landed": [
@@ -577,8 +608,12 @@
     {
       "head": "c3414fd38ef3ae06059ca5ec7034d829f5f4cc07",
       "pr": 73
+    },
+    {
+      "head": "18db7fa8066279319f51f74bb5042039514e6e8f",
+      "pr": 92
     }
   ],
-  "next_batch": 44,
+  "next_batch": 45,
   "version": 1
 }
