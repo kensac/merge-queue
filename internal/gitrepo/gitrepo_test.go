@@ -195,6 +195,33 @@ func TestAConflictNamesAFileWithASpaceWhole(t *testing.T) {
 	}
 }
 
+// The detail goes into a status comment, which GitHub bounds: past a number
+// a person would read, the paths are counted, for a conflict and for a
+// workflow change alike.
+func TestADetailNamesSoManyPathsAndCountsTheRest(t *testing.T) {
+	t.Parallel()
+	const named, more = 20, 2
+	ours, theirs, workflows := map[string]string{}, map[string]string{}, map[string]string{}
+	var first []string
+	for i := range named + more {
+		name := fmt.Sprintf("file-%02d.txt", i)
+		ours[name], theirs[name] = "ours\n", "theirs\n"
+		workflows[".github/workflows/"+name] = "on: push\n"
+		if i < named {
+			first = append(first, name)
+		}
+	}
+	r := testutil.NewRemote(t)
+	heads := map[int]string{1: r.PullRequest(1, r.Base, ours), 2: r.PullRequest(2, r.Base, theirs), 3: r.PullRequest(3, r.Base, workflows)}
+	result := build(t, r, r.Base, false, candidate(1, heads, ""), candidate(2, heads, ""), candidate(3, heads, ""))
+	if want := "conflicts with pull requests ahead of it in this batch in " + strings.Join(first, ", ") + " and 2 more"; result.skipped[2].Detail != want {
+		t.Errorf("conflict detail = %q", result.skipped[2].Detail)
+	}
+	if want := ".github/workflows/" + strings.Join(first, ", .github/workflows/") + " and 2 more"; result.skipped[3].Detail != want {
+		t.Errorf("workflow detail = %q", result.skipped[3].Detail)
+	}
+}
+
 func TestAPullRequestThatMovedSinceItWasQueuedIsLeftOut(t *testing.T) {
 	t.Parallel()
 	r, _ := fixture(t)

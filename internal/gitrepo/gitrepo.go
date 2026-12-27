@@ -31,6 +31,20 @@ var committer = struct{ Name, Email string }{
 	"github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com",
 }
 
+// maxPathsNamed is how many paths an eviction's detail names before it counts
+// the rest. The detail is for a person to read in a status comment, and
+// GitHub refuses a comment over 65,536 characters: a conflict across a whole
+// repository would pass that and stop the reconcile that reports it.
+const maxPathsNamed = 20
+
+// namePaths lists paths for a person, counting those past maxPathsNamed.
+func namePaths(paths []string) string {
+	if len(paths) <= maxPathsNamed {
+		return strings.Join(paths, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(paths[:maxPathsNamed], ", "), len(paths)-maxPathsNamed)
+}
+
 // identity is a squash merge's identity: it needs one even though it commits
 // nothing, and a fresh runner has none configured.
 func identity() []string {
@@ -289,7 +303,7 @@ func (g *Repository) stage(ctx context.Context, worktree string, build domain.Bu
 		return &domain.LeftOut{Reason: domain.EvictedNoChanges}, nil
 	}
 	if workflows := workflowPaths(changed); len(workflows) > 0 && !g.CanPushWorkflows {
-		return &domain.LeftOut{Reason: domain.EvictedWorkflowChange, Detail: strings.Join(workflows, ", ")}, nil
+		return &domain.LeftOut{Reason: domain.EvictedWorkflowChange, Detail: namePaths(workflows)}, nil
 	}
 	return nil, nil
 }
@@ -320,7 +334,7 @@ func (g *Repository) applyCommand(ctx context.Context, style domain.LandingStyle
 func (g *Repository) conflict(ctx context.Context, worktree string, build domain.BuildBatch, candidate domain.BatchCandidate) *domain.LeftOut {
 	files := "unknown files"
 	if conflicted, _ := g.changedPaths(ctx, worktree, "--diff-filter=U"); len(conflicted) > 0 {
-		files = strings.Join(conflicted, ", ")
+		files = namePaths(conflicted)
 	}
 	return &domain.LeftOut{
 		Reason: domain.EvictedConflict,
