@@ -295,8 +295,9 @@ list of actions and the next state. The core that makes it is pure.
 **Action.** One write to GitHub or git: build a batch and push its branch,
 open a batch pull request, fast-forward the base branch, delete a branch,
 write a status comment, set a commit status, remove labels, close a pull
-request, turn off auto-merge, rerun a workflow run's failed jobs, cancel an
-entry's superseded own checks, dispatch a workflow.
+request, retarget a stacked pull request, turn off auto-merge, rerun a
+workflow run's failed jobs, cancel an entry's superseded own checks, create
+a queue label, write the dashboard issue, dispatch a workflow.
 
 **Status comment.** The one comment the queue keeps on each pull request it
 holds, marked `<!-- merge-queue-status -->`: position, batch, CI link, or why
@@ -415,9 +416,13 @@ flowchart TB
     EX --> GIT[(Git port)]
     EX --> ST[(Store port)]
     EX --> CLK[(Clock port)]
+    EX --> LN[(Lanes port)]
+    EX --> NT[(Notifier port)]
     GH -.implemented by.-> GHA[githubapi: REST and GraphQL]
     GIT -.implemented by.-> GR[gitrepo: worktree builds]
     ST -.implemented by.-> SS[statestore: state branch]
+    LN -.implemented by.-> LC[lanecommand: the lanes command]
+    NT -.implemented by.-> NF[notify: webhooks and ntfy]
 ```
 
 - **`internal/domain`** is the pure core: the types above, the verdict, the
@@ -432,13 +437,19 @@ flowchart TB
 - **Adapters** implement the ports: `internal/githubapi` (REST and GraphQL
   over `net/http`), `internal/gitrepo` (batch builds in a throwaway
   worktree), `internal/statestore` (the state file on the state branch, with
-  compare-and-swap).
+  compare-and-swap), `internal/lanecommand` (runs `[lanes] command` for a
+  pull request's lanes), `internal/notify` (sends `[notify]`'s messages once
+  the state is saved).
+- **`internal/cli`** is the command line: it reads flags and the Actions
+  environment, wires the adapters to the executor, and runs the watch.
 - **`internal/config`** reads `.github/merge-queue.toml`;
   **`internal/commands`** parses comment commands into label changes;
   **`internal/setupcheck`** checks the calling repository's wiring.
 - **`internal/fakegithub`** is a fake GitHub served over HTTP, with refs and
   commits in a real bare git repository. Tests run the real adapters against
-  it, so what is tested is what runs.
+  it, so what is tested is what runs. **`internal/testutil`** builds the
+  real git repositories tests use; **`internal/modulefiles`** holds the test
+  that the module proxy can serve every file in the repository.
 
 ### A reconcile, step by step
 
@@ -525,4 +536,5 @@ flowchart TB
 Logs are structured (`log/slog`) and use these keys, always with the same
 meaning: `entry` (a PullRequestNumber), `batch` (a BatchID), `attempt`,
 `lane`, `commit` (abbreviated), `reason` (a WithdrawalReason or
-EvictionReason), `action`.
+EvictionReason), `action`, `base` (the base branch), `workflow_run` (a
+workflow run's id).
