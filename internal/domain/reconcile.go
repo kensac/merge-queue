@@ -884,8 +884,7 @@ func (r *Reconciliation) NextBatch() *BuildBatch {
 	if len(r.state.Batches) > 0 {
 		batchBase = r.state.Batches[len(r.state.Batches)-1].Candidate
 	}
-	id := r.state.NextBatchID
-	r.state.NextBatchID++
+	id := r.nextBatchID()
 	build := BuildBatch{
 		Batch: id, Branch: r.settings.BatchBranch(id), BatchBase: batchBase, BaseHead: r.baseHead,
 		Style: r.settings.landingStyle(),
@@ -900,6 +899,21 @@ func (r *Reconciliation) NextBatch() *BuildBatch {
 	r.building, r.buildingWhy = &build, composition.Why
 	r.act(build)
 	return &build
+}
+
+// nextBatchID takes the next batch number, passing over any whose branch
+// exists: a reconcile that stopped before writing the state left it, perhaps
+// with its pull request open. A build pushed over that branch would be a new
+// commit on an open pull request, pushed by the workflow token, and GitHub
+// holds the checks of one until someone approves them. The branch left is
+// deleted as an orphan, which closes its pull request.
+func (r *Reconciliation) nextBatchID() BatchID {
+	id := r.state.NextBatchID
+	for slices.Contains(r.snapshot.BatchBranches, r.settings.BatchBranch(id)) {
+		id++
+	}
+	r.state.NextBatchID = id + 1
+	return id
 }
 
 // RecordBatchBuilt records what the build NextBatch asked for produced:
