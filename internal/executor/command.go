@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/kensac/merge-queue/v2/internal/commands"
 	"github.com/kensac/merge-queue/v2/internal/domain"
@@ -60,8 +61,11 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		return nil
 	}
 	if !commands.Authorised(event.Comment.AuthorAssociation, associations) {
-		slog.Warn("ignoring /queue from an author without write access", "entry", int(number),
-			"user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation)
+		// What decides is the association, not write access: say which
+		// were allowed, so the log shows the key to change.
+		slog.Warn("ignoring /queue from an author whose association is not in [queue] command_associations",
+			"entry", int(number), "user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation,
+			"allowed", strings.Join(associations, ","))
 		return nil
 	}
 	change, err := commands.LabelChangeOf(invocation, e.settings())

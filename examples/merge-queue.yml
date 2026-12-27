@@ -10,7 +10,7 @@ on:
   # that can write. It never runs the pull request's code: the queue only
   # merges its commits with git and pushes the result.
   pull_request_target:
-    types: [labeled, unlabeled, synchronize, closed, converted_to_draft, ready_for_review, edited]
+    types: [labeled, unlabeled, synchronize, closed, reopened, converted_to_draft, ready_for_review, edited]
   issue_comment:
     types: [created]
   # A box ticked on the dashboard issue ([dashboard] issue). Edits of any
