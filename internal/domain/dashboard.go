@@ -183,11 +183,14 @@ func (d *dashboard) withinWindow(at string) bool {
 	return err == nil && d.now.Sub(when) <= d.analytics.Window
 }
 
+// badgeEscaper doubles what shields.io reads as a separator or a space in a
+// badge's text.
+var badgeEscaper = strings.NewReplacer("-", "--", "_", "__")
+
 // badge is a static shields.io badge: label, message, colour.
 func badge(label, message, colour string) string {
 	escape := func(s string) string {
-		s = strings.NewReplacer("-", "--", "_", "__").Replace(s)
-		return strings.ReplaceAll(url.PathEscape(s), "%2F", "/")
+		return strings.ReplaceAll(url.PathEscape(badgeEscaper.Replace(s)), "%2F", "/")
 	}
 	return fmt.Sprintf("![%s: %s](https://img.shields.io/badge/%s-%s-%s)", label, message, escape(label), escape(message), colour)
 }
@@ -357,24 +360,44 @@ func (d *dashboard) eta(batch *Batch, typical time.Duration) string {
 	return "~" + humanDuration(left)
 }
 
+// waitingRow is an entry waiting for a batch: its place in the serving
+// order, and the pull request it is stacked on, if any.
+type waitingRow struct {
+	position  int
+	number    PullRequestNumber
+	stackedOn PullRequestNumber
+}
+
+// waitingRows are the entries of the serving order that no batch holds.
+func (d *dashboard) waitingRows(order []PullRequestNumber) (rows []waitingRow, stacked bool) {
+	r := d.r
+	batched := map[PullRequestNumber]bool{}
+	for _, batch := range r.state.Batches {
+		for _, number := range batch.Entries {
+			batched[number] = true
+		}
+	}
+	for i, number := range order {
+		if batched[number] {
+			continue
+		}
+		row := waitingRow{position: i + 1, number: number, stackedOn: r.stackedOn(r.snapshot.PullRequests[number])}
+		stacked = stacked || row.stackedOn != 0
+		rows = append(rows, row)
+	}
+	return rows, stacked
+}
+
 func (d *dashboard) queue() {
 	r := d.r
 	order := servingOrder(r.state, r.ordering)
-	var waiting []PullRequestNumber
-	for _, number := range order {
-		if r.state.BatchHolding(number) == nil {
-			waiting = append(waiting, number)
-		}
-	}
+	rows, stacked := d.waitingRows(order)
 	d.line("### Queue")
 	d.line("")
-	if len(waiting) == 0 {
+	if len(rows) == 0 {
 		d.line("Nothing waits for a batch.")
 	} else {
 		lanes := r.settings.lanesOn()
-		stacked := slices.ContainsFunc(waiting, func(number PullRequestNumber) bool {
-			return r.stackedOn(r.snapshot.PullRequests[number]) != 0
-		})
 		header, rule := "| # | Pull request |", "|--:|---|"
 		if lanes {
 			header, rule = header+" Lane |", rule+"---|"
@@ -385,18 +408,18 @@ func (d *dashboard) queue() {
 		}
 		d.line("%s Waiting |", header)
 		d.line("%s--:|", rule)
-		for _, number := range waiting {
-			entry := r.state.Entries[number]
-			pullRequest := r.snapshot.PullRequests[number]
-			row := fmt.Sprintf("| %d | %s |", slices.Index(order, number)+1, d.describe(number, pullRequest))
+		for _, waiting := range rows {
+			entry := r.state.Entries[waiting.number]
+			pullRequest := r.snapshot.PullRequests[waiting.number]
+			row := fmt.Sprintf("| %d | %s |", waiting.position, d.describe(waiting.number, pullRequest))
 			if lanes {
 				row += fmt.Sprintf(" %s |", string(r.settings.LaneOf(pullRequest)))
 			}
 			row += fmt.Sprintf(" %s |", d.priority(entry))
 			if stacked {
 				parent := ""
-				if on := r.stackedOn(pullRequest); on != 0 {
-					parent = d.link(on)
+				if waiting.stackedOn != 0 {
+					parent = d.link(waiting.stackedOn)
 				}
 				row += fmt.Sprintf(" %s |", parent)
 			}
