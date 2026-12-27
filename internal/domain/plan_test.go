@@ -1068,6 +1068,27 @@ func TestAnUnchangedStatusCommentIsNotRewritten(t *testing.T) {
 	}
 }
 
+// A batch built behind one still testing is built on that batch's candidate
+// commit, and is told the base head too: git needs both to say whether an
+// entry conflicts with the base branch or with the batch ahead.
+func TestASpeculativeBuildNamesTheBaseHeadBesideItsBatchBase(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.snapshot.Capacity = 2
+	ahead := f.batch(&pending, 1)
+	f.queued(2)
+	plan, got := f.plan()
+	for _, action := range plan.Actions {
+		if build, ok := action.(domain.BuildBatch); ok {
+			if build.BatchBase != ahead.Candidate || build.BaseHead != f.snapshot.BaseHead || build.BaseHead == build.BatchBase {
+				t.Fatalf("built on %s with base head %s", build.BatchBase, build.BaseHead)
+			}
+			return
+		}
+	}
+	t.Fatalf("no batch was built:\n%s", got)
+}
+
 // #3 breaks the build. Each reconcile halves the batch it is in until it
 // fails alone and is evicted; everything else lands.
 func TestBisectionNarrowsToTheEntryThatFailsAlone(t *testing.T) {

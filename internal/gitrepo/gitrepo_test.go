@@ -111,10 +111,30 @@ func TestAConflictingPullRequestIsLeftOutAndTheRestStillBuild(t *testing.T) {
 func TestAConflictWithTheBaseItselfSaysSo(t *testing.T) {
 	t.Parallel()
 	r, heads := fixture(t)
-	first := build(t, r, r.Base, false, candidate(2, heads, ""))
-	result := build(t, r, first.head, false, candidate(3, heads, ""))
+	base := r.Advance(map[string]string{"shared.txt": "outside\n"})
+	result := build(t, r, base, false, candidate(3, heads, ""))
 	if want := (skip{Reason: domain.EvictedConflict, Detail: "conflicts with the base branch in shared.txt"}); result.skipped[3] != want {
 		t.Fatalf("skipped = %+v", result.skipped)
+	}
+}
+
+// A batch base that is the candidate commit of a batch still testing is not
+// the base branch: rebasing on the base branch would find no conflict, and
+// requeueing would meet the same one.
+func TestAConflictWithABatchAheadDoesNotBlameTheBaseBranch(t *testing.T) {
+	t.Parallel()
+	r, heads := fixture(t)
+	ahead := build(t, r, r.Base, false, candidate(2, heads, ""))
+	outcome, err := gitrepo.New(r.Clone, false).BuildBatch(context.Background(), domain.BuildBatch{
+		Batch: 2, Branch: "merge-queue/batch-2", BatchBase: domain.CommitSHA(ahead.head), BaseHead: domain.CommitSHA(r.Base),
+		Style: domain.SquashLanding, Candidates: []domain.BatchCandidate{candidate(3, heads, "")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := skip{Reason: domain.EvictedConflict, Detail: "conflicts with pull requests in the batches ahead of it in shared.txt"}
+	if outcome.LeftOut[3] != want {
+		t.Fatalf("left out = %+v", outcome.LeftOut)
 	}
 }
 

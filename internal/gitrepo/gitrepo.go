@@ -322,14 +322,33 @@ func (g *Repository) conflict(ctx context.Context, worktree string, build domain
 	if conflicted, _ := g.changedPaths(ctx, worktree, "--diff-filter=U"); len(conflicted) > 0 {
 		files = strings.Join(conflicted, ", ")
 	}
-	// Tell the author whether rebasing now would help: a pull request
-	// that applies to the batch base alone only conflicts with entries
-	// ahead of it, and needs a rebase once those land.
-	where := "the base branch"
-	if g.succeeds(ctx, "", "merge-tree", "--write-tree", string(build.BatchBase), string(candidate.Head)) {
-		where = "pull requests ahead of it in this batch"
+	return &domain.LeftOut{
+		Reason: domain.EvictedConflict,
+		Detail: fmt.Sprintf("conflicts with %s in %s", g.conflictsWith(ctx, build, candidate), files),
 	}
-	return &domain.LeftOut{Reason: domain.EvictedConflict, Detail: fmt.Sprintf("conflicts with %s in %s", where, files)}
+}
+
+// conflictsWith names what a candidate that did not apply conflicts with, so
+// that its author knows whether rebasing now would help. One that merges
+// with the batch base alone conflicts only with entries ahead of it in this
+// batch; one that merges with the base head, with a batch ahead that has not
+// landed. Either needs a rebase once those land, not before. Only what does
+// not merge with the base head conflicts with the base branch.
+func (g *Repository) conflictsWith(ctx context.Context, build domain.BuildBatch, candidate domain.BatchCandidate) string {
+	switch {
+	case g.merges(ctx, build.BatchBase, candidate.Head):
+		return "pull requests ahead of it in this batch"
+	case build.BaseHead != "" && build.BaseHead != build.BatchBase && g.merges(ctx, build.BaseHead, candidate.Head):
+		return "pull requests in the batches ahead of it"
+	default:
+		return "the base branch"
+	}
+}
+
+// merges reports whether two commits merge without a conflict. Nothing is
+// checked out: the merge is made in the object store alone.
+func (g *Repository) merges(ctx context.Context, ours, theirs domain.CommitSHA) bool {
+	return g.succeeds(ctx, "", "merge-tree", "--write-tree", string(ours), string(theirs))
 }
 
 // workflowPaths is the paths among changed that are workflows.
