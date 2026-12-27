@@ -241,3 +241,86 @@ func TestADiscordItemLongerThanTheLimitIsCut(t *testing.T) {
 		t.Fatalf("content:\n%s", discord.Content)
 	}
 }
+
+// ntfy takes 4,096 bytes as a message and makes a longer body an attachment,
+// so a long message is fitted in bytes, never splitting a character.
+func TestALongNtfyMessageIsCutToNtfysLimitInBytes(t *testing.T) {
+	t.Parallel()
+	const limit = 4096
+	many := []domain.Event{domain.BatchLanded{Batch: &domain.Batch{ID: 3, Entries: []domain.PullRequestNumber{1}, Candidate: "abcdef1234"}}}
+	const evicted = 40
+	for i := range evicted {
+		many = append(many, domain.EntryDeparted{Entry: domain.PullRequestNumber(10 + i), Reason: domain.EvictedConflict,
+			Detail: "a file it changes no longer applies, " + strings.Repeat("é", 60)})
+	}
+	one := []domain.Event{
+		domain.EntryDeparted{Entry: 4, Reason: domain.EvictedConflict, Detail: "x" + strings.Repeat("é", 3000)},
+		domain.EntryDeparted{Entry: 5, Reason: domain.EvictedConflict},
+	}
+	for name, tc := range map[string]struct {
+		events []domain.Event
+		last   string
+	}{
+		"many items":    {many, ""},
+		"one long item": {one, "- ... and 1 more"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, got := server(t, http.StatusOK)
+			n := notify.Notifier{Repository: "o/r", Destinations: []notify.Destination{{Kind: notify.Ntfy, Variable: "NTFY", URL: s.URL}}}
+			if err := n.Notify(context.Background(), tc.events); err != nil {
+				t.Fatal(err)
+			}
+			body := got()[0].body
+			lines := strings.Split(body, "\n")
+			if len(body) > limit || !utf8.ValidString(body) || !strings.HasPrefix(lines[0], "- ") {
+				t.Fatalf("%d bytes, valid UTF-8 %v:\n%s", len(body), utf8.ValidString(body), body)
+			}
+			want := tc.last
+			if want == "" {
+				kept := len(lines) - 1 // all but the marker
+				want = fmt.Sprintf("- ... and %d more", len(tc.events)-kept)
+				if kept < 2 || !strings.HasSuffix(lines[kept-1], "é)") {
+					t.Fatalf("kept %d lines, the last cut:\n%s", kept, body)
+				}
+			} else if !strings.HasSuffix(lines[0], "é…") || len(body) < limit-len("é") {
+				t.Fatalf("the long item is not cut to the limit (%d bytes):\n%s", len(body), body)
+			}
+			if lines[len(lines)-1] != want {
+				t.Fatalf("last line %q, want %q", lines[len(lines)-1], want)
+			}
+		})
+	}
+}
+
+// Slack reads <!channel>, <@U…> and <url|text> in a message's text, and asks
+// for &, < and > to be escaped. What the queue reports holds text other
+// people wrote, so it is escaped, for Slack only.
+func TestSlackTextIsEscapedSoATitleCannotPingAChannel(t *testing.T) {
+	t.Parallel()
+	s, got := server(t, http.StatusOK)
+	n := notify.Notifier{Repository: "o/r", Destinations: []notify.Destination{
+		{Kind: notify.Slack, Variable: "SLACK", URL: s.URL},
+		{Kind: notify.Webhook, Variable: "HOOK", URL: s.URL},
+		{Kind: notify.Ntfy, Variable: "NTFY", URL: s.URL},
+	}}
+	frozen := []domain.Event{domain.QueueFrozen{Freezes: []domain.Freeze{{Issue: 9, Title: "<!channel> release & freeze"}}}}
+	if err := n.Notify(context.Background(), frozen); err != nil {
+		t.Fatal(err)
+	}
+	messages := got()
+	var slack map[string]string
+	if err := json.Unmarshal([]byte(messages[0].body), &slack); err != nil {
+		t.Fatal(err)
+	}
+	if text := slack["text"]; !strings.Contains(text, "&lt;!channel&gt; release &amp; freeze") || strings.ContainsAny(text, "<>") {
+		t.Errorf("slack text %q", text)
+	}
+	var payload notify.Payload
+	if err := json.Unmarshal([]byte(messages[1].body), &payload); err != nil || !strings.Contains(payload.Items[0].Text, "<!channel> release & freeze") {
+		t.Errorf("webhook payload %+v: %v", payload, err)
+	}
+	if !strings.Contains(messages[2].body, "<!channel> release & freeze") {
+		t.Errorf("ntfy body %q", messages[2].body)
+	}
+}
