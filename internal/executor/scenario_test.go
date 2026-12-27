@@ -543,6 +543,57 @@ func recoversFromStoppingAfterAnyWrite(t *testing.T, landing domain.LandingStyle
 	}
 }
 
+// A reconcile stopped before writing the state can leave a batch's branch
+// with its pull request open. The next one builds that batch under another
+// number: a push over the branch, made with the workflow token, would put
+// commits on an open pull request whose checks GitHub then holds until
+// someone approves them, and the batch would wait for checks that never run.
+func TestABatchLeftByAStoppedReconcileIsRebuiltUnderAnotherNumber(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.reconcileOK()
+	w.openPullRequest(1, file("a.txt"), label)
+	w.gh.Fault = func(call fakegithub.Call, _ int) fakegithub.Failure {
+		if call.Method == http.MethodPut && strings.HasSuffix(call.Path, "/contents/state.json") {
+			return fakegithub.Failure{Status: http.StatusInternalServerError}
+		}
+		return fakegithub.Failure{}
+	}
+	w.reconcile()
+	w.gh.Fault = nil
+	leftBranch := string(w.config.BatchBranch(1))
+	left := w.batchPullRequest(leftBranch)
+	if left == nil || left.State != "OPEN" || len(w.state().Batches) != 0 {
+		t.Fatalf("the stopped reconcile left %+v, and the state holds %+v", left, w.state().Batches)
+	}
+	leftHead := left.Head
+
+	w.reconcileOK()
+	if batch := w.batch(0); batch.ID != 2 {
+		t.Fatalf("rebuilt as batch %d, want 2", batch.ID)
+	}
+	if left.Head != leftHead || left.State == "OPEN" || slices.Contains(w.batchBranches(), leftBranch) {
+		t.Fatalf("the batch left behind is %+v, was at %s; batch branches %v", left, leftHead, w.batchBranches())
+	}
+	if rebuilt := w.batchPullRequest(string(w.config.BatchBranch(2))); rebuilt == nil || rebuilt.State != "OPEN" {
+		t.Fatalf("batch 2's pull request is %+v", rebuilt)
+	}
+	w.settle(3)
+	if got := w.landed(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("landed = %v", got)
+	}
+}
+
+// batchPullRequest is the pull request from a batch branch, or nil.
+func (w *world) batchPullRequest(branch string) *fakegithub.PullRequest {
+	for _, pullRequest := range w.gh.PullRequests {
+		if pullRequest.HeadRef == branch {
+			return pullRequest
+		}
+	}
+	return nil
+}
+
 // stopAfterWrite fails every request after the k-th write, as when a
 // reconcile stops there.
 func stopAfterWrite(k int) func(fakegithub.Call, int) fakegithub.Failure {

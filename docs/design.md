@@ -390,7 +390,10 @@ stateDiagram-v2
 A batch is in the state from `testing` until it lands, is bisected or is
 abandoned. `building` happens inside one reconcile; a batch whose push
 failed is never recorded, and its branch is deleted as an orphan by the next
-reconcile.
+reconcile. A new batch never takes the number of a branch that exists: a push
+over it would put commits on a pull request already open, and GitHub holds
+the checks of commits the workflow token pushes to one until they are
+approved.
 
 A speculative batch of one entry that fails waits for the batches before it:
 if one of them fails first, it is abandoned with them and rebuilt. One of

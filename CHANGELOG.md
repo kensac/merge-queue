@@ -169,6 +169,10 @@ top and become the release's notes.
 - A landing interrupted before the state was saved is completed by the next
   reconcile. Before, that reconcile told the landed pull requests they had
   been removed from the queue, and could evict the rest of the batch.
+- A batch built again after a run was cancelled or crashed no longer waits
+  for checks that never start. It was pushed over the branch the stopped run
+  left, whose pull request was open, and GitHub held its checks for approval.
+  It now gets a number, a branch and a pull request of its own.
 - A pull request stacked on one left out of a batch (a conflict, a workflow
   change, a new push) is left out with it. Its change could be tested and
   landed ahead of the pull request it is stacked on.
