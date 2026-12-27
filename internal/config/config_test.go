@@ -105,13 +105,22 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"state on the base":   {checksSection + "[queue]\nstate_branch = \"main\"\n", "state_branch must not be the base"},
 		"base a batch branch": {checksSection + "[queue]\nbase = \"merge-queue/batch-1\"\n", "base must not look like a batch branch"},
 		"no prefix":           {checksSection + "[queue]\nbatch_branch_prefix = \"\"\n", "[queue] batch_branch_prefix must not be empty"},
-		"unknown source":      {checksSection + "sources = [\"nowhere\"]\n", `unknown source "nowhere"; known: protection, branch, rulesets`},
-		"no base":             {checksSection + "[queue]\nbase = \"\"\n", "[queue] base must name a branch"},
-		"no label":            {checksSection + "[queue]\nlabel = \"\"\n", "label and hotfix_label must not be empty"},
-		"no state path":       {checksSection + "[queue]\nstate_path = \"\"\n", "state_branch and state_path must not be empty"},
-		"level too high":      {checksSection + "[priority]\nlevels = { x = 500 }\n", `"x" is 500, not between -100 and 100`},
-		"level too low":       {checksSection + "[priority]\nlevels = { x = -101 }\n", `"x" is -101, not between -100 and 100`},
-		"spaced level":        {checksSection + "[priority]\nlevels = { \"a b\" = 1 }\n", `"a b" cannot name a level`},
+		"negative retries":    {checksSection + "retries = -1\nretries_reason = \"x\"\n", "[checks] retries must be 0 or a positive integer, not -1"},
+		"negative depth": {checksSection + "pending_failure_depth = -1\npending_failure_depth_reason = \"x\"\n",
+			"[checks] pending_failure_depth must be 0 or a positive integer, not -1"},
+		"zero batch size": {checksSection + "[capacity]\nmax_batch_size = 0\nmax_batch_size_reason = \"x\"\n",
+			"[capacity] max_batch_size must be a positive integer, not 0"},
+		"zero batches": {checksSection + "[capacity]\nconcurrent_batches = 0\nconcurrent_batches_reason = \"x\"\n",
+			"[capacity] concurrent_batches must be a positive integer, not 0"},
+		// The key is set, so it carries its reason, whatever its value.
+		"zero retries, no reason": {checksSection + "retries = 0\n", "retries needs retries_reason"},
+		"unknown source":          {checksSection + "sources = [\"nowhere\"]\n", `unknown source "nowhere"; known: protection, branch, rulesets`},
+		"no base":                 {checksSection + "[queue]\nbase = \"\"\n", "[queue] base must name a branch"},
+		"no label":                {checksSection + "[queue]\nlabel = \"\"\n", "label and hotfix_label must not be empty"},
+		"no state path":           {checksSection + "[queue]\nstate_path = \"\"\n", "state_branch and state_path must not be empty"},
+		"level too high":          {checksSection + "[priority]\nlevels = { x = 500 }\n", `"x" is 500, not between -100 and 100`},
+		"level too low":           {checksSection + "[priority]\nlevels = { x = -101 }\n", `"x" is -101, not between -100 and 100`},
+		"spaced level":            {checksSection + "[priority]\nlevels = { \"a b\" = 1 }\n", `"a b" cannot name a level`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -151,6 +160,17 @@ unknown keys in [capacity]: "y", "z"
 		if err == nil || err.Error() != want {
 			t.Fatalf("err = %v\nwant\n%s", err, want)
 		}
+	}
+}
+
+// 0 is the documented default of both, so writing it out, as when turning
+// reruns off and keeping the reason's line, loads.
+func TestRetriesAndPendingFailureDepthMayBeZero(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "retries = 0\nretries_reason = \"off for now\"\n" +
+		"pending_failure_depth = 0\npending_failure_depth_reason = \"off for now\"\n")
+	if err != nil || c.FailedCheckRetries != 0 || c.PendingFailureDepth != 0 {
+		t.Fatalf("retries = %d, depth = %d, err = %v", c.FailedCheckRetries, c.PendingFailureDepth, err)
 	}
 }
 

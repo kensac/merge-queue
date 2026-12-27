@@ -252,9 +252,9 @@ func parseQueue(queue table, c *Config) error {
 // how large one may be.
 func parseCapacity(capacity table, c *Config) error {
 	var found problems
-	found.add(capacity.integer("runner_concurrency", &c.RunnerConcurrency))
-	found.add(capacity.integer("concurrent_batches", &c.ConcurrentBatches))
-	found.add(capacity.integer("max_batch_size", &c.MaxBatchSize))
+	found.add(capacity.positive("runner_concurrency", &c.RunnerConcurrency))
+	found.add(capacity.positive("concurrent_batches", &c.ConcurrentBatches))
+	found.add(capacity.positive("max_batch_size", &c.MaxBatchSize))
 	return found.err()
 }
 
@@ -266,8 +266,8 @@ func parseChecks(checks table, c *Config) error {
 	found.add(checks.strs("workflows", &c.CheckWorkflows))
 	found.add(checks.strs("after_land_dispatch", &c.AfterLandingWorkflows))
 	found.add(checks.boolean("optimistic", &c.OptimisticLanding))
-	found.add(checks.integer("pending_failure_depth", &c.PendingFailureDepth))
-	found.add(checks.integer("retries", &c.FailedCheckRetries))
+	found.add(checks.count("pending_failure_depth", &c.PendingFailureDepth))
+	found.add(checks.count("retries", &c.FailedCheckRetries))
 	if c.FailedCheckRetries > 5 {
 		found.add(errorf("[checks] retries: %d reruns of a failed batch is too many to be about flakes; at most 5", c.FailedCheckRetries))
 	}
@@ -395,14 +395,27 @@ func (t table) boolean(key string, into *bool) error {
 	return nil
 }
 
-func (t table) integer(key string, into *int) error {
+// positive reads a number that is at least 1. For these keys the Config's 0
+// says the key is unset, so the file cannot say 0.
+func (t table) positive(key string, into *int) error {
+	return t.integer(key, into, 1, "a positive integer")
+}
+
+// count reads a number that may be 0: how many times to do a thing whose
+// default is not to.
+func (t table) count(key string, into *int) error {
+	return t.integer(key, into, 0, "0 or a positive integer")
+}
+
+// integer reads a whole number no less than least, which kind describes.
+func (t table) integer(key string, into *int, least int64, kind string) error {
 	raw, ok := t.values[key]
 	if !ok {
 		return nil
 	}
 	value, ok := raw.(int64)
-	if !ok || value < 1 {
-		return errorf("[%s] %s must be a positive integer, not %v", t.name, key, raw)
+	if !ok || value < least {
+		return errorf("[%s] %s must be %s, not %v", t.name, key, kind, raw)
 	}
 	*into = int(value)
 	return nil
