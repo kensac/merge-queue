@@ -79,8 +79,13 @@ type Report struct {
 
 func (e *Executor) settings() domain.Settings { return e.Planner.Settings() }
 
+// snapshotTimeLayout is RFC 3339 in UTC with the offset spelled +00:00: what
+// Snapshot.Now carries, and so the timestamps the domain takes from it into
+// the State. time.RFC3339 parses this spelling and Z alike.
+const snapshotTimeLayout = "2006-01-02T15:04:05+00:00"
+
 func (e *Executor) now() string {
-	return e.Clock.Now().UTC().Format("2006-01-02T15:04:05+00:00")
+	return e.Clock.Now().UTC().Format(snapshotTimeLayout)
 }
 
 // ReadSnapshot reads what a reconcile of the state works with. The reads
@@ -271,6 +276,15 @@ func (r *reads) wait() error {
 	return r.err
 }
 
+// A commit to the state branch says what the reconcile did: its events, after
+// stateCommitPrefix. Git sets no limit on a subject; stateCommitSubjectLimit
+// characters is the queue's own, chosen to keep the state branch's log
+// readable after a reconcile with many events.
+const (
+	stateCommitPrefix       = "merge queue: "
+	stateCommitSubjectLimit = 200
+)
+
 // Reconcile is one reconcile: read, plan, apply, write the State.
 func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
 	report := &Report{}
@@ -332,6 +346,7 @@ func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
 		slog.Info("dry run: state not saved")
 		return report, nil
 	}
+	subject := truncate(stateCommitPrefix+message, stateCommitSubjectLimit)
 	unchanged, err := sameState(state, plan.State)
 	if err != nil {
 		return report, fmt.Errorf("writing the state: %w", err)
@@ -342,7 +357,7 @@ func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
 		// queue are the schedule's, and find it as they left it. A state never
 		// saved is still written, so the first reconcile makes the branch.
 		slog.Info("the state is unchanged: not written")
-	} else if _, err := e.Store.Save(ctx, plan.State, version, truncate("merge queue: "+message, 200)); err != nil {
+	} else if _, err := e.Store.Save(ctx, plan.State, version, subject); err != nil {
 		return report, fmt.Errorf("writing the state: %w", err)
 	}
 	if e.Notifier != nil {
@@ -659,7 +674,8 @@ func (e *Executor) BatchInFlight(ctx context.Context) (bool, error) {
 // workflow token's 1,000 requests an hour per repository, so the queue can
 // poll every five seconds and land within seconds of the last check. Only
 // polls that see a change count, a few dozen a batch. Should the limit run
-// low anyway (a quarter left), polls fall back to every thirty seconds. A
+// low anyway (less than one part in LowRateLimitDivisor left, a quarter),
+// polls fall back to every thirty seconds. A
 // full reconcile when the first batch's verdict changes, and otherwise at
 // least every five minutes: a first batch whose verdict is settled but that
 // stays (passed while frozen or refused by protection, failed while
@@ -671,12 +687,17 @@ const (
 	PollInterval      = 5 * time.Second
 	SlowPollInterval  = 30 * time.Second
 	ReconcileInterval = 5 * time.Minute
+	// LowRateLimitDivisor is what the hourly limit is divided by for the
+	// number of requests left below which the rate limit runs low. A quarter
+	// is the queue's own choice: it leaves the reconciles requests until the
+	// limit resets.
+	LowRateLimitDivisor = 4
 )
 
-// pollInterval is PollInterval, or SlowPollInterval once less than a
-// quarter of the rate limit is left.
+// pollInterval is PollInterval, or SlowPollInterval once the rate limit
+// runs low.
 func (e *Executor) pollInterval() time.Duration {
-	if remaining, limit := e.GitHub.RateLimit(); limit > 0 && remaining < limit/4 {
+	if remaining, limit := e.GitHub.RateLimit(); limit > 0 && remaining < limit/LowRateLimitDivisor {
 		return SlowPollInterval
 	}
 	return PollInterval

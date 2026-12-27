@@ -85,21 +85,25 @@ func TestAWatchLandsTheBatchItBuiltWithoutWaitingForTheSchedule(t *testing.T) {
 	}
 }
 
-// With less than a quarter of the rate limit left, the watch polls every
-// SlowPollInterval; with more, or before GitHub said, every PollInterval.
+// With less than one part in LowRateLimitDivisor of the rate limit left, the
+// watch polls every SlowPollInterval; with that much or more, or before
+// GitHub said, every PollInterval.
 func TestAWatchPollsSlowerWhenTheRateLimitRunsLow(t *testing.T) {
 	t.Parallel()
+	// The workflow token's requests an hour per repository.
+	const limit = 1000
+	low := limit / executor.LowRateLimitDivisor
 	for _, test := range []struct {
 		remaining int
 		want      time.Duration
 	}{
-		{remaining: 249, want: executor.SlowPollInterval},
-		{remaining: 250, want: executor.PollInterval},
+		{remaining: low - 1, want: executor.SlowPollInterval},
+		{remaining: low, want: executor.PollInterval},
 	} {
-		t.Run(fmt.Sprint(test.remaining, " of 1000 left"), func(t *testing.T) {
+		t.Run(fmt.Sprint(test.remaining, " of ", limit, " left"), func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, "")
-			w.gh.RateLimit, w.gh.RateLimitRemaining = 1000, test.remaining
+			w.gh.RateLimit, w.gh.RateLimitRemaining = limit, test.remaining
 			w.openPullRequest(1, file("a.txt"), label)
 			c := &clock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), sleep: w.ci}
 			code, out := w.main(c, "event", "--watch-minutes", "50")
