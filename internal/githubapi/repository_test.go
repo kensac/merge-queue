@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -234,8 +235,9 @@ func TestTheDashboardIsWrittenOnlyOverAnIssueTheQueueWrote(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	opened := gh.PullRequests[8]
-	if opened == nil || opened.Body != body || len(gh.PullRequests) != 4 || other.Body != "It has been an hour." || pullRequest.Body != description {
+	// The newest issue is the one opened.
+	opened := gh.PullRequests[slices.Max(slices.Collect(maps.Keys(gh.PullRequests)))]
+	if opened.Body != body || len(gh.PullRequests) != 4 || other.Body != "It has been an hour." || pullRequest.Body != description {
 		t.Fatalf("opened %+v among %d; issue #6 says %q, pull request #7 says %q", opened, len(gh.PullRequests), other.Body, pullRequest.Body)
 	}
 }

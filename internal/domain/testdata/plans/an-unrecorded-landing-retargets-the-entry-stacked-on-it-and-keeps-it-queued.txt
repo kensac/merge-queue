@@ -1,0 +1,17 @@
+events:
+  - landed batch 1 (#1)
+actions:
+  - write the status comment on #1: **Merge queue:** landed on main as https://github.com/o/r/commit/c1 in batch 1 (with #1).
+  - set merge-queue status success on h1: Landed in batch 1
+  - remove labels ready-to-merge from #1
+  - close #1
+  - retarget #2 at main (#1, which it is stacked on, landed)
+  - delete #1's head branch branch-1
+  - delete branch merge-queue/batch-1 (batch 1 landed)
+  - dispatch deploy.yml on main
+  - write the status comment on #2: **Merge queue:** Testing in batch 2 (waiting on: check).
+  - set merge-queue status pending on h2: Testing in batch 2 (waiting on: check)
+state:
+  next batch: 3
+  entry #2: queued head h2, priority 0, stacked on h1, in batch 2
+  batch 2: #2 on b1, candidate b2
