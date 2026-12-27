@@ -1,0 +1,20 @@
+# Stacked pull requests: a chain where each targets the head branch of the
+# one below. Stacks need no key. Queue every pull request of the stack; the
+# queue batches and lands them in order, whatever their priorities, and
+# retargets the next one at the base when the one below lands. If the one
+# below leaves the queue, those stacked on it leave with it.
+#
+# This file sets the two keys that decide what a landed stack looks like.
+# Copy to .github/merge-queue.toml.
+
+[checks]
+workflows = ["ci.yml"]
+
+[queue]
+# "squash" (the default) lands each pull request of the stack as one commit,
+# each applied after the one below it. "merge" keeps each pull request's
+# commits under a merge commit instead.
+landing = "squash"
+# Delete a landed pull request's head branch. The pull requests stacked on it
+# are retargeted at the base first.
+delete_head_branch = true

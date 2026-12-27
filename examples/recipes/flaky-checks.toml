@@ -1,0 +1,17 @@
+# Flaky checks: rerun a failed batch's failed checks before bisecting it, so
+# a flake costs one rerun and not the eviction of a good pull request.
+# Copy to .github/merge-queue.toml and say why in each reason: a number that
+# bounds the queue is refused without one.
+
+[checks]
+workflows = ["ci.yml"]
+# Rerun the failed checks of a failed batch this many times (at most 5;
+# Actions checks only). One that then passes is recorded as a flake and shown
+# in the job summary.
+retries = 1
+retries_reason = "the browser tests time out about once a week; one rerun clears it"
+# After the retries, wait for this many batches behind the failed one: if one
+# of them passes, it has tested the failed batch's changes too, so both land
+# and the failure is recorded as a flake.
+pending_failure_depth = 1
+pending_failure_depth_reason = "a batch behind a flaky one passes more often than not"
