@@ -47,7 +47,7 @@ func (c Command) lanesWithin(ctx context.Context, pullRequest *domain.PullReques
 	killsItsGroup(run)
 	run.WaitDelay = waitDelay
 	run.Env = append(os.Environ(), "MERGE_QUEUE_PULL_REQUEST="+strconv.Itoa(int(pullRequest.Number)))
-	run.Stdin = strings.NewReader(strings.Join(pullRequest.ChangedFiles, "\n") + "\n")
+	run.Stdin = strings.NewReader(input(pullRequest.ChangedFiles))
 	var stdout, stderr bytes.Buffer
 	run.Stdout, run.Stderr = &stdout, &stderr
 	if err := run.Run(); err != nil {
@@ -66,12 +66,21 @@ func (c Command) lanesWithin(ctx context.Context, pullRequest *domain.PullReques
 	var lanes []string
 	for line := range strings.SplitSeq(stdout.String(), "\n") {
 		if lane := strings.TrimSpace(line); lane != "" {
-			if strings.Contains(lane, "+") {
-				return nil, fmt.Errorf("[lanes] command %q for %s printed %q: a lane name cannot hold +",
-					c.Command, pullRequest.Number, lane)
+			if strings.Contains(lane, domain.LaneSeparator) {
+				return nil, fmt.Errorf("[lanes] command %q for %s printed %q: a lane name cannot hold %s",
+					c.Command, pullRequest.Number, lane, domain.LaneSeparator)
 			}
 			lanes = append(lanes, lane)
 		}
 	}
 	return lanes, nil
+}
+
+// input is the changed files, one per line: none is no line, not an empty
+// one, which a command reading lines would take for a file with no name.
+func input(changedFiles []string) string {
+	if len(changedFiles) == 0 {
+		return ""
+	}
+	return strings.Join(changedFiles, "\n") + "\n"
 }

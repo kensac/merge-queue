@@ -74,7 +74,7 @@ Every key of `.github/merge-queue.toml`. A number marked *needs a reason* is ref
 | key | default | |
 |---|---|---|
 | `paths` | none | Lanes by glob, like `{ web = ["web/**"] }`. A batch only holds one lane's pull requests. |
-| `command` | none | A command, run with `sh` in the base's checkout, reading the changed files on standard input and printing the lanes. Not with `paths`. |
+| `command` | none | A command, run with `sh` in the base's checkout, reading the changed files on standard input and printing the lanes. A run is stopped after a minute, and a command that fails or runs out of time fails the reconcile. Not with `paths`. |
 
 ## [dashboard]
 

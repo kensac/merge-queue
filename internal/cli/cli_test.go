@@ -52,6 +52,14 @@ func TestUsageErrorsExitTwoAndSayWhy(t *testing.T) {
 		"only makes sense with --dry": {"run", "--assume-labelled", "1"},
 		"unexpected arguments":        {"run", "extra"},
 		"must not be negative":        {"event", "--watch-minutes", "-1"},
+		// A watch that is not a number, or too long for a duration to hold,
+		// would have a deadline already past.
+		"NaN is not a time":   {"event", "--watch-minutes", "NaN"},
+		"+Inf is not a time":  {"event", "--watch-minutes", "Inf"},
+		"1e+12 is not a time": {"event", "--watch-minutes", "1e12"},
+		// A malformed list is a usage error, said before anything is read.
+		`--assume-labelled: "x" is not a pull request number`: {"run", "--dry-run", "--assume-labelled", "1, x"},
+		`--assume-labelled: "0" is not a pull request number`: {"run", "--dry-run", "--assume-labelled", "0"},
 	}
 	for says, args := range cases {
 		code, _, stderr := run(t, t.TempDir(), nil, args...)

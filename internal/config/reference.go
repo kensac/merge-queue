@@ -65,7 +65,7 @@ var Reference = []Key{
 	{"priority", "label_prefix", `"priority:"`, "A level's label is this and its name.", false},
 
 	{"lanes", "paths", "none", "Lanes by glob, like `{ web = [\"web/**\"] }`. A batch only holds one lane's pull requests.", false},
-	{"lanes", "command", "none", "A command, run with `sh` in the base's checkout, reading the changed files on standard input and printing the lanes. Not with `paths`.", false},
+	{"lanes", "command", "none", "A command, run with `sh` in the base's checkout, reading the changed files on standard input and printing the lanes. A run is stopped after a minute, and a command that fails or runs out of time fails the reconcile. Not with `paths`.", false},
 
 	{"dashboard", "issue", "false", "Keep an issue up to date with the queue, the batches testing, what landed and was evicted, and charts, with boxes to tick that act on the queue (the trigger they need: README).", false},
 	{"dashboard", "label", `"merge-queue:dashboard"`, "The dashboard issue's label.", false},

@@ -5,13 +5,23 @@ import (
 	"strings"
 )
 
-// Lane is the set of lanes a pull request is in, its names joined by "+";
-// "" is no lane. Entries share a batch only with entries of the same lane,
-// so a batch that fails is bisected among one lane's pull requests.
+// LaneSeparator joins the names of the lanes a pull request is in, so no
+// lane's name may hold it.
+const LaneSeparator = "+"
+
+// Lane is the set of lanes a pull request is in, its names joined by
+// LaneSeparator; "" is no lane. Entries share a batch only with entries of
+// the same lane, so a batch that fails is bisected among one lane's pull
+// requests.
 type Lane string
 
 // lanesOn reports whether [lanes] is configured.
 func (s Settings) lanesOn() bool { return len(s.LanePaths) > 0 || s.LaneCommand != "" }
+
+// NeedsChangedFiles reports whether a decision depends on the files a pull
+// request changes, which cost a request each to read: [isolate] paths, and
+// either way of naming lanes.
+func (s Settings) NeedsChangedFiles() bool { return len(s.IsolatePaths) > 0 || s.lanesOn() }
 
 // LaneOf is a pull request's lane: what [lanes] command printed for it, or
 // else every lane in [lanes] paths with a glob one of its changed files
@@ -28,7 +38,7 @@ func (s Settings) LaneOf(pullRequest *PullRequest) Lane {
 		names = s.pathLanes(pullRequest.ChangedFiles)
 	}
 	slices.Sort(names)
-	return Lane(strings.Join(slices.Compact(names), "+"))
+	return Lane(strings.Join(slices.Compact(names), LaneSeparator))
 }
 
 // pathLanes are the lanes of [lanes] paths with a glob one of the files
