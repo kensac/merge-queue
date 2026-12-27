@@ -637,8 +637,8 @@ func (r *Repository) WriteDashboard(ctx context.Context, label domain.LabelName,
 	}, nil)
 }
 
-// Permission implements the port. GitHub reports maintain as write in
-// permission, and the role itself in role_name.
+// Permission implements the port. GitHub reports maintain as write and
+// triage as read in permission, and the role itself in role_name.
 func (r *Repository) Permission(ctx context.Context, user string) (string, error) {
 	var payload struct {
 		Permission string `json:"permission"`
@@ -651,7 +651,7 @@ func (r *Repository) Permission(ctx context.Context, user string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if payload.RoleName == "maintain" {
+	if payload.RoleName == "maintain" || payload.RoleName == "triage" {
 		return payload.RoleName, nil
 	}
 	return payload.Permission, nil

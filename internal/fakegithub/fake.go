@@ -1091,9 +1091,13 @@ func (f *Fake) getPermission(match []string, _ url.Values, _ []byte) answer {
 	if !found {
 		return fail(404)
 	}
+	// As GitHub answers: permission only knows admin, write, read and none.
 	role := permission
-	if permission == "maintain" {
+	switch role {
+	case "maintain":
 		permission = "write"
+	case "triage":
+		permission = "read"
 	}
 	return ok(map[string]any{"permission": permission, "role_name": role})
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/kensac/merge-queue/v2/internal/commands"
 	"github.com/kensac/merge-queue/v2/internal/domain"
@@ -31,6 +32,14 @@ type CommentEvent struct {
 	} `json:"comment"`
 }
 
+// commandPermissions are the collaborator permissions that may command the
+// queue: a command only changes labels, so it is obeyed from whoever GitHub
+// lets label a pull request by hand, the triage role and above. Without
+// this a /queue from someone who can only read would have the queue push
+// their pull request's commits to a batch branch, where CI runs them with
+// the repository's secrets.
+var commandPermissions = []string{"admin", "maintain", "write", "triage"}
+
 // ApplyCommentCommand applies the /queue command in an issue_comment event,
 // if it is one, as a change of labels.
 //
@@ -40,7 +49,8 @@ type CommentEvent struct {
 // Changing a label needs no serialising, and once it is a label any reconcile
 // sees it. A label the workflow token changes starts no workflow, so a change
 // dispatches workflow, the calling one, to reconcile now rather than at the
-// next scheduled one. Only authors with one of associations may command.
+// next scheduled one. Only authors with one of associations, who may label a
+// pull request themselves, may command.
 func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, associations []string,
 	workflow string,
 ) error {
@@ -62,6 +72,19 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 	if !commands.Authorised(event.Comment.AuthorAssociation, associations) {
 		slog.Warn("ignoring /queue from an author without write access", "entry", int(number),
 			"user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation)
+		return nil
+	}
+	// The association says who the author is, not what they may do: a
+	// MEMBER is anyone in the organisation and a COLLABORATOR anyone invited,
+	// either of whom may only be able to read. Asked only of an author the
+	// association lets through, so a stranger's comment costs no request.
+	permission, err := e.GitHub.Permission(ctx, event.Comment.User.Login)
+	if err != nil {
+		return fmt.Errorf("reading %s's permission: %w", event.Comment.User.Login, err)
+	}
+	if !slices.Contains(commandPermissions, permission) {
+		slog.Warn("ignoring /queue from an author who cannot label a pull request", "entry", int(number),
+			"user", event.Comment.User.Login, "permission", permission)
 		return nil
 	}
 	change, err := commands.LabelChangeOf(invocation, e.settings())
