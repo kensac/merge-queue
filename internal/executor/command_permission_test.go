@@ -73,3 +73,38 @@ func TestAnUnknownCommandFromSomeoneWhoMayNotCommandIsNotAnswered(t *testing.T) 
 		t.Fatalf("comments = %v, writes = %v", comments, writes)
 	}
 }
+
+// A custom organisation role goes by its own name, and one built on triage
+// may label as triage may.
+func TestACustomRoleCommandsAsTheRoleItIsBuiltOn(t *testing.T) {
+	t.Parallel()
+	for base, obeyed := range map[string]bool{"maintain": true, "write": true, "triage": true, "read": false} {
+		t.Run(base, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "")
+			w.openPullRequest(7, file("a.txt"))
+			w.gh.Permissions[commenter], w.gh.CustomRoles[commenter] = base, "release-team"
+			if err := w.command(w.executor(false), commentEvent(7, "/queue", "MEMBER"), "q.yml"); err != nil {
+				t.Fatal(err)
+			}
+			if labels := w.gh.PullRequests[7].Labels; (len(labels) > 0) != obeyed {
+				t.Fatalf("labels = %v", labels)
+			}
+		})
+	}
+}
+
+// An association the configuration names beyond the default is there to let
+// in someone with no role, such as an app that comments.
+func TestAnAssociationTheConfigurationAddsNeedsNoRole(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[queue]\ncommand_associations = [\"MEMBER\", \"CONTRIBUTOR\"]\n")
+	w.openPullRequest(7, file("a.txt"))
+	w.gh.Permissions[commenter] = "none"
+	if err := w.command(w.executor(false), commentEvent(7, "/queue", "CONTRIBUTOR"), "q.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if labels := w.gh.PullRequests[7].Labels; !slices.Equal(labels, []string{"ready-to-merge"}) {
+		t.Fatalf("labels = %v", labels)
+	}
+}
