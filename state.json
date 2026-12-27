@@ -17,10 +17,19 @@
       "why": "both ready entries"
     }
   ],
-  "dashboard_digest": "b7928b46a718484d",
-  "dashboard_times_digest": "59aed2e8cebed412",
-  "dashboard_written_at": "2026-12-27T13:40:30+00:00",
+  "dashboard_digest": "02537680371767af",
+  "dashboard_times_digest": "1f08468b52add0e6",
+  "dashboard_written_at": "2026-12-27T13:46:06+00:00",
   "entries": {
+    "101": {
+      "batch_limit": null,
+      "comment_id": 8121575317,
+      "enqueued_at": "2026-12-27T13:46:06+00:00",
+      "head": "d5784476c1cd7ff2b2eee2d23b4b07d3f990a87e",
+      "pr": 101,
+      "priority": 0,
+      "status_digest": "a03b584dbe6581b1"
+    },
     "102": {
       "batch_limit": null,
       "comment_id": 8121098436,
@@ -28,7 +37,25 @@
       "head": "eac8b01f924c84b1c54f37474c5b40e964026815",
       "pr": 102,
       "priority": 0,
-      "status_digest": "043c6925b45339b8"
+      "status_digest": "5179627ba9738475"
+    },
+    "103": {
+      "batch_limit": null,
+      "comment_id": 8121197594,
+      "enqueued_at": "2026-12-27T13:46:06+00:00",
+      "head": "07ae123b5fd338906eb93709af74682a59d1b741",
+      "pr": 103,
+      "priority": 0,
+      "status_digest": "2ab0abfcd674b36e"
+    },
+    "105": {
+      "batch_limit": null,
+      "comment_id": 8121576084,
+      "enqueued_at": "2026-12-27T13:46:06+00:00",
+      "head": "2ea9f36fb232336f2681f47c7aa15f8811aa3d01",
+      "pr": 105,
+      "priority": 0,
+      "status_digest": "9ba036aaf1eb8539"
     },
     "106": {
       "batch_limit": null,
@@ -37,16 +64,7 @@
       "head": "26fa7bfc58863c6075a8d3a2892ad950d4b0c261",
       "pr": 106,
       "priority": 0,
-      "status_digest": "6802895074620d75"
-    },
-    "107": {
-      "batch_limit": null,
-      "comment_id": 8121197976,
-      "enqueued_at": "2026-12-27T13:40:30+00:00",
-      "head": "b68bed47536a5bb38f76ee1ca4efd246d76575d9",
-      "pr": 107,
-      "priority": 0,
-      "status_digest": "4a7e0f5cfe249910"
+      "status_digest": "d9a970a5be8fd684"
     },
     "108": {
       "batch_limit": null,
@@ -55,7 +73,7 @@
       "head": "64556aafd5f18961d52ac0241acabbd8b5b49b05",
       "pr": 108,
       "priority": 0,
-      "status_digest": "9df8d8e8f66eeef1"
+      "status_digest": "47b807e10c8e22c3"
     },
     "109": {
       "batch_limit": null,
@@ -64,7 +82,7 @@
       "head": "5a3dbc90d4aca7c281004b56034114862b56c66e",
       "pr": 109,
       "priority": 0,
-      "status_digest": "10537c19a5c2acba"
+      "status_digest": "b3dac84c0004ec4e"
     },
     "110": {
       "batch_limit": null,
@@ -73,7 +91,7 @@
       "head": "389733342fd74955cfb89f763995cc028053e92b",
       "pr": 110,
       "priority": 0,
-      "status_digest": "a10bd5929745299d"
+      "status_digest": "3c9f0678c0c63f6e"
     },
     "111": {
       "batch_limit": null,
@@ -82,7 +100,7 @@
       "head": "f0f141a8af39bd4a96fc8ab4cae1c7ad3a7b55fe",
       "pr": 111,
       "priority": 0,
-      "status_digest": "0897b1cf6e395f79"
+      "status_digest": "398db5fc830166d4"
     },
     "112": {
       "batch_limit": null,
@@ -91,7 +109,7 @@
       "head": "084dc1346003277dd3ccfd4fe8fcbfe47297e2cf",
       "pr": 112,
       "priority": 0,
-      "status_digest": "ca63cb6e1fc0b4e8"
+      "status_digest": "b08620a9ddee91c2"
     },
     "113": {
       "batch_limit": null,
@@ -100,7 +118,7 @@
       "head": "3d7480831052da209d7856ee435cab960154c7c8",
       "pr": 113,
       "priority": 0,
-      "status_digest": "e20e81062fcfffd4"
+      "status_digest": "fddd7db1de2e9564"
     },
     "114": {
       "batch_limit": null,
@@ -109,7 +127,16 @@
       "head": "70067bc22ae015028cfb8b13f0b5e18c1516b2f8",
       "pr": 114,
       "priority": 0,
-      "status_digest": "1967ce971f5b23d6"
+      "status_digest": "4a44077453653e08"
+    },
+    "118": {
+      "batch_limit": null,
+      "comment_id": 8121811156,
+      "enqueued_at": "2026-12-27T13:46:06+00:00",
+      "head": "0febaef1ddff3416e5ed25791e96078cd10a2cc5",
+      "pr": 118,
+      "priority": 0,
+      "status_digest": "d4e13b7cf7166652"
     },
     "119": {
       "batch_limit": null,
@@ -118,7 +145,7 @@
       "head": "4e4d44b966273ca7b7be16e071c38a1bfa3acfa4",
       "pr": 119,
       "priority": 0,
-      "status_digest": "b1869396df834a80"
+      "status_digest": "2d8fef5a1f09a925"
     },
     "91": {
       "batch_limit": null,
@@ -127,7 +154,7 @@
       "head": "888bdef4791568e099e0a01f49dedeb4003e8ba3",
       "pr": 91,
       "priority": 0,
-      "status_digest": "5dee9131464d4369"
+      "status_digest": "c88cd84f41e029c2"
     },
     "93": {
       "batch_limit": null,
@@ -136,7 +163,7 @@
       "head": "a40473e5e62db379b9adc0dbe4fcf535fbd1acdb",
       "pr": 93,
       "priority": 0,
-      "status_digest": "7be071625fa993c3"
+      "status_digest": "d76cc4d096c69cb4"
     },
     "94": {
       "batch_limit": null,
@@ -145,7 +172,7 @@
       "head": "784c853664ea7f42a4079b6efefe13a8fadfa1ec",
       "pr": 94,
       "priority": 0,
-      "status_digest": "6a242eff997318b1"
+      "status_digest": "5af30d475cccfab0"
     },
     "95": {
       "batch_limit": null,
@@ -154,7 +181,16 @@
       "head": "c2ae712d82d1242b112f221d3dcbd4566fe98601",
       "pr": 95,
       "priority": 0,
-      "status_digest": "e8d0397db611ac91"
+      "status_digest": "75f219b0da04ed73"
+    },
+    "96": {
+      "batch_limit": null,
+      "comment_id": 8121196558,
+      "enqueued_at": "2026-12-27T13:46:06+00:00",
+      "head": "81304130b309b076f1f794fc629e9c90ec251f44",
+      "pr": 96,
+      "priority": 0,
+      "status_digest": "edf86d19bc6ac290"
     },
     "97": {
       "batch_limit": null,
@@ -163,7 +199,16 @@
       "head": "189953be2aabc477e8384a9101be71f4357bdb8f",
       "pr": 97,
       "priority": 0,
-      "status_digest": "35ad80e0b8fbfa0f"
+      "status_digest": "01bdd7317c425791"
+    },
+    "98": {
+      "batch_limit": null,
+      "comment_id": 8121402418,
+      "enqueued_at": "2026-12-27T13:46:06+00:00",
+      "head": "626a03cdfc405f1d7a050837ecbffc965105581f",
+      "pr": 98,
+      "priority": 0,
+      "status_digest": "3a0d65dfdbb03fe5"
     },
     "99": {
       "batch_limit": null,
@@ -172,7 +217,7 @@
       "head": "2646d6516be2e3fe8b994a10eaa95ae1b5f92ea2",
       "pr": 99,
       "priority": 0,
-      "status_digest": "a10bd5929745299d"
+      "status_digest": "3c9f0678c0c63f6e"
     }
   },
   "history": [
@@ -604,6 +649,15 @@
       "queued_at": "2026-12-27T13:35:03+00:00",
       "reason": "a required check failed on the pull request's own head",
       "title": "Use errors.AsType, slices, maps and strings.SplitSeq where they make the code plainer"
+    },
+    {
+      "at": "2026-12-27T13:46:06+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 107,
+      "queued_at": "2026-12-27T13:40:30+00:00",
+      "reason": "new commits were pushed after it was queued; label it again to requeue",
+      "title": "Suggest the key a configuration meant, group the reference by goal, and add tested recipes for the common setups"
     }
   ],
   "landed": [
