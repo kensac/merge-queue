@@ -332,7 +332,7 @@ func TestNotificationsFollowTheQueue(t *testing.T) {
 		{Kind: notify.Ntfy, Variable: "NTFY", URL: server.URL},
 		{Kind: notify.Slack, Variable: "SLACK", URL: refusing.URL},
 	}}
-	sent := func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), messages...) }
+	sent := func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(messages) }
 	w.gh.AddIssue(50, "Release")
 	w.gh.PullRequests[50].Labels = []string{"merge-queue:freeze"}
 	w.openPullRequest(1, file("a.txt"), label)

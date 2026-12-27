@@ -64,7 +64,7 @@ func (c Command) lanesWithin(ctx context.Context, pullRequest *domain.PullReques
 		return nil, fmt.Errorf("[lanes] command %q for %s: %w", c.Command, pullRequest.Number, err)
 	}
 	var lanes []string
-	for _, line := range strings.Split(stdout.String(), "\n") {
+	for line := range strings.SplitSeq(stdout.String(), "\n") {
 		if lane := strings.TrimSpace(line); lane != "" {
 			if strings.Contains(lane, "+") {
 				return nil, fmt.Errorf("[lanes] command %q for %s printed %q: a lane name cannot hold +",
