@@ -22,8 +22,11 @@ func FuzzParseTOML(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if c.QueueLabel == c.HotfixLabel || c.Base == "" || len(c.CheckWorkflows) == 0 {
+		if c.QueueLabel.Is(c.HotfixLabel) || c.Base == "" || len(c.CheckWorkflows) == 0 {
 			t.Fatalf("an unsafe configuration loaded: %+v", c)
+		}
+		if c.QueueLabel == "" || c.HotfixLabel == "" || c.FreezeLabel == "" || c.DashboardLabel == "" {
+			t.Fatalf("a label is empty: %+v", c)
 		}
 		if strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix) {
 			t.Fatalf("the state branch looks like a batch: %+v", c)

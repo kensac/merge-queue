@@ -100,8 +100,15 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"required none":        {checksSection + "required = []\n", "at least one check"},
 		"required stage": {checksSection + "required = [\"ci\"]\nsecond_stage_workflows = [\"e2e.yml\"]\nsecond_stage_checks = [\"e2e\"]\n",
 			"e2e is not in required"},
-		"second stage": {checksSection + "second_stage_workflows = [\"e2e.yml\"]\n", "go together"},
-		"glob":         {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
+		"second stage":   {checksSection + "second_stage_workflows = [\"e2e.yml\"]\n", "go together"},
+		"glob":           {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
+		"unknown source": {checksSection + "sources = [\"nowhere\"]\n", `unknown source "nowhere"; known: protection, branch, rulesets`},
+		"no base":        {checksSection + "[queue]\nbase = \"\"\n", "[queue] base must name a branch"},
+		"no label":       {checksSection + "[queue]\nlabel = \"\"\n", "label and hotfix_label must not be empty"},
+		"no state path":  {checksSection + "[queue]\nstate_path = \"\"\n", "state_branch and state_path must not be empty"},
+		"level too high": {checksSection + "[priority]\nlevels = { x = 500 }\n", `"x" is 500, not between -100 and 100`},
+		"level too low":  {checksSection + "[priority]\nlevels = { x = -101 }\n", `"x" is -101, not between -100 and 100`},
+		"spaced level":   {checksSection + "[priority]\nlevels = { \"a b\" = 1 }\n", `"a b" cannot name a level`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -112,6 +119,16 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 				t.Fatalf("err = %v, want one saying %q", err, tc.says)
 			}
 		})
+	}
+}
+
+// GitHub reports an author's association in capitals, and commands.Authorised
+// compares with what is loaded.
+func TestCommandAssociationsAreLoadedInCapitals(t *testing.T) {
+	t.Parallel()
+	c, err := config.ParseTOML(checksSection + "[queue]\ncommand_associations = [\"member\", \"Owner\"]\n")
+	if err != nil || !slices.Equal(c.CommandAssociations, []string{"MEMBER", "OWNER"}) {
+		t.Fatalf("associations = %v, err = %v", c.CommandAssociations, err)
 	}
 }
 

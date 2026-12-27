@@ -8,7 +8,8 @@ import (
 // Key documents one configuration key, for docs/configuration.md.
 type Key struct {
 	Table, Name string
-	// Default is how the default reads, or "" for none.
+	// Default is how the default reads: a TOML value, or a word (none,
+	// measured, required, all) where the key has none.
 	Default string
 	Doc     string
 	// Reasoned: a number that needs Name_reason beside it.
@@ -101,12 +102,11 @@ func ReferenceMarkdown() string {
 	return b.String()
 }
 
+// defaultCell sets a default that is a TOML value as code, and leaves one
+// that is a word as prose.
 func defaultCell(value string) string {
 	switch value {
-	case "", "none", "measured", "required", "all":
-		if value == "" {
-			value = "none"
-		}
+	case "none", "measured", "required", "all":
 		return value
 	}
 	return "`" + value + "`"
