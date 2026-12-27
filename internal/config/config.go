@@ -615,8 +615,8 @@ func parsePriority(priority table, c *Config) error {
 		return found.err()
 	}
 	c.PriorityLevels = map[string]int{}
-	names := slices.Sorted(maps.Keys(levels))
-	for i, name := range names {
+	sorted := slices.Sorted(maps.Keys(levels))
+	for i, name := range sorted {
 		level, isInt := levels[name].(int64)
 		switch {
 		case !isInt:
@@ -631,7 +631,7 @@ func parsePriority(priority table, c *Config) error {
 		}
 		// GitHub matches label names without regard to case, so these would
 		// be one label.
-		for _, earlier := range names[:i] {
+		for _, earlier := range sorted[:i] {
 			if strings.EqualFold(earlier, name) {
 				found.add(errorf("[priority] levels: %q and %q name the same label", earlier, name))
 			}

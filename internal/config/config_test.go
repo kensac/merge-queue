@@ -119,7 +119,7 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"empty fallback":          {checksSection + "fallback = [\"\"]\n", "[checks] fallback: a name is empty"},
 		"empty dispatch":          {checksSection + "after_land_dispatch = [\"\"]\n", "[checks] after_land_dispatch: a name is empty"},
 		"empty second stage":      {checksSection + "second_stage_workflows = [\"\"]\nsecond_stage_checks = [\"\"]\n", "[checks] second_stage_checks: a name is empty"},
-		"unknown association":     {checksSection + "[queue]\ncommand_associations = [\"colaborator\"]\n", `[queue] command_associations: "COLABORATOR" is none of`},
+		"unknown association":     {checksSection + "[queue]\ncommand_associations = [\"maintainer\"]\n", `[queue] command_associations: "MAINTAINER" is none of`},
 		"isolate and freeze": {checksSection + "[batching]\nisolate_label = \"Merge-Queue:Freeze\"\n",
 			`[batching] isolate_label and [queue] freeze_label are one label, "Merge-Queue:Freeze"`},
 		"isolate and dashboard": {checksSection + "[batching]\nisolate_label = \"merge-queue:dashboard\"\n",
