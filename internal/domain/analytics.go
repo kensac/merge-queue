@@ -205,7 +205,7 @@ func (a Analytics) FlakyChecks() string {
 	var b strings.Builder
 	b.WriteString("\n| Flaky check | Flakes |\n| --- | --: |\n")
 	for _, check := range sortedKeys(a.Flakes) {
-		fmt.Fprintf(&b, "| %s | %d |\n", check, a.Flakes[check].Count)
+		fmt.Fprintf(&b, "| %s | %d |\n", escapeCell(string(check)), a.Flakes[check].Count)
 	}
 	return b.String()
 }

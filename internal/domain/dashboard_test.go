@@ -198,6 +198,51 @@ func TestTheDashboardOfLanesAndStacks(t *testing.T) {
 	}
 }
 
+// A check is named by whoever wrote its workflow, and a matrix job's name
+// often holds punctuation: none of it may break the table it is listed in.
+func TestACheckNameDoesNotBreakTheTablesItIsListedIn(t *testing.T) {
+	t.Parallel()
+	const name = "build | linux [amd64] <fast>"
+	// In a link's label the brackets are escaped too.
+	const inCell, inLabel = `build \| linux [amd64] &lt;fast&gt;`, `build \| linux \[amd64\] &lt;fast&gt;`
+	w := newDashboardWorld()
+	w.snapshot.Requirements = []domain.CheckRequirement{{Name: name}}
+	w.queue(1, 20*time.Minute)
+	w.batch(7, 12*time.Minute, &domain.Verdict{Outcome: domain.Pending, Newest: map[domain.CheckName]domain.Check{
+		name: {Name: name, State: domain.CheckRunning, Link: "https://github.com/o/r/actions/runs/7/job/1"},
+	}}, 1)
+	w.state.Flakes = []domain.Flake{{Check: name, Batch: 3, At: at(time.Hour)}}
+	body := domain.Dashboard(w.settings, w.state, w.snapshot, domain.PriorityThenFIFO{}, dashboardNow)
+	summary := domain.Analyze(w.state, dashboardNow, domain.AnalyticsWindow).Markdown()
+	// cells is how many cells a table row has: its unescaped bars, less one.
+	cells := func(row string) int {
+		return strings.Count(row, "|") - strings.Count(row, `\|`) - 1
+	}
+	rows := map[string]struct {
+		text, holding string
+		cells         int
+	}{
+		"the batch on the dashboard":   {text: body, holding: "[⏳ " + inLabel + "](https://github.com/o/r/actions/runs/7/job/1)", cells: 5},
+		"the flake on the dashboard":   {text: body, holding: "| " + inCell + " | 1 | 3 |", cells: 3},
+		"the flake in the job summary": {text: summary, holding: "| " + inCell + " | 1 |", cells: 2},
+	}
+	for what, want := range rows {
+		found := false
+		for row := range strings.SplitSeq(want.text, "\n") {
+			if !strings.Contains(row, want.holding) {
+				continue
+			}
+			found = true
+			if got := cells(row); got != want.cells {
+				t.Errorf("%s has %d cells, want %d: %s", what, got, want.cells, row)
+			}
+		}
+		if !found {
+			t.Errorf("%s does not hold %q:\n%s", what, want.holding, want.text)
+		}
+	}
+}
+
 func TestTickedBoxesAreReadOnceEachAndUnknownOnesSetApart(t *testing.T) {
 	t.Parallel()
 	body := strings.Join([]string{

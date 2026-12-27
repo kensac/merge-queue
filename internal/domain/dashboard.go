@@ -319,7 +319,7 @@ func (d *dashboard) checks(batch *Batch) string {
 		if state == CheckPassed {
 			passed++
 		}
-		label := fmt.Sprintf("%s %s", checkEmoji(state), requirement.Name)
+		label := fmt.Sprintf("%s %s", checkEmoji(state), escapeLinkLabel(string(requirement.Name)))
 		if reported && check.Link != "" {
 			label = fmt.Sprintf("[%s](%s)", label, check.Link)
 		}
@@ -438,9 +438,21 @@ func (d *dashboard) titled(number PullRequestNumber, title, author string) strin
 	return text
 }
 
+var (
+	cellEscaper      = strings.NewReplacer("|", `\|`, "<", "&lt;", ">", "&gt;", "\n", " ")
+	linkLabelEscaper = strings.NewReplacer("[", `\[`, "]", `\]`)
+)
+
 // escapeCell keeps text from breaking a table row or rendering as markup.
+// Titles, logins and check names are whatever their authors typed.
 func escapeCell(text string) string {
-	return strings.NewReplacer("|", "\\|", "<", "&lt;", ">", "&gt;", "\n", " ").Replace(text)
+	return cellEscaper.Replace(text)
+}
+
+// escapeLinkLabel is escapeCell for text that may also be a link's label,
+// which a square bracket would end early.
+func escapeLinkLabel(text string) string {
+	return linkLabelEscaper.Replace(escapeCell(text))
 }
 
 // priority names an entry's priority: hotfix, a level's name, or its number.
@@ -536,7 +548,7 @@ func (d *dashboard) flakes() {
 	d.line("| Check | Flakes | Last on batch |")
 	d.line("|---|--:|--:|")
 	for _, check := range sortedKeys(byCheck) {
-		d.line("| %s | %d | %d |", check, byCheck[check].Count, byCheck[check].Last)
+		d.line("| %s | %d | %d |", escapeCell(string(check)), byCheck[check].Count, byCheck[check].Last)
 	}
 	d.line("")
 	d.line("</details>")
