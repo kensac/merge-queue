@@ -18,8 +18,11 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
@@ -41,10 +44,27 @@ const maxPathsNamed = 20
 
 // namePaths lists paths for a person, counting those past maxPathsNamed.
 func namePaths(paths []string) string {
-	if len(paths) <= maxPathsNamed {
-		return strings.Join(paths, ", ")
+	named := make([]string, min(len(paths), maxPathsNamed))
+	for i := range named {
+		named[i] = namePath(paths[i])
 	}
-	return fmt.Sprintf("%s and %d more", strings.Join(paths[:maxPathsNamed], ", "), len(paths)-maxPathsNamed)
+	list := strings.Join(named, ", ")
+	if more := len(paths) - len(named); more > 0 {
+		return fmt.Sprintf("%s and %d more", list, more)
+	}
+	return list
+}
+
+// namePath names a path in a departure's detail, which goes in the status
+// comment, the run log and notifications. A path is its author's to choose
+// and may hold anything but a NUL: one with a control character (a line break
+// would start a line of the log, where the runner reads workflow commands)
+// is quoted as Go quotes a string, and every other is as it is in the tree.
+func namePath(path string) string {
+	if strings.ContainsFunc(path, unicode.IsControl) || !utf8.ValidString(path) {
+		return strconv.Quote(path)
+	}
+	return path
 }
 
 // identity is a squash merge's identity: it needs one even though it commits
@@ -57,6 +77,14 @@ func identity() []string {
 		"GIT_COMMITTER_EMAIL=" + committer.Email,
 	}
 }
+
+// noHooks are the options that keep git from running any hook (invariant 7).
+// Where git looks for hooks is configuration, and a checkout may say a path
+// in the tree (core.hooksPath = .husky): the throwaway worktree holds a pull
+// request's files once it is applied, so its post-merge, prepare-commit-msg,
+// post-commit and reference-transaction hooks would run with the queue's
+// token in their environment. The null device holds none.
+func noHooks() []string { return []string{"-c", "core.hooksPath=" + os.DevNull} }
 
 // CommandError is a git command that failed.
 type CommandError struct {
@@ -118,7 +146,7 @@ func (g *Repository) command(ctx context.Context, dir string, env []string, args
 	if dir == "" {
 		dir = g.Dir
 	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append(noHooks(), args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	// Without it a killed git whose helper still holds its output is waited
@@ -500,8 +528,12 @@ func (g *Repository) commitEntry(ctx context.Context, worktree string, style dom
 		if err != nil {
 			return "", err
 		}
-		name, email, _ := strings.Cut(author, "\x00")
-		env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email)
+		// A head commit made by hand can name no author, which git refuses
+		// to commit as: the entry commit is then the queue's own, rather
+		// than a build that fails for every entry, every reconcile.
+		if name, email, _ := strings.Cut(author, "\x00"); namesSomeone(name) {
+			env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email)
+		}
 		message = EntryCommitMessage(candidate)
 	}
 	// Whitespace only: a body line starting with # is kept, as GitHub keeps
@@ -516,4 +548,13 @@ func (g *Repository) commitEntry(ctx context.Context, worktree string, style dom
 	}
 	head, err := g.run(ctx, worktree, nil, "rev-parse", "HEAD")
 	return domain.CommitSHA(head), err
+}
+
+// namesSomeone reports whether git commits as an author of this name: it
+// refuses one with nothing but control characters, spaces and the punctuation
+// it strips from the ends of a name (crud, in git's ident.c).
+func namesSomeone(name string) bool {
+	return strings.ContainsFunc(name, func(r rune) bool {
+		return r > ' ' && !strings.ContainsRune(`.,:;<>"\'`, r)
+	})
 }

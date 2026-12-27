@@ -20,7 +20,7 @@ Every key of `.github/merge-queue.toml`. A number marked *needs a reason* is ref
 | `formation` | `"greedy"` | `greedy` batches every ready entry it may; `single` tests one at a time. |
 | `hotfix_preempts` | `false` | A hotfix abandons the batches in flight to be tested first. Off, it is first in line for the next batch. |
 | `delete_head_branch` | `true` | Delete a landed pull request's head branch, if it is in this repository. |
-| `command_associations` | `["OWNER", "MEMBER", "COLLABORATOR"]` | `/queue` comments are honoured from these author associations only, of GitHub's `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER`, `MANNEQUIN`, `NONE`. |
+| `command_associations` | `["OWNER", "MEMBER", "COLLABORATOR"]` | `/queue` comments are honoured from these author associations only, of GitHub's `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER`, `MANNEQUIN`, `NONE`. A `MEMBER` or `COLLABORATOR` also needs the triage role or above, which may label a pull request. |
 | `freeze_label` | `"merge-queue:freeze"` | While an open issue or pull request carries it (`/queue freeze`), the queue tests but lands nothing. |
 
 ## [capacity]

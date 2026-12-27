@@ -35,7 +35,7 @@ var Reference = []Key{
 	{"queue", "formation", `"greedy"`, "`greedy` batches every ready entry it may; `single` tests one at a time.", false},
 	{"queue", "hotfix_preempts", "false", "A hotfix abandons the batches in flight to be tested first. Off, it is first in line for the next batch.", false},
 	{"queue", "delete_head_branch", "true", "Delete a landed pull request's head branch, if it is in this repository.", false},
-	{"queue", "command_associations", `["OWNER", "MEMBER", "COLLABORATOR"]`, "`/queue` comments are honoured from these author associations only, of GitHub's " + codeList(authorAssociations) + ".", false},
+	{"queue", "command_associations", `["OWNER", "MEMBER", "COLLABORATOR"]`, "`/queue` comments are honoured from these author associations only, of GitHub's " + codeList(authorAssociations) + ". A `MEMBER` or `COLLABORATOR` also needs the triage role or above, which may label a pull request.", false},
 	{"queue", "freeze_label", `"merge-queue:freeze"`, "While an open issue or pull request carries it (`/queue freeze`), the queue tests but lands nothing.", false},
 
 	{"capacity", "runner_concurrency", strconv.Itoa(defaultRunnerConcurrency), "The runner jobs the plan runs at once. Batches tested at once are this over the jobs one batch's workflows run, measured each reconcile.", true},
