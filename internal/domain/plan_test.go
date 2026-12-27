@@ -882,6 +882,39 @@ var scenarios = map[string]func(f *fixture){
 		f.snapshot.BaseHead = "b1"
 		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
 	},
+	// The reconcile that landed batch 1 took #1's label off and closed it,
+	// and stopped before retargeting #2, which is stacked on it and waits
+	// for a batch: #1 is told it landed, not that it was withdrawn, and #2
+	// stays queued and is retargeted.
+	"a landing that stopped after unlabelling and closing its pull request is completed, not withdrawn": func(f *fixture) {
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(1, 2)
+		f.batch(&passed, 1)
+		f.snapshot.PullRequests[1].Labels = nil
+		f.snapshot.PullRequests[1].State = domain.PullRequestClosed
+		f.snapshot.BaseHead = "b1"
+		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
+	},
+	// #2 was labelled after the reconcile that landed #1 read what it read,
+	// and #1 is still open: #2 is queued behind the landed head, so that
+	// under the squash landing only its own change is applied.
+	"a pull request newly labelled on top of a landing the state does not record is queued on the landed head": func(f *fixture) {
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(1)
+		f.batch(&passed, 1)
+		f.snapshot.BaseHead = "b1"
+		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
+	},
+	// Under the merge landing GitHub marks #1 merged the moment the base
+	// holds its head, before the reconcile that moved it writes anything.
+	"a landing by merge that stopped before writing anything is completed, not withdrawn as closed": func(f *fixture) {
+		f.settings.LandingStyle = domain.MergeLanding
+		f.queued(1)
+		f.batch(&passed, 1)
+		f.snapshot.PullRequests[1].State = domain.PullRequestMerged
+		f.snapshot.BaseHead = "b1"
+		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
+	},
 	"a landing through a later batch the last reconcile made is completed for every batch": func(f *fixture) {
 		f.queued(1, 2, 3)
 		f.batch(&pending, 1)
@@ -889,6 +922,13 @@ var scenarios = map[string]func(f *fixture){
 		f.batch(&passed, 3)
 		f.snapshot.BaseHead = "b3"
 		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true, 2: true, 3: true}
+	},
+	"an unrecorded landing the base has moved past is completed and the batch built on it abandoned": func(f *fixture) {
+		f.queued(1, 2)
+		f.batch(&passed, 1)
+		f.batch(&passed, 2)
+		f.snapshot.BaseHead = "elsewhere"
+		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
 	},
 	"a landing with no workflows to dispatch dispatches none": func(f *fixture) {
 		f.settings.LandingStartsWorkflows = true

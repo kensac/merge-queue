@@ -7,7 +7,7 @@ import "slices"
 // base. Zero when it targets the base, when its stack's pull request landed
 // in this reconcile, or when no known pull request has that head branch.
 func (r *Reconciliation) stackedOn(pullRequest *PullRequest) PullRequestNumber {
-	if pullRequest == nil || pullRequest.BaseBranch == r.settings.Base || r.retargeted[pullRequest.Number] {
+	if pullRequest == nil || pullRequest.BaseBranch == r.settings.Base || r.retargeted[pullRequest.Number] != 0 {
 		return 0
 	}
 	for _, number := range sortedNumbers(r.snapshot.PullRequests) {
@@ -80,7 +80,7 @@ func (r *Reconciliation) retargetStackedOn(batch *Batch, number PullRequestNumbe
 			batch.Holds(child) && r.settings.landingStyle() == SquashLanding {
 			continue
 		}
-		r.retargeted[child] = true
+		r.retargeted[child] = number
 		r.act(RetargetPullRequest{Entry: child, Base: r.settings.Base, Landed: number})
 	}
 }
@@ -97,14 +97,19 @@ func (r *Reconciliation) rememberLanded(number PullRequestNumber, head CommitSHA
 // admitStacked queues a pull request stacked on an entry, remembering the
 // head it adds its change to. Stacked on one that already landed, it is
 // retargeted at the base, and the landed head branch deleted when nothing
-// else targets it.
+// else targets it; stacked on one whose landing this reconcile completed, it
+// is retargeted already.
 func (r *Reconciliation) admitStacked(entry *Entry, pullRequest *PullRequest) {
+	if landed := r.retargeted[pullRequest.Number]; landed != 0 {
+		entry.StackedOnHead = r.state.LandedHead(landed)
+		return
+	}
 	parent, head := r.stackedOnHead(pullRequest)
 	entry.StackedOnHead = head
 	if head == "" || r.state.Entries[parent] != nil {
 		return
 	}
-	r.retargeted[pullRequest.Number] = true
+	r.retargeted[pullRequest.Number] = parent
 	r.act(RetargetPullRequest{Entry: pullRequest.Number, Base: r.settings.Base, Landed: parent})
 	if landed := r.snapshot.PullRequests[parent]; r.settings.DeleteHeadBranch && landed.HeadRepository == r.snapshot.Repository {
 		r.act(DeleteHeadBranch{Entry: parent, Branch: landed.HeadBranch})
