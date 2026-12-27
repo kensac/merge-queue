@@ -33,6 +33,11 @@ build() {
   (cd "$out" && sha merge-queue_* | LC_ALL=C sort -k2)
 }
 
+usage() {
+  echo "usage: $0 vX.Y.Z[-suffix] | --check" >&2
+  exit 2
+}
+
 case "${1:-}" in
   --check)
     [ -f release/VERSION ] || { echo "release/ is empty: nothing to check"; exit 0; }
@@ -42,13 +47,20 @@ case "${1:-}" in
     fi
     out=$(mktemp -d)
     trap 'rm -rf "$out"' EXIT
-    if ! diff <(build "$(cat release/VERSION)" "$out") release/checksums.txt; then
+    # Its own command, not a process substitution: a build that fails stops
+    # the script here, and is not reported as checksums that differ.
+    build "$(cat release/VERSION)" "$out" > "$out/checksums.txt"
+    if ! diff "$out/checksums.txt" release/checksums.txt; then
       echo "::error::release/checksums.txt does not match a rebuild of this source"
       exit 1
     fi
     echo "release/checksums.txt matches a rebuild of $(cat release/VERSION)"
     ;;
   v*)
+    # The version goes into release/VERSION, the binaries and, through sed,
+    # the documented setup: only a semantic version, with or without a
+    # pre-release suffix, is one.
+    [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || usage
     out=$(mktemp -d)
     trap 'rm -rf "$out"' EXIT
     mkdir -p release
@@ -65,7 +77,6 @@ case "${1:-}" in
     cat release/checksums.txt
     ;;
   *)
-    echo "usage: $0 vX.Y.Z | --check" >&2
-    exit 2
+    usage
     ;;
 esac
