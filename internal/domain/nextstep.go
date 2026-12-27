@@ -15,7 +15,7 @@ func NextStep(reason DepartureReason, base BranchName, queueLabel LabelName) str
 	case WithdrawnClosed:
 		// Closing leaves the queue labels on (announceDeparture), so
 		// reopening is enough while they stay.
-		return fmt.Sprintf("Reopened with `%s` on it, it is queued again.", queueLabel)
+		return fmt.Sprintf("If it is reopened with `%s` still on it, it is queued again.", queueLabel)
 	case WithdrawnNewPush:
 		return "To queue its new head, " + relabel + "."
 	case WithdrawnDraft:

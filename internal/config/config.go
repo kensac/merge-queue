@@ -121,22 +121,6 @@ var known = map[string][]string{
 	"notify":    {"slack", "discord", "ntfy", "webhook", "webhook_secret", "ntfy_token", "events"},
 }
 
-// misplaced quotes unknown keys, saying of each that another table knows
-// which one: a key under the wrong heading is the likeliest unknown key.
-func misplaced(keys []string) []string {
-	described := make([]string, len(keys))
-	for i, key := range keys {
-		described[i] = fmt.Sprintf("%q", key)
-		for _, name := range slices.Sorted(maps.Keys(known)) {
-			if slices.Contains(known[name], key) {
-				described[i] += fmt.Sprintf(" (a [%s] key)", name)
-				break
-			}
-		}
-	}
-	return described
-}
-
 // Load reads and checks the configuration file.
 func Load(path string) (Config, error) {
 	text, err := os.ReadFile(path)
@@ -165,8 +149,7 @@ func Parse(data map[string]any) (Config, error) {
 	}
 	if len(sections) > 0 {
 		sort.Strings(sections)
-		return Config{}, errorf("unknown sections: %s; known: %s", quoteAll(sections),
-			strings.Join(slices.Sorted(maps.Keys(known)), ", "))
+		return Config{}, errorf("unknown sections: %s", quoteAll(sections))
 	}
 	tables := map[string]table{}
 	for name, keys := range known {
@@ -183,8 +166,7 @@ func Parse(data map[string]any) (Config, error) {
 		}
 		if len(unknown) > 0 {
 			sort.Strings(unknown)
-			return Config{}, errorf("unknown keys in [%s]: %s; docs/configuration.md lists every key",
-				name, strings.Join(misplaced(unknown), ", "))
+			return Config{}, errorf("unknown keys in [%s]: %s", name, quoteAll(unknown))
 		}
 		tables[name] = table{name, values}
 	}
@@ -366,11 +348,6 @@ func (t table) integer(key string, into *int) error {
 		return nil
 	}
 	value, ok := raw.(int64)
-	if ok && value == 0 {
-		// Zero is how the reference shows some defaults (retries), and
-		// reads as "off": say how to ask for that.
-		return errorf("[%s] %s must be a positive integer, not 0; leave it out for the default", t.name, key)
-	}
 	if !ok || value < 1 {
 		return errorf("[%s] %s must be a positive integer, not %v", t.name, key, raw)
 	}

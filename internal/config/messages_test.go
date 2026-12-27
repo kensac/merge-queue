@@ -15,15 +15,6 @@ func TestARefusalSaysWhereTheMistakeIsAndWhatToDo(t *testing.T) {
 		text string
 		says []string
 	}{
-		"a key under the wrong heading": {
-			checksSection + "[queue]\nmax_batch_size = 3\nlable = \"x\"\n",
-			[]string{`"lable", "max_batch_size" (a [capacity] key)`, "docs/configuration.md"},
-		},
-		"an unknown section": {checksSection + "[batch]\n", []string{`"batch"; known: admission, batching, capacity`}},
-		"zero, the default the reference shows": {
-			checksSection + "retries = 0\nretries_reason = \"x\"\n",
-			[]string{"[checks] retries must be a positive integer, not 0; leave it out for the default"},
-		},
 		"a wait with no unit": {
 			checksSection + "[batching]\nwait = 10\nwait_reason = \"x\"\n",
 			[]string{`[batching] wait must be a duration in quotes, like "5m", not 10`},
