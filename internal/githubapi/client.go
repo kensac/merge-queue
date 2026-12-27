@@ -16,12 +16,44 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // DefaultAPI is GitHub's REST API root.
 const DefaultAPI = "https://api.github.com"
+
+// graphQLPath is the GraphQL endpoint under GitHub's API root, and what a
+// GraphQL request is called in logs and errors wherever it is sent.
+const graphQLPath = "/graphql"
+
+const (
+	// apiVersion is the REST API version the payloads here were written
+	// against, sent with every request so that GitHub answers in it.
+	apiVersion = "2022-11-28"
+	// restPage is the REST API's largest page.
+	restPage = 100
+	// defaultAttempts is how many times a request is made before its
+	// failure is returned; the Client's comment says why no more.
+	defaultAttempts = 3
+	// errorBodyLimit is how many bytes of GitHub's answer an error quotes,
+	// which keeps a log line readable.
+	errorBodyLimit = 500
+	// requestTimeout is how long one attempt may take, answer read. GitHub
+	// ends a request itself after 10 seconds; the rest is for a slow
+	// connection and a large page.
+	requestTimeout = 60 * time.Second
+	// firstBackoff is the wait before the second attempt at a request that
+	// failed with a 5xx or a lost answer, and each later wait is twice the
+	// one before: a transient GitHub error clears within seconds.
+	firstBackoff = 2 * time.Second
+	// longestWait is the longest wait a rate limit may ask for and be given.
+	// One attempt may already hold the queue's single runner for
+	// requestTimeout, and waiting out a rate limit is allowed to hold it no
+	// longer than that. A rate limit asking for more fails the request, and
+	// the next scheduled reconcile is the retry.
+	longestWait = requestTimeout
+)
 
 // Error is a request GitHub answered with an error status.
 type Error struct {
@@ -29,14 +61,25 @@ type Error struct {
 	Method string
 	Path   string
 	Body   string
+	// RateLimited says GitHub refused the request for a rate limit, primary
+	// or secondary. It answers 403 for that as it does for a token that may
+	// not make the request, and only the first is worth asking again.
+	RateLimited bool
 }
 
 func (e *Error) Error() string {
-	body := e.Body
-	if len(body) > 500 {
-		body = body[:500]
+	return fmt.Sprintf("%s %s -> %d: %s", e.Method, e.Path, e.Status, cut(e.Body, errorBodyLimit))
+}
+
+// cut is text's first limit bytes at most, ending on a whole character.
+func cut(text string, limit int) string {
+	if len(text) <= limit {
+		return text
 	}
-	return fmt.Sprintf("%s %s -> %d: %s", e.Method, e.Path, e.Status, body)
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
 }
 
 // StatusOf is the HTTP status of a GitHub error, or 0.
@@ -47,12 +90,35 @@ func StatusOf(err error) int {
 	return 0
 }
 
+// RateLimited reports whether err is GitHub refusing a request for a rate
+// limit.
+func RateLimited(err error) bool {
+	var gh *Error
+	return errors.As(err, &gh) && gh.RateLimited
+}
+
+// rateLimited reports whether an answer is a rate limit's refusal. The
+// secondary limit sends Retry-After or names itself in the body; the primary
+// limit does neither reliably, and is known by the answer's own count of
+// requests left (not the client's, which another request may have set).
+func rateLimited(status int, headers http.Header, body []byte) bool {
+	if status != http.StatusForbidden && status != http.StatusTooManyRequests {
+		return false
+	}
+	return headers.Get("Retry-After") != "" || headers.Get("X-RateLimit-Remaining") == "0" ||
+		strings.Contains(strings.ToLower(string(body)), "rate limit")
+}
+
 // Client makes REST and GraphQL calls for one repository.
 //
-// Transient failures (5xx, and the secondary rate limit's 403/429 with a
-// retry hint) are retried with backoff. Three attempts: a transient GitHub
-// error clears within seconds, and the next scheduled reconcile is the retry beyond
-// that, so a longer loop would only hold the queue's single runner.
+// Transient failures (5xx, and a rate limit's 403/429 that says how long to
+// wait) are retried: a 5xx after a backoff, a rate limit after the wait
+// GitHub asked for. Three attempts: a transient GitHub error clears within
+// seconds, and the next scheduled reconcile is the retry beyond that, so a
+// longer loop would only hold the queue's single runner. For the same reason
+// a rate limit that asks for longer than longestWait, or names no wait (for
+// which GitHub's guidance is at least a minute, and longer each time), is not
+// waited out here.
 //
 // A 5xx or a lost answer (a transport error, or the timeout) does not say
 // whether GitHub applied the request, so only a request that applying twice
@@ -60,18 +126,21 @@ func StatusOf(err error) int {
 // a GraphQL query, and PostIdempotent. Any other POST, a mutation sent with
 // Mutate among them, returns the error; the reconcile stops, and the next
 // finds what the POST made by its marker or branch (docs/design.md,
-// invariant 6). The secondary rate limit refuses a request without applying
+// invariant 6). A rate limit refuses a request without applying
 // it, so a POST it refused is sent again.
 type Client struct {
 	Token      string
 	Repository string
 	API        string
+	// GraphQLURL is the GraphQL endpoint when it is not API + "/graphql":
+	// GitHub Enterprise Server has REST under /api/v3 and GraphQL at
+	// /api/graphql. Actions gives it in GITHUB_GRAPHQL_URL.
+	GraphQLURL string
 	HTTP       *http.Client
 	Attempts   int
-	// Sleep waits between attempts; tests replace it.
-	Sleep func(time.Duration)
-	// Calls counts requests made, for the reconcile's summary.
-	Calls atomic.Int64
+	// Sleep waits between attempts, returning early with an error when ctx
+	// is done; tests replace it.
+	Sleep func(ctx context.Context, wait time.Duration) error
 
 	// cached keeps each GET's last answer by its ETag. Asking again with
 	// If-None-Match costs nothing against the rate limit when GitHub answers
@@ -132,10 +201,31 @@ func New(token, repository, api string) *Client {
 		Token:      token,
 		Repository: repository,
 		API:        strings.TrimRight(api, "/"),
-		HTTP:       &http.Client{Timeout: 60 * time.Second},
-		Attempts:   3,
-		Sleep:      time.Sleep,
+		HTTP:       &http.Client{Timeout: requestTimeout},
+		Attempts:   defaultAttempts,
+		Sleep:      sleep,
 	}
+}
+
+// sleep waits, or returns early with ctx's error when ctx is done: a
+// cancelled run, or a watch past its deadline, does not sit out a wait.
+func sleep(ctx context.Context, wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("waiting to ask again: %w", context.Cause(ctx))
+	case <-timer.C:
+		return nil
+	}
+}
+
+// wait sleeps before another attempt at a request.
+func (c *Client) wait(ctx context.Context, method, path string, wait time.Duration) error {
+	if err := c.Sleep(ctx, wait); err != nil {
+		return fmt.Errorf("%s %s: %w", method, path, err)
+	}
+	return nil
 }
 
 // Repo is a path under the repository: Repo("/pulls") is /repos/o/r/pulls.
@@ -154,10 +244,7 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 // request is Request; idempotent says whether the request may be sent again
 // after an answer that does not say whether GitHub applied it.
 func (c *Client) request(ctx context.Context, method, path string, body, out any, idempotent bool) (http.Header, error) {
-	target := path
-	if !strings.HasPrefix(path, "http") {
-		target = c.API + path
-	}
+	target := c.target(path)
 	var payload []byte
 	if body != nil {
 		var err error
@@ -166,41 +253,21 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 		}
 	}
 	for attempt := 1; ; attempt++ {
-		var reader io.Reader
-		if payload != nil {
-			reader = bytes.NewReader(payload)
-		}
-		request, err := http.NewRequestWithContext(ctx, method, target, reader)
-		if err != nil {
-			return nil, fmt.Errorf("%s %s: %w", method, path, err)
-		}
-		request.Header.Set("Authorization", "Bearer "+c.Token)
-		request.Header.Set("Accept", "application/vnd.github+json")
-		request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-		request.Header.Set("User-Agent", "merge-queue")
-		if payload != nil {
-			request.Header.Set("Content-Type", "application/json")
-		}
 		cached, haveCached := cachedAnswer{}, false
 		if method == http.MethodGet {
-			if cached, haveCached = c.cachedFor(target); haveCached {
-				request.Header.Set("If-None-Match", cached.etag)
-			}
+			cached, haveCached = c.cachedFor(target)
 		}
-		c.Calls.Add(1)
-		response, err := c.HTTP.Do(request)
+		response, raw, err := c.send(ctx, method, target, payload, cached.etag)
 		if err != nil {
+			// A lost answer: none came, or it ended before its body did.
 			if idempotent && attempt < c.Attempts && ctx.Err() == nil {
 				slog.Warn("request failed; retrying", "method", method, "path", path, "error", err)
-				c.Sleep(backoff(attempt, ""))
+				if err := c.wait(ctx, method, path, backoff(attempt)); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			return nil, fmt.Errorf("%s %s: %w", method, path, err)
-		}
-		raw, err := io.ReadAll(response.Body)
-		_ = response.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("%s %s: reading the response: %w", method, path, err)
 		}
 		c.noteRateLimit(response.Header)
 		notModified := response.StatusCode == http.StatusNotModified && haveCached
@@ -210,18 +277,18 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 			c.cache(target, cachedAnswer{etag: etag, headers: response.Header, body: raw})
 		}
 		if response.StatusCode >= 300 && !notModified {
-			retryAfter := response.Header.Get("Retry-After")
-			retryable := (response.StatusCode >= 500 && idempotent) ||
-				((response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests) &&
-					(strings.Contains(strings.ToLower(string(raw)), "secondary rate limit") || retryAfter != ""))
-			if retryable && attempt < c.Attempts {
-				wait := backoff(attempt, retryAfter)
-				slog.Warn("GitHub refused a request; retrying", "method", method, "path", path,
-					"status", response.StatusCode, "wait", wait)
-				c.Sleep(wait)
-				continue
+			failure := &Error{Status: response.StatusCode, Method: method, Path: path, Body: string(raw),
+				RateLimited: rateLimited(response.StatusCode, response.Header, raw)}
+			wait, retry := retryIn(failure, response.Header, idempotent, attempt)
+			if !retry || attempt >= c.Attempts {
+				return response.Header, failure
 			}
-			return response.Header, &Error{response.StatusCode, method, path, string(raw)}
+			slog.Warn("GitHub refused a request; retrying", "method", method, "path", path,
+				"status", response.StatusCode, "wait", wait)
+			if err := c.wait(ctx, method, path, wait); err != nil {
+				return response.Header, err
+			}
+			continue
 		}
 		if out != nil && len(bytes.TrimSpace(raw)) > 0 {
 			if err := json.Unmarshal(raw, out); err != nil {
@@ -232,12 +299,80 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	}
 }
 
-func backoff(attempt int, retryAfter string) time.Duration {
-	if seconds, err := strconv.Atoi(retryAfter); err == nil {
-		return time.Duration(seconds) * time.Second
+// target is the URL of a path: under the API root, unless it is a whole URL
+// already (a next page's link) or the GraphQL endpoint set apart.
+func (c *Client) target(path string) string {
+	switch {
+	case path == graphQLPath && c.GraphQLURL != "":
+		return c.GraphQLURL
+	case strings.HasPrefix(path, "http"):
+		return path
 	}
-	return time.Duration(1<<attempt) * time.Second
+	return c.API + path
 }
+
+// send makes one attempt at a request and reads its whole answer, asking
+// with If-None-Match when etag is set. The answer's body is in the bytes
+// returned, and closed.
+func (c *Client) send(ctx context.Context, method, target string, payload []byte, etag string) (*http.Response, []byte, error) {
+	var reader io.Reader
+	if payload != nil {
+		reader = bytes.NewReader(payload)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, target, reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("building the request: %w", err)
+	}
+	request.Header.Set("Authorization", "Bearer "+c.Token)
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("X-GitHub-Api-Version", apiVersion)
+	request.Header.Set("User-Agent", "merge-queue")
+	if payload != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if etag != "" {
+		request.Header.Set("If-None-Match", etag)
+	}
+	response, err := c.HTTP.Do(request)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sending the request: %w", err)
+	}
+	raw, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading the response: %w", err)
+	}
+	return response, raw, nil
+}
+
+// retryIn says whether a refused request is sent again, and after how long.
+// A rate limit did not apply the request, so any request is sent again after
+// the wait GitHub asked for, when it asked for one the queue will wait. A 5xx
+// may have applied it, so only an idempotent request is.
+func retryIn(failure *Error, headers http.Header, idempotent bool, attempt int) (time.Duration, bool) {
+	switch {
+	case failure.RateLimited:
+		asked := retryAfter(headers)
+		return asked, asked > 0 && asked <= longestWait
+	case failure.Status >= http.StatusInternalServerError:
+		return backoff(attempt), idempotent
+	}
+	return 0, false
+}
+
+// retryAfter is the wait a Retry-After header asks for in seconds, or 0 when
+// it asks for none.
+func retryAfter(headers http.Header) time.Duration {
+	seconds, err := strconv.Atoi(headers.Get("Retry-After"))
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// backoff is the wait after a failed attempt, counted from 1: firstBackoff,
+// then twice the wait before.
+func backoff(attempt int) time.Duration { return firstBackoff << (attempt - 1) }
 
 // Get decodes a GET into out.
 func (c *Client) Get(ctx context.Context, path string, out any) error {
@@ -286,7 +421,7 @@ func Paginate[T any](ctx context.Context, c *Client, path, key string, each func
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	next := path + separator + "per_page=100"
+	next := fmt.Sprintf("%s%sper_page=%d", path, separator, restPage)
 	for next != "" {
 		var raw json.RawMessage
 		headers, err := c.Request(ctx, http.MethodGet, next, nil, &raw)
@@ -346,13 +481,13 @@ func (c *Client) graphQL(ctx context.Context, query string, variables map[string
 		Data   json.RawMessage `json:"data"`
 		Errors json.RawMessage `json:"errors"`
 	}
-	_, err := c.request(ctx, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": variables},
+	_, err := c.request(ctx, http.MethodPost, graphQLPath, map[string]any{"query": query, "variables": variables},
 		&payload, idempotent)
 	if err != nil {
 		return err
 	}
 	if len(payload.Errors) > 0 && string(payload.Errors) != "null" {
-		return &Error{200, http.MethodPost, "/graphql", string(payload.Errors)}
+		return &Error{Status: http.StatusOK, Method: http.MethodPost, Path: graphQLPath, Body: string(payload.Errors)}
 	}
 	if out == nil {
 		return nil

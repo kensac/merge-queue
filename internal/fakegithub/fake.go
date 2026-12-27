@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kensac/merge-queue/v2/internal/domain"
 	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
 
@@ -444,7 +445,7 @@ func (f *Fake) StatusOf(sha string) *Status {
 	defer f.mu.Unlock()
 	var found *Status
 	for _, status := range f.Statuses[sha] {
-		if status.Context == "merge-queue" {
+		if status.Context == domain.CommitStatusContext {
 			found = status
 		}
 	}
@@ -1097,7 +1098,14 @@ func (f *Fake) listIssues(_ []string, query url.Values, _ []byte) answer {
 		if labels := query.Get("labels"); labels != "" && !carries(issue.Labels, labels) {
 			continue
 		}
-		items = append(items, map[string]any{"number": issue.Number, "title": issue.Title})
+		item := map[string]any{"number": issue.Number, "title": issue.Title, "body": issue.Body}
+		if !issue.Issue {
+			// How GitHub marks the pull requests in a list of issues.
+			item["pull_request"] = map[string]string{
+				"url": fmt.Sprintf("%s/repos/%s/pulls/%d", f.Server.URL, Repository, issue.Number),
+			}
+		}
+		items = append(items, item)
 	}
 	return f.paginate("/repos/"+Repository+"/issues", query, items)
 }
