@@ -199,7 +199,7 @@ func TestACancelledAttemptIsRerunRatherThanWaitedOn(t *testing.T) {
 	if len(w.gh.Reruns) != 1 {
 		t.Fatalf("reruns = %v, want one rerun of the cancelled run", w.gh.Reruns)
 	}
-	if !strings.Contains(w.output, "") || w.batch(0).ID != batch.ID {
+	if w.batch(0).ID != batch.ID {
 		t.Fatalf("the batch was not kept while its rerun runs: %+v", w.state())
 	}
 	w.settle(3)
@@ -215,7 +215,7 @@ func TestABatchCancelledAgainAndAgainIsRebuilt(t *testing.T) {
 	w.reconcileOK()
 	first := w.batch(0)
 	w.gh.SetCheck(string(first.Candidate), ci, "cancelled")
-	for range 3 {
+	for range domain.MaxRerunsPerBatch {
 		w.reconcileOK()
 		w.gh.Complete(string(first.Candidate), ci, "cancelled")
 	}
@@ -223,8 +223,8 @@ func TestABatchCancelledAgainAndAgainIsRebuilt(t *testing.T) {
 	if !strings.Contains(w.output, "check was cancelled") {
 		t.Fatalf("the reconcile did not say why the batch was abandoned:\n%s", w.output)
 	}
-	if len(w.gh.Reruns) != 3 {
-		t.Fatalf("reruns = %v, want %d before rebuilding", w.gh.Reruns, 3)
+	if len(w.gh.Reruns) != domain.MaxRerunsPerBatch {
+		t.Fatalf("reruns = %v, want %d before rebuilding", w.gh.Reruns, domain.MaxRerunsPerBatch)
 	}
 }
 
@@ -353,6 +353,12 @@ func TestAHeadBranchIsDeletedUnlessAnotherPullRequestTargetsItOrItIsAFork(t *tes
 	}
 	if w.gh.Ref(stacked.HeadRef) == "" || w.gh.PullRequests[4].State != "OPEN" {
 		t.Fatal("deleting a branch another pull request targets closed that pull request")
+	}
+	if landed := w.landed(); !slices.Contains(landed, fork.Number) {
+		t.Fatalf("landed = %v, want the fork's pull request among them", landed)
+	}
+	if w.gh.Ref(fork.HeadRef) == "" {
+		t.Fatal("the queue deleted a branch of this repository named like a fork's head branch")
 	}
 }
 
@@ -603,14 +609,12 @@ func TestADeletedStatusCommentIsWrittenAgain(t *testing.T) {
 	}
 }
 
+// batchBranches lists the batch branches the remote holds. It asks git and
+// not the fake's pull requests: an orphan is a branch pushed by a reconcile
+// that stopped before it opened the batch pull request.
 func (w *world) batchBranches() []string {
-	var out []string
-	for _, pullRequest := range w.gh.PullRequests {
-		if pullRequest.Batch && w.gh.Ref(pullRequest.HeadRef) != "" {
-			out = append(out, pullRequest.HeadRef)
-		}
-	}
-	return out
+	refs := testutil.Git(w.t, w.remote.Bare, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+w.config.BatchBranchPrefix+"*")
+	return strings.Fields(refs)
 }
 
 // Under the merge landing each pull request lands with its own commits
@@ -770,6 +774,10 @@ func TestAPullRequestIsStackedOnTheNewestPullRequestFromItsBaseBranch(t *testing
 	head = w.remote.PullRequest(9, w.gh.Ref("main"), file("x.txt"))
 	w.gh.Pass(head, ci)
 	current := w.gh.AddPullRequest(&fakegithub.PullRequest{Number: 9, Head: head, HeadRef: "feature-x", Labels: []string{label}})
+	// A fork's branch of the same name is another branch: its newer pull
+	// request is not what #10 is stacked on.
+	head = w.remote.PullRequest(11, w.gh.Ref("main"), file("fork.txt"))
+	w.gh.AddPullRequest(&fakegithub.PullRequest{Number: 11, Head: head, HeadRef: "feature-x", HeadRepo: "someone/r"})
 	stacked := w.openStackedPullRequest(10, current, file("y.txt"))
 	w.settle(6)
 	stacked.Labels = []string{label}
