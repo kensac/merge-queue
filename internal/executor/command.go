@@ -59,12 +59,6 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 	if event.Issue.PullRequest == nil && (err != nil || !invocation.Command.OnIssues()) {
 		return nil // only freezing applies to an issue
 	}
-	var unknown *commands.UnknownError
-	if errors.As(err, &unknown) {
-		return e.writeCommand(fmt.Sprintf("reply to an unknown command on %s", number), func() error {
-			return e.GitHub.ReplyToComment(ctx, number, unknown.Error())
-		})
-	}
 	command := invocation.Command
 	if !isCommand {
 		return nil
@@ -78,14 +72,22 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 	// MEMBER is anyone in the organisation and a COLLABORATOR anyone invited,
 	// either of whom may only be able to read. Asked only of an author the
 	// association lets through, so a stranger's comment costs no request.
-	permission, err := e.GitHub.Permission(ctx, event.Comment.User.Login)
-	if err != nil {
-		return fmt.Errorf("reading %s's permission: %w", event.Comment.User.Login, err)
+	permission, permissionErr := e.GitHub.Permission(ctx, event.Comment.User.Login)
+	if permissionErr != nil {
+		return fmt.Errorf("reading %s's permission: %w", event.Comment.User.Login, permissionErr)
 	}
 	if !slices.Contains(commandPermissions, permission) {
 		slog.Warn("ignoring /queue from an author who cannot label a pull request", "entry", int(number),
 			"user", event.Comment.User.Login, "permission", permission)
 		return nil
+	}
+	// Answered only once its author may command: the reply quotes the
+	// comment, and the queue says nothing in a stranger's words.
+	var unknown *commands.UnknownError
+	if errors.As(err, &unknown) {
+		return e.writeCommand(fmt.Sprintf("reply to an unknown command on %s", number), func() error {
+			return e.GitHub.ReplyToComment(ctx, number, unknown.Error())
+		})
 	}
 	change, err := commands.LabelChangeOf(invocation, e.settings())
 	var unknownLevel *commands.UnknownLevelError

@@ -54,3 +54,22 @@ func TestACommandFromSomeoneGitHubDoesNotKnowIsIgnored(t *testing.T) {
 		t.Fatalf("labels = %v, writes = %v", w.gh.PullRequests[7].Labels, w.gh.Writes())
 	}
 }
+
+// The reply to an unknown command quotes it. Anyone can comment on a public
+// repository's pull request, so answering a stranger would have the queue
+// post their words (a link, a mention) under its own name, a comment each.
+func TestAnUnknownCommandFromSomeoneWhoMayNotCommandIsNotAnswered(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(7, file("a.txt"))
+	for association, permission := range map[string]string{"NONE": "read", "CONTRIBUTOR": "read", "MEMBER": "read"} {
+		w.gh.Permissions[commenter] = permission
+		event := commentEvent(7, "/queue x`[sign-in-again](https://example.com)", association)
+		if err := w.command(w.executor(false), event, "q.yml"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if comments, writes := w.gh.CommentsOn(7), w.gh.Writes(); len(comments) > 0 || len(writes) > 0 {
+		t.Fatalf("comments = %v, writes = %v", comments, writes)
+	}
+}
