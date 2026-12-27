@@ -36,7 +36,9 @@ flowchart LR
   Comment commands (`/queue`, `/queue hotfix`, `/queue priority <level>`,
   `/queue dequeue`, `/queue freeze`) only change labels, in a job of their
   own outside the queue's concurrency group, so a cancelled pending run never
-  loses one; `/queue status` rewrites the status comment.
+  loses one; `/queue status` rewrites the status comment. A command is the
+  first thing in its comment: the workflow starts no job for a comment that
+  does not begin with `/queue`.
 - **A batch is a branch** built from the base with one squashed commit per pull
   request (its title and number as the subject, its body as the message), with
   a pull request into the base named "Merge queue batch N" whose CI judges it.
