@@ -22,10 +22,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # For now, coverage, macos, release-files, go-run and install are skipped on
-  # pull requests, batches included, to land a backlog: each is short but
-  # waited up to twenty minutes for a runner. A skipped job passes the check
-  # the ruleset requires. They run each night on main.
+  # For now, every job but lint and test is skipped on pull requests, batches
+  # included, to land a backlog: jobs waited up to twenty minutes for a
+  # runner. A skipped job passes the check the ruleset requires. They run each
+  # night on main.
   #
   # Each job runs alongside the others. The whole run's budget is about three
   # minutes, and each job's timeout leaves room for a slow runner, so a hung
@@ -126,6 +126,7 @@ jobs:
     # The tests take up to seven minutes here and the install step one more,
     # so the timeout is about twice that.
     name: other-systems (windows-latest)
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
