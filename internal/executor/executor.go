@@ -79,10 +79,6 @@ type Report struct {
 
 func (e *Executor) settings() domain.Settings { return e.Planner.Settings() }
 
-func (e *Executor) now() string {
-	return e.Clock.Now().UTC().Format("2006-01-02T15:04:05+00:00")
-}
-
 // ReadSnapshot reads what a reconcile of the state works with. The reads
 // are independent but for the pull requests, judged against the required
 // checks, and the landed batches, found from the base head, so they are
@@ -92,7 +88,7 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 	settings := e.settings()
 	snapshot := &domain.Snapshot{
 		Repository: e.GitHub.Repository(), BatchVerdicts: map[domain.BatchID]domain.Verdict{},
-		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: e.now(),
+		OpenBatchPullRequests: map[domain.BranchName]bool{}, Now: domain.Timestamp(e.Clock.Now()),
 		BatchPullRequests: map[domain.BranchName]domain.PullRequestNumber{},
 	}
 	labels := append(append(settings.QueueLabels(), settings.FreezeLabel), settings.PriorityLabels()...)
@@ -393,7 +389,8 @@ func (a *applier) write(action domain.Action, write func() error) error {
 	return nil
 }
 
-// eventAttributes are an event's structured log keys.
+// eventAttributes are an event's structured log keys: event, and entry,
+// batch, attempt and reason where it has them.
 func eventAttributes(event domain.Event) []any {
 	attributes := []any{"event", strings.TrimPrefix(fmt.Sprintf("%T", event), "domain.")}
 	switch e := event.(type) {
@@ -409,6 +406,16 @@ func eventAttributes(event domain.Event) []any {
 		attributes = append(attributes, "batch", int(e.Batch.ID))
 	case domain.AttemptStarted:
 		attributes = append(attributes, "batch", int(e.Batch.ID), "attempt", e.Attempt)
+	case domain.SecondStageStarted:
+		attributes = append(attributes, "batch", int(e.Batch.ID))
+	case domain.LandingFrozen:
+		attributes = append(attributes, "batch", int(e.Batch.ID))
+	case domain.BatchLandedThrough:
+		// The batch whose candidate the base moves to; the event's text
+		// names the batches before it that land with it.
+		attributes = append(attributes, "batch", int(e.Through.ID))
+	case domain.FlakeRecorded:
+		attributes = append(attributes, "batch", int(e.Batch.ID))
 	}
 	return attributes
 }

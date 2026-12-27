@@ -90,7 +90,7 @@ type Git interface {
 
 // Store keeps the State between reconciles. Version is the opaque token a
 // save must name, "" for a state never saved; a save naming a version that
-// is no longer current fails with statestore.ErrConflict. The adapter is
+// is no longer current fails with domain.ErrStateConflict. The adapter is
 // internal/statestore.
 type Store interface {
 	Load(ctx context.Context) (*domain.State, string, error)
