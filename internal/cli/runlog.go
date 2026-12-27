@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"slices"
-	"unicode"
+	"regexp"
 )
 
 // The Actions runner reads workflow commands out of everything a step
@@ -15,13 +14,13 @@ import (
 // The queue issues none, but what it prints names things their authors
 // chose: a conflicting path in git's output, a freezing issue's title, the
 // user who commented.
+//
+// A line ends at a carriage return as well as a line feed, and the space is
+// any Unicode space, as .NET reads and trims lines. Broken with a space, each
+// form is the same to a reader and no command to the runner.
 var (
-	commandKey    = []byte("::")
-	commandPrefix = []byte("##[")
-	// Each with a space in it is the same to a reader and no command to the
-	// runner.
-	brokenCommandKey    = []byte(": :")
-	brokenCommandPrefix = []byte("## [")
+	lineCommand   = regexp.MustCompile(`(^|[\r\n])([\s\v\x{85}\p{Z}]*)::`)
+	inlineCommand = []byte("##[")
 )
 
 // commandFree writes to the run log so that the runner reads no workflow
@@ -30,29 +29,11 @@ var (
 type commandFree struct{ to io.Writer }
 
 func (c commandFree) Write(text []byte) (int, error) {
-	if !bytes.Contains(text, commandKey) && !bytes.Contains(text, commandPrefix) {
-		return c.write(text)
-	}
-	lines := bytes.SplitAfter(bytes.ReplaceAll(text, commandPrefix, brokenCommandPrefix), []byte("\n"))
-	for i, line := range lines {
-		// The runner trims as .NET does, which is every Unicode space.
-		rest := bytes.TrimLeftFunc(line, unicode.IsSpace)
-		if bytes.HasPrefix(rest, commandKey) {
-			indent := line[:len(line)-len(rest)]
-			lines[i] = slices.Concat(indent, brokenCommandKey, rest[len(commandKey):])
-		}
-	}
-	if _, err := c.write(bytes.Join(lines, nil)); err != nil {
-		return 0, err
+	free := bytes.ReplaceAll(text, inlineCommand, []byte("## ["))
+	free = lineCommand.ReplaceAll(free, []byte("${1}${2}: :"))
+	if _, err := c.to.Write(free); err != nil {
+		return 0, fmt.Errorf("writing to the run log: %w", err)
 	}
 	// What the caller gave was written, though not byte for byte.
 	return len(text), nil
-}
-
-func (c commandFree) write(text []byte) (int, error) {
-	written, err := c.to.Write(text)
-	if err != nil {
-		return written, fmt.Errorf("writing to the run log: %w", err)
-	}
-	return written, nil
 }
