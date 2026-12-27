@@ -62,9 +62,10 @@ type Reconciliation struct {
 	events    []Event
 	// baseHead is the base head as this reconcile leaves it.
 	baseHead CommitSHA
-	// departed are entries that left this reconcile: their labels are only
-	// removed when the actions run, so they must not be queued again from
-	// those same labels.
+	// departed are entries that left this reconcile, withdrawn, evicted or
+	// landed by the reconcile before: their labels are only removed when
+	// the actions run, so they must not be queued again from those same
+	// labels.
 	departed map[PullRequestNumber]bool
 	// deleted are the branches this reconcile deletes.
 	deleted map[BranchName]bool
@@ -81,8 +82,8 @@ type Reconciliation struct {
 	formationStopped bool
 	landedAny        bool
 	// retargeted are pull requests stacked on an entry that landed in this
-	// reconcile, now pointed at the base.
-	retargeted map[PullRequestNumber]bool
+	// reconcile, now pointed at the base, each with the entry that landed.
+	retargeted map[PullRequestNumber]PullRequestNumber
 	// landingThrough is the landing NextLanding asked for, until
 	// RecordLanding records it: the batch the base fast-forwards to, last,
 	// and every batch before it. Empty when no landing is pending.
@@ -99,7 +100,7 @@ func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
 		settings: p.settings, ordering: p.ordering, formation: p.formation,
 		state: state.Clone(), snapshot: snapshot, baseHead: snapshot.BaseHead,
 		departed: map[PullRequestNumber]bool{}, deleted: map[BranchName]bool{},
-		retargeted: map[PullRequestNumber]bool{}, heldLanes: map[Lane]bool{},
+		retargeted: map[PullRequestNumber]PullRequestNumber{}, heldLanes: map[Lane]bool{},
 	}
 	// Missing labels are the configured names themselves, so they compare
 	// exactly.
@@ -134,7 +135,9 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (
 	if pullRequest.Draft {
 		return WithdrawnDraft, ""
 	}
-	if pullRequest.BaseBranch != r.settings.Base {
+	// One this reconcile retargets at the base (what it was stacked on
+	// landed) targets the base once the plan is applied.
+	if pullRequest.BaseBranch != r.settings.Base && r.retargeted[pullRequest.Number] == 0 {
 		// A pull request stacked on a queued or landed entry is queued
 		// behind it.
 		parent, head := r.stackedOnHead(pullRequest)
@@ -158,6 +161,7 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (
 // say: withdraws or evicts the ones that changed, and queues newly labelled
 // pull requests.
 func (r *Reconciliation) AdmitAndWithdraw() {
+	r.completeLandingsMade()
 	labels := r.settings.QueueLabels()
 	for _, number := range r.state.QueuedEntries() {
 		entry := r.state.Entries[number]
@@ -205,6 +209,30 @@ func (r *Reconciliation) AdmitAndWithdraw() {
 		r.admitStacked(r.state.Entries[number], pullRequest)
 		r.record(EntryQueued{Entry: number})
 	}
+}
+
+// completeLandingsMade completes the landings a reconcile made and then
+// stopped before writing the state: the base holds their candidate commits.
+//
+// Before anything is withdrawn, because that reconcile may have got as far
+// as taking the queue label off a landed pull request or closing it (and
+// GitHub marks one landed by merge as merged the moment the base moves). An
+// entry that landed is told so and closed, whatever its pull request says
+// now; read as an entry that lost its label, it would be told it was
+// removed and left open, and the entries stacked on it withdrawn with it.
+func (r *Reconciliation) completeLandingsMade() {
+	for len(r.state.Batches) > 0 && r.snapshot.LandedBatches[r.state.Batches[0].ID] {
+		landed := r.state.Batches[0]
+		r.completeLanding(landed)
+		// Its pull requests may still be open and labelled, until the
+		// actions run: they are not to be queued again.
+		for _, number := range landed.Entries {
+			r.departed[number] = true
+		}
+	}
+	// The base head read this reconcile holds them, and may have moved on
+	// since: what is built on the last of them is checked against it.
+	r.baseHead = r.snapshot.BaseHead
 }
 
 func sortedNumbers[T any](items map[PullRequestNumber]T) []PullRequestNumber {
@@ -286,58 +314,56 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 	if r.landingPending() {
 		panic("NextLanding called before RecordLanding")
 	}
-	for !r.advanced && len(r.state.Batches) > 0 {
-		first := r.state.Batches[0]
-		if r.snapshot.LandedBatches[first.ID] {
-			// A reconcile that landed it stopped before writing the state.
-			r.completeLanding(first)
-			continue
-		}
-		if first.BatchBase != r.baseHead {
-			r.abandonFrom(0, fmt.Sprintf("%s moved to %s outside the queue", r.settings.Base, r.baseHead.Short()))
-			break
-		}
-		for index := 1; index < len(r.state.Batches); index++ {
-			if r.state.Batches[index].BatchBase != r.state.Batches[index-1].Candidate {
-				r.abandonFrom(index, "its batch base is no longer the batch before it")
-				break
-			}
-		}
-		// landing stays nil when the first batch waits, or when the queue is
-		// frozen: either way the chain is walked as far as it goes.
-		var landing *FastForwardBase
-		verdict, judged := r.snapshot.BatchVerdicts[first.ID]
-		switch {
-		case !judged:
-		case verdict.Outcome == Pending && len(verdict.Cancelled) > 0:
-			r.rerunCancelled(first, verdict)
-		case verdict.Outcome == Failed && r.retryFailed(first, verdict):
-		case verdict.Outcome == Failed:
-			switch stands, through := r.failureStands(0); {
-			case through > 0:
-				landing = r.landThrough(through, fmt.Sprintf("it failed, but batch %d, built on it, passed",
-					r.state.Batches[through].ID))
-			case stands:
-				r.bisect(first, verdict)
-			}
-		case verdict.Outcome == Passed:
-			landing = r.landThrough(0, "")
-		case r.settings.OptimisticLanding:
-			if through := r.passedBehind(0); through > 0 {
-				landing = r.landThrough(through, fmt.Sprintf("it is still testing, but batch %d, built on it, passed",
-					r.state.Batches[through].ID))
-			}
-		}
-		if landing != nil {
+	if !r.advanced && len(r.state.Batches) > 0 {
+		if landing := r.advanceFirst(); landing != nil {
 			return landing
 		}
-		break
 	}
 	// What follows acts on the batches behind the first, which a freeze does
 	// not stop testing.
 	r.failFast()
 	r.startSecondStages()
 	r.advanced = true
+	return nil
+}
+
+// advanceFirst checks the chain against the base head and acts on the first
+// batch's verdict. It returns the landing to make, or nil when the first
+// batch waits, was bisected, retried or abandoned, or the queue is frozen.
+func (r *Reconciliation) advanceFirst() *FastForwardBase {
+	first := r.state.Batches[0]
+	if first.BatchBase != r.baseHead {
+		r.abandonFrom(0, fmt.Sprintf("%s moved to %s outside the queue", r.settings.Base, r.baseHead.Short()))
+		return nil
+	}
+	for index := 1; index < len(r.state.Batches); index++ {
+		if r.state.Batches[index].BatchBase != r.state.Batches[index-1].Candidate {
+			r.abandonFrom(index, "its batch base is no longer the batch before it")
+			break
+		}
+	}
+	verdict, judged := r.snapshot.BatchVerdicts[first.ID]
+	switch {
+	case !judged:
+	case verdict.Outcome == Pending && len(verdict.Cancelled) > 0:
+		r.rerunCancelled(first, verdict)
+	case verdict.Outcome == Failed && r.retryFailed(first, verdict):
+	case verdict.Outcome == Failed:
+		switch stands, through := r.failureStands(0); {
+		case through > 0:
+			return r.landThrough(through, fmt.Sprintf("it failed, but batch %d, built on it, passed",
+				r.state.Batches[through].ID))
+		case stands:
+			r.bisect(first, verdict)
+		}
+	case verdict.Outcome == Passed:
+		return r.landThrough(0, "")
+	case r.settings.OptimisticLanding:
+		if through := r.passedBehind(0); through > 0 {
+			return r.landThrough(through, fmt.Sprintf("it is still testing, but batch %d, built on it, passed",
+				r.state.Batches[through].ID))
+		}
+	}
 	return nil
 }
 

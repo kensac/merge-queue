@@ -397,7 +397,9 @@ pending-failure depth behind it may still pass.
    the state is written last, by compare-and-swap: the next reconcile finds
    orphan batch branches and deletes them, finds a landing the state does not
    record and completes it, and finds status comments by their marker rather
-   than duplicating them.
+   than duplicating them. The landing is completed before anything is
+   withdrawn: its pull requests may already be unlabelled, closed or merged,
+   and landed all the same.
 7. **The queue never runs a pull request's code.** It merges commits with git
    in a throwaway worktree and pushes the result.
 8. **An empty set of CheckRequirements is an error, never a pass.**
@@ -502,6 +504,15 @@ flowchart TB
   once, leave no batch branch behind and no pull request with two status
   comments (invariant 6). So after a 5xx or a lost answer the client sends
   a POST again only when repeating it cannot double what it made.
+  `TestTheQueueRecoversFromAReconcileStoppingAfterEachKindOfWrite`
+  (`crash_test.go`) does the same once for each kind of write that reconcile
+  never makes: a repository's first reconcile (labels, the state branch, the
+  dashboard issue), a landing under a stacked pull request, a retry and an
+  eviction.
+- **Dry runs** (`dryrun_test.go`, `dryrun_story_test.go`): a dry run before
+  each reconcile of a queue's life, and of every command and dashboard box,
+  makes no request that writes, moves no ref and saves no state; and the
+  writes it reports are those the reconcile after it makes, up to a landing.
 - **Racing writers** (`TestAReconcileThatLostTheStateRaceLeavesItToTheNext`):
   another writer saves the state mid-reconcile; the compare-and-swap refuses
   the stale write and the queue finishes from the state that won.
