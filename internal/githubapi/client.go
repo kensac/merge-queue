@@ -29,6 +29,10 @@ type Error struct {
 	Method string
 	Path   string
 	Body   string
+	// RateLimited says GitHub refused the request for a rate limit, primary
+	// or secondary. It answers 403 for that as it does for a token that may
+	// not make the request, and only the first is worth asking again.
+	RateLimited bool
 }
 
 func (e *Error) Error() string {
@@ -46,6 +50,25 @@ func StatusOf(err error) int {
 		return gh.Status
 	}
 	return 0
+}
+
+// RateLimited reports whether err is GitHub refusing a request for a rate
+// limit.
+func RateLimited(err error) bool {
+	var gh *Error
+	return errors.As(err, &gh) && gh.RateLimited
+}
+
+// rateLimited reports whether an answer is a rate limit's refusal. The
+// secondary limit sends Retry-After or names itself in the body; the primary
+// limit does neither reliably, and is known by the answer's own count of
+// requests left (not the client's, which another request may have set).
+func rateLimited(status int, headers http.Header, body []byte) bool {
+	if status != http.StatusForbidden && status != http.StatusTooManyRequests {
+		return false
+	}
+	return headers.Get("Retry-After") != "" || headers.Get("X-RateLimit-Remaining") == "0" ||
+		strings.Contains(strings.ToLower(string(body)), "rate limit")
 }
 
 // Client makes REST and GraphQL calls for one repository.
@@ -222,7 +245,8 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 				c.Sleep(wait)
 				continue
 			}
-			return response.Header, &Error{response.StatusCode, method, path, string(raw)}
+			return response.Header, &Error{Status: response.StatusCode, Method: method, Path: path, Body: string(raw),
+				RateLimited: rateLimited(response.StatusCode, response.Header, raw)}
 		}
 		if out != nil && len(bytes.TrimSpace(raw)) > 0 {
 			if err := json.Unmarshal(raw, out); err != nil {
@@ -353,7 +377,7 @@ func (c *Client) graphQL(ctx context.Context, query string, variables map[string
 		return err
 	}
 	if len(payload.Errors) > 0 && string(payload.Errors) != "null" {
-		return &Error{200, http.MethodPost, "/graphql", string(payload.Errors)}
+		return &Error{Status: http.StatusOK, Method: http.MethodPost, Path: "/graphql", Body: string(payload.Errors)}
 	}
 	if out == nil {
 		return nil

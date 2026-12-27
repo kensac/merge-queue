@@ -128,6 +128,20 @@ func valueOf(value *int64) int64 {
 	return *value
 }
 
+// hidden reports whether err is GitHub saying this token cannot see what it
+// asked for. A rate limit also answers 403, and says nothing about the
+// token: it is an error like any other, so the reconcile stops and the next
+// asks again.
+func hidden(err error) bool {
+	switch StatusOf(err) {
+	case http.StatusNotFound:
+		return true
+	case http.StatusForbidden:
+		return !RateLimited(err)
+	}
+	return false
+}
+
 // readRequirements reads one source. Readable is false when the token
 // cannot see it.
 func (r *Repository) readRequirements(ctx context.Context, source domain.RequirementSource) (domain.RequirementReading, error) {
@@ -137,7 +151,7 @@ func (r *Repository) readRequirements(ctx context.Context, source domain.Require
 	case domain.SourceProtection:
 		var payload ProtectionChecks
 		err := r.Client.Get(ctx, r.path("/branches/"+branch+"/protection/required_status_checks"), &payload)
-		if status := StatusOf(err); status == 403 || status == 404 {
+		if hidden(err) {
 			return reading, nil
 		}
 		if err != nil {
@@ -161,7 +175,7 @@ func (r *Repository) readRequirements(ctx context.Context, source domain.Require
 	case domain.SourceRulesets:
 		var rules []Rule
 		err := r.Client.Get(ctx, r.path("/rules/branches/"+branch), &rules)
-		if status := StatusOf(err); status == 403 || status == 404 {
+		if hidden(err) {
 			return reading, nil
 		}
 		if err != nil {
@@ -980,14 +994,18 @@ func (r *Repository) DisableAutoMerge(ctx context.Context, nodeID string) error 
 // has not completed, one too old to rerun, or a token that may not rerun
 // it. A refusal is logged, not returned: the next reconcile sees the run
 // completed with its failed checks unchanged, and asks again while the
-// batch has attempts left.
+// batch has attempts left. A rate limit's 403 is not that refusal, and is
+// returned.
 func (r *Repository) RerunFailedJobs(ctx context.Context, workflowRun domain.WorkflowRunID) error {
 	err := r.Client.Post(ctx, r.path(fmt.Sprintf("/actions/runs/%d/rerun-failed-jobs", workflowRun)), map[string]any{}, nil)
-	if StatusOf(err) == 403 {
+	if StatusOf(err) == http.StatusForbidden && !RateLimited(err) {
 		slog.Warn("GitHub refused the rerun", "workflow_run", workflowRun, "error", err)
 		return nil
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("rerunning the failed jobs of workflow run %d: %w", workflowRun, err)
+	}
+	return nil
 }
 
 // WorkflowRunGoing implements the port. A workflow run GitHub no longer

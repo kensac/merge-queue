@@ -2,6 +2,8 @@ package githubapi_test
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -111,6 +113,88 @@ func TestAPullRequestIsJudgedOnItsRollupOnlyWhenItIsCompleteAndOnTheHead(t *test
 			})
 			if viaREST != test.viaREST {
 				t.Fatalf("read the checks over REST = %t, want %t", viaREST, test.viaREST)
+			}
+		})
+	}
+}
+
+// rateLimits are the two refusals GitHub answers with a 403 that say nothing
+// about the token: the secondary limit, and the primary limit used up, which
+// sends no Retry-After.
+var rateLimits = []struct {
+	name   string
+	refuse func(w http.ResponseWriter)
+}{
+	{"the secondary limit", func(w http.ResponseWriter) {
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprint(w, `{"message": "You have exceeded a secondary rate limit"}`)
+	}},
+	{"the primary limit", func(w http.ResponseWriter) {
+		w.Header().Set("X-RateLimit-Limit", "1000")
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprint(w, `{"message": "API rate limit exceeded for installation ID 1"}`)
+	}},
+}
+
+// A source the token cannot see answers 403 and is left out. A rate limit
+// answers 403 too, and leaving that source out would judge against fewer
+// required checks than the base has: the read fails instead.
+func TestARateLimitedRequirementSourceFailsTheReadAndIsNotLeftOut(t *testing.T) {
+	t.Parallel()
+	sources := []domain.RequirementSource{domain.SourceProtection, domain.SourceBranch, domain.SourceRulesets}
+	serve := func(refuseRules func(w http.ResponseWriter)) *githubapi.Repository {
+		c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/protection/required_status_checks"):
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprint(w, `{"message": "Resource not accessible by integration"}`)
+			case strings.Contains(r.URL.Path, "/rules/branches/"):
+				refuseRules(w)
+			default:
+				_, _ = fmt.Fprint(w, `{"protection": {"required_status_checks": {"contexts": ["a"]}}}`)
+			}
+		})
+		return &githubapi.Repository{Client: c, Settings: githubapi.RepositorySettings{Base: "main", RequirementSources: sources}}
+	}
+	hidden := serve(func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprint(w, `{"message": "Resource not accessible by integration"}`)
+	})
+	requirements, err := hidden.CheckRequirements(context.Background())
+	if err != nil || !slices.Equal(requirements, []domain.CheckRequirement{{Name: "a"}}) {
+		t.Fatalf("a source the token cannot see: requirements = %v, err = %v", requirements, err)
+	}
+	for _, limit := range rateLimits {
+		t.Run(limit.name, func(t *testing.T) {
+			t.Parallel()
+			requirements, err := serve(limit.refuse).CheckRequirements(context.Background())
+			if !githubapi.RateLimited(err) {
+				t.Fatalf("requirements = %v, err = %v; want the rate limit's error", requirements, err)
+			}
+		})
+	}
+}
+
+// A rerun GitHub refuses is logged and asked for again by a later reconcile;
+// one a rate limit refused was never judged, and is an error.
+func TestARateLimitedRerunIsAnErrorAndARefusedOneIsNot(t *testing.T) {
+	t.Parallel()
+	refused, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprint(w, `{"message": "This workflow run cannot be rerun"}`)
+	})
+	if err := (&githubapi.Repository{Client: refused}).RerunFailedJobs(context.Background(), 7); err != nil {
+		t.Fatalf("a refused rerun: %v", err)
+	}
+	for _, limit := range rateLimits {
+		t.Run(limit.name, func(t *testing.T) {
+			t.Parallel()
+			limited, _ := client(t, func(w http.ResponseWriter, _ *http.Request) { limit.refuse(w) })
+			err := (&githubapi.Repository{Client: limited}).RerunFailedJobs(context.Background(), 7)
+			if !githubapi.RateLimited(err) {
+				t.Fatalf("err = %v; want the rate limit's error", err)
 			}
 		})
 	}
