@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kensac/merge-queue/v2/internal/domain"
 	"github.com/kensac/merge-queue/v2/internal/executor"
 	"github.com/kensac/merge-queue/v2/internal/fakegithub"
 )
@@ -204,15 +205,17 @@ func TestAnEditOfAnotherIssueOrWithoutTicksDoesNothing(t *testing.T) {
 }
 
 // With two open dashboard issues, the queue keeps the one GitHub lists
-// first, the newest.
+// first, the newest. A dashboard issue is one the queue wrote: it carries
+// the marker as well as the label.
 func TestTheNewestOfTwoDashboardIssuesIsKept(t *testing.T) {
 	t.Parallel()
 	w := dashboardWorld(t)
 	older := w.gh.AddIssue(20, "Merge queue dashboard", dashboardLabel)
 	newer := w.gh.AddIssue(21, "Merge queue dashboard", dashboardLabel)
+	older.Body, newer.Body = domain.DashboardMarker, domain.DashboardMarker
 	w.openPullRequest(1, file("a.txt"), label)
 	w.reconcileOK()
-	if older.Body != "" || !strings.Contains(newer.Body, "#1") {
+	if older.Body != domain.DashboardMarker || !strings.Contains(newer.Body, "#1") {
 		t.Fatalf("#20 says %q; #21 says %q", older.Body, newer.Body)
 	}
 }

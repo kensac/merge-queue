@@ -199,3 +199,42 @@ func TestARateLimitedRerunIsAnErrorAndARefusedOneIsNot(t *testing.T) {
 		})
 	}
 }
+
+// The dashboard label does not make an issue the dashboard: anyone who can
+// triage can put it on a pull request or another issue. Only an issue whose
+// body the queue wrote is written over, and one is opened when there is none.
+func TestTheDashboardIsWrittenOnlyOverAnIssueTheQueueWrote(t *testing.T) {
+	t.Parallel()
+	const label = "merge-queue:dashboard"
+	// A page of one, so the dashboard is past the first page of what carries
+	// the label.
+	r, gh := repository(t, 1)
+	dashboard := gh.AddIssue(5, githubapi.DashboardTitle, label)
+	dashboard.Body = domain.DashboardMarker + "\nold"
+	other := gh.AddIssue(6, "Why is the queue slow?", label)
+	other.Body = "It has been an hour."
+	pullRequest := &fakegithub.PullRequest{Number: 7, State: "OPEN", Base: "main", HeadRef: "feature", Head: head,
+		Body: "Quotes the dashboard: " + domain.DashboardMarker, Labels: []string{label}}
+	gh.PullRequests[7] = pullRequest
+	description := pullRequest.Body
+
+	body := domain.DashboardMarker + "\nnew"
+	if err := r.WriteDashboard(context.Background(), label, body); err != nil {
+		t.Fatal(err)
+	}
+	if dashboard.Body != body || other.Body != "It has been an hour." || pullRequest.Body != description {
+		t.Fatalf("dashboard #5 says %q, issue #6 says %q, pull request #7 says %q", dashboard.Body, other.Body, pullRequest.Body)
+	}
+
+	// With no dashboard open, one is opened, and found by the next write.
+	dashboard.State = "CLOSED"
+	for range 2 {
+		if err := r.WriteDashboard(context.Background(), label, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opened := gh.PullRequests[8]
+	if opened == nil || opened.Body != body || len(gh.PullRequests) != 4 || other.Body != "It has been an hour." || pullRequest.Body != description {
+		t.Fatalf("opened %+v among %d; issue #6 says %q, pull request #7 says %q", opened, len(gh.PullRequests), other.Body, pullRequest.Body)
+	}
+}

@@ -656,16 +656,55 @@ const DashboardTitle = "Merge queue dashboard"
 
 // WriteDashboard implements the port.
 func (r *Repository) WriteDashboard(ctx context.Context, label domain.LabelName, body string) error {
-	var open []pullRequestPayload
-	if err := r.Client.Get(ctx, r.path("/issues?state=open&per_page=1&labels="+url.QueryEscape(string(label))), &open); err != nil {
-		return fmt.Errorf("finding the dashboard issue: %w", err)
+	issue, found, err := r.dashboardIssue(ctx, label)
+	if err != nil {
+		return err
 	}
-	if len(open) > 0 {
-		return r.Client.Patch(ctx, r.path(fmt.Sprintf("/issues/%d", open[0].Number)), map[string]string{"body": body}, nil)
+	if found {
+		err := r.Client.Patch(ctx, r.path(fmt.Sprintf("/issues/%d", issue)), map[string]string{"body": body}, nil)
+		if err != nil {
+			return fmt.Errorf("writing the dashboard issue %s: %w", issue, err)
+		}
+		return nil
 	}
-	return r.Client.Post(ctx, r.path("/issues"), map[string]any{
+	err = r.Client.Post(ctx, r.path("/issues"), map[string]any{
 		"title": DashboardTitle, "body": body, "labels": []string{string(label)},
 	}, nil)
+	if err != nil {
+		return fmt.Errorf("opening the dashboard issue: %w", err)
+	}
+	return nil
+}
+
+// dashboardIssue is the newest open issue that carries the label and whose
+// body the queue wrote. Anyone who can triage can put the label on a pull
+// request or on another issue, and the label alone would have the queue
+// write the dashboard over that one's body: the marker says which is the
+// dashboard.
+func (r *Repository) dashboardIssue(ctx context.Context, label domain.LabelName) (domain.IssueNumber, bool, error) {
+	var issue domain.IssueNumber
+	// The issues endpoint lists pull requests too, each with a pull_request
+	// key, newest first.
+	err := Paginate(ctx, r.Client, r.path("/issues?state=open&labels="+url.QueryEscape(string(label))), "",
+		func(item struct {
+			Number      int       `json:"number"`
+			Body        string    `json:"body"`
+			PullRequest *struct{} `json:"pull_request"`
+		},
+		) error {
+			if item.PullRequest != nil || !strings.Contains(item.Body, domain.DashboardMarker) {
+				return nil
+			}
+			issue = domain.IssueNumber(item.Number)
+			return errFound
+		})
+	if errors.Is(err, errFound) {
+		return issue, true, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("finding the dashboard issue: %w", err)
+	}
+	return 0, false, nil
 }
 
 // Permission implements the port. GitHub reports maintain as write in
