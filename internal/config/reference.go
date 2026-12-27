@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"strings"
+
+	"github.com/kensac/merge-queue/v2/internal/notify"
 )
 
 // Key documents one configuration key, for docs/configuration.md.
@@ -16,8 +18,9 @@ type Key struct {
 	Reasoned bool
 }
 
-// Reference documents every key, in the order of the reference. A test
-// fails on a key the parser knows that is not here, so none goes undocumented.
+// Reference documents every key, in the order of the reference. It is also
+// the list of keys the parser accepts, so none goes undocumented; a test
+// fails on a key here that the parser does not read.
 var Reference = []Key{
 	{"queue", "base", `"main"`, "The branch the queue lands on.", false},
 	{"queue", "label", `"ready-to-merge"`, "Queues a pull request; removing it dequeues it.", false},
@@ -71,7 +74,12 @@ var Reference = []Key{
 	{"notify", "ntfy_token", "none", "The environment variable holding an ntfy access token. Unset in the action step, ntfy is sent nothing and the reconcile warns.", false},
 	{"notify", "webhook", "none", "The environment variable holding a URL that receives signed JSON.", false},
 	{"notify", "webhook_secret", "none", "The environment variable holding the secret signing the webhook's body (`X-Merge-Queue-Signature-256`). Unset in the action step, the webhook is sent nothing and the reconcile warns.", false},
-	{"notify", "events", "all", "The events sent: `landed`, `evicted`, `flaky`, `frozen`, `unfrozen`.", false},
+	{"notify", "events", "all", "The events sent: " + codeList(notify.EventKinds) + ".", false},
+}
+
+// codeList sets values as code, for a key's documentation.
+func codeList(values []string) string {
+	return "`" + strings.Join(values, "`, `") + "`"
 }
 
 // Known is every key the parser accepts, by table.

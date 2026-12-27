@@ -104,6 +104,7 @@ func TestMalformedConfigurationIsRefusedWithAClearError(t *testing.T) {
 		"glob":                {checksSection + "[batching]\nisolate_paths = [\"db/[\"]\n", "bad pattern"},
 		"state on the base":   {checksSection + "[queue]\nstate_branch = \"main\"\n", "state_branch must not be the base"},
 		"base a batch branch": {checksSection + "[queue]\nbase = \"merge-queue/batch-1\"\n", "base must not look like a batch branch"},
+		"no prefix":           {checksSection + "[queue]\nbatch_branch_prefix = \"\"\n", "[queue] batch_branch_prefix must not be empty"},
 		"unknown source":      {checksSection + "sources = [\"nowhere\"]\n", `unknown source "nowhere"; known: protection, branch, rulesets`},
 		"no base":             {checksSection + "[queue]\nbase = \"\"\n", "[queue] base must name a branch"},
 		"no label":            {checksSection + "[queue]\nlabel = \"\"\n", "label and hotfix_label must not be empty"},
