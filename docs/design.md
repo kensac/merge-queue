@@ -357,7 +357,7 @@ queued.
 stateDiagram-v2
     [*] --> building: entries chosen
     building --> testing: batch branch pushed
-    building --> [*]: no entry applied
+    building --> [*]: no entry applied, or one applied that was withdrawn
     testing --> passed: verdict passed
     testing --> failed: verdict failed
     testing --> testing: an attempt was cancelled, rerun
