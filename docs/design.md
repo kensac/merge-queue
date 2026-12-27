@@ -397,7 +397,8 @@ pending-failure depth behind it may still pass.
    record and completes it, and finds status comments by their marker rather
    than duplicating them.
 7. **The queue never runs a pull request's code.** It merges commits with git
-   in a throwaway worktree and pushes the result.
+   in a throwaway worktree, with the clone's hooks off, and pushes the
+   result.
 8. **An empty set of CheckRequirements is an error, never a pass.**
 9. **A stack lands in order:** no pull request lands before the one it is
    stacked on, and no batch tests it ahead of that one.
@@ -471,11 +472,19 @@ flowchart TB
   rewrites them for review.
 - **Scenarios** (`internal/executor/scenario_test.go`): the real executor and
   adapters against `internal/fakegithub` and real git, one story each. After
-  every reconcile, `invariants()` in `harness_test.go` checks invariants 1, 2
-  and 5: every move of the base was a fast-forward to a commit whose required
-  check passed (the fake records each landing), no pull request's commit is
-  on the base twice, and every departed pull request's status comment gives a
-  known reason. The fake refuses a non-fast-forward like GitHub.
+  every reconcile, `invariants()` in `harness_test.go` checks invariants 1
+  to 5: every move of the base was a fast-forward to a commit whose required
+  check passed (the fake records each landing), and the queue asked for no
+  other (the fake, like protection, refuses a non-fast-forward and a commit
+  whose required checks have not passed, and the queue takes a refusal for a
+  rule it cannot see, so only its requests show a landing asked for too
+  early); no pull request's commit is on the base twice, and each is the
+  change of the head its pull request has; the saved batches chain from the
+  base head, each holding only queued entries and no entry twice; and every
+  departed pull request's status comment gives a known reason.
+  `TestAPassedBatchDoesNotLandOnceOneOfItsPullRequestsWasPushedTo` is
+  invariant 2's other half: a candidate that passed does not land once it
+  holds a head its pull request no longer has.
 - **Randomised histories** (`internal/executor/property_test.go`): seeded
   sequences of opening, queueing, breaking CI, conflicting, changing
   workflows, pushing, unlabelling, closing, moving the base and cancelling
@@ -496,7 +505,8 @@ flowchart TB
 - **Invariants 3 and 4** follow from the planner: a batch's base is checked
   against the batch before it on every reconcile (golden plans for a moved
   base and abandoned chains), and only unbatched entries are offered to a
-  build.
+  build. The harness checks both on the state every reconcile saved, in
+  every scenario and random history.
 - **Invariants 9, 10 and 11**: random histories stack a third of new pull
   requests on an open one, half the seeds isolate pull requests by label
   and by path, and half put files in lanes and hold batches for more
@@ -508,10 +518,16 @@ flowchart TB
   Golden plans and `TestAStackLandsInOrderAndOutlivesItsBaseBranch` (both
   landing styles) and `TestLanesNeverShareABatch` (paths and a command)
   cover the rest.
-- **Invariant 7**: batches are built with `git merge --squash` in a throwaway
-  worktree (`internal/gitrepo`), which runs no hooks and no code.
+- **Invariant 7**: batches are built in a throwaway worktree
+  (`internal/gitrepo`) with `git merge --squash`, a cherry-pick of a stacked
+  entry's change, or `git merge --no-ff` under the merge landing: git writes
+  a pull request's files and runs none. Every git command the queue runs has
+  `core.hooksPath` pointed at nothing, so no hook in the clone runs either
+  (`TestBuildingAndPushingRunNoHooks`, both landing styles).
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and
-  `domain.CombineRequirements` refuses to return one (unit tests).
+  `domain.CombineRequirements` refuses to return one (unit tests);
+  `TestABaseThatRequiresNothingLandsNothing` takes protection off a base
+  with a passed batch, and the reconcile fails instead of landing it.
 - **Fuzzing**: the configuration and comment-command parsers. Every change
   runs the seed corpus as tests; the nightly job fuzzes each for ten minutes.
 - **Coverage**: per-package floors in `scripts/coverage-floors.txt`, checked
