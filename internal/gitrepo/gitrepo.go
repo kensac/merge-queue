@@ -340,8 +340,12 @@ func (g *Repository) commitEntry(ctx context.Context, worktree string, style dom
 		if err != nil {
 			return err
 		}
-		name, email, _ := strings.Cut(author, "\x00")
-		env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email)
+		// A head commit made by hand can name no author, which git refuses
+		// to commit as: the entry commit is then the queue's own, rather
+		// than a build that fails for every entry, every reconcile.
+		if name, email, _ := strings.Cut(author, "\x00"); strings.TrimSpace(name) != "" {
+			env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email)
+		}
 		message = EntryCommitMessage(candidate)
 	}
 	// Whitespace only: a body line starting with # is kept, as GitHub keeps it.
