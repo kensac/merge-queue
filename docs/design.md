@@ -492,13 +492,29 @@ flowchart TB
   queued pull request either landed (and never one that breaks CI) or says
   why it left. Every change runs six fixed seeds on Linux; a nightly job (`long.yml`)
   runs a hundred more from a different first seed each night.
-- **Stopping after any write** (`TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite`):
-  the fake fails every request after the k-th write, for every k a
-  reconcile makes, and again applies the k-th write but answers it 502, as
-  when GitHub's answer is lost; the next reconciles land everything exactly
-  once, leave no batch branch behind and no pull request with two status
-  comments (invariant 6). So after a 5xx or a lost answer the client sends
-  a POST again only when repeating it cannot double what it made.
+- **Randomised plans** (`internal/domain/property_test.go`): the planner
+  alone, against a model of GitHub and git in memory, so every change runs
+  hundreds of histories in about a second. Each plan and each state is
+  checked: a landing is asked for only through a whole chain to a candidate
+  that passed, of entries at the heads their pull requests have (1, 2); the
+  saved batches chain, within the capacity and the size limit (3, 4); an
+  entry leaves the state landed or with a known reason, never both (5);
+  reconciles stop at any action after a landing and the next completes it
+  (6); stacks, isolation and lanes hold (9, 10, 11); and the queue settles
+  with every stack landed in order and nothing that breaks CI landed.
+- **Stopping after any write** (`TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite`,
+  and its twin under the merge landing): the reconcile swept is the one
+  that lands a batch, tells and closes its pull requests, deletes their
+  branches and forms the next batch (the test fails if it stops doing all
+  of that). The fake fails every request after the k-th write, for every k
+  that reconcile makes, and again applies the k-th write but answers it 502,
+  as when GitHub's answer is lost; the next reconciles land everything
+  exactly once, leave no batch branch behind, no pull request with two
+  status comments, and no landed pull request open or told it was removed
+  (invariant 6). So after a 5xx or a lost answer the client sends a POST
+  again only when repeating it cannot double what it made, and a landing
+  the state does not record is completed before its pull requests, closed
+  or merged by then, are asked whether they are still queued.
 - **Racing writers** (`TestAReconcileThatLostTheStateRaceLeavesItToTheNext`):
   another writer saves the state mid-reconcile; the compare-and-swap refuses
   the stale write and the queue finishes from the state that won.
