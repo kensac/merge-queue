@@ -1,177 +1,46 @@
 {
   "batches": [
     {
-      "base": "14a8dfd92ac88a9cef5a8e4041a7a2c190910c47",
-      "branch": "merge-queue/batch-47",
+      "base": "4cb611bb40bd0e6a393a211a8dbb32645daca14e",
+      "branch": "merge-queue/batch-48",
       "commits": {
-        "101": "62e313943343b04b54da96954ddd26ee7406cd70",
-        "102": "69dbc773b5a40c31cf62cfbf9ceb52338ec52f53",
-        "105": "735baa3eb9d87d14730b80e24b757271a9788590",
-        "106": "18dfac096d06348d959fb03685d5e349288fe2cc",
-        "108": "84ba5cc5787aaa2d0becd7eac612c6991bc3cb7d",
-        "110": "a06cad78e59150a2441ff5e9ee912e08ba4f9a7e",
-        "111": "22324a8f71bed683003ff780c286a222dad1b818",
-        "112": "b4bdc336a599849dc168185d6b8f89e75c2309e6",
-        "114": "95ab16cdf0033d6b35ef1c5571bd9c07847903f2",
-        "118": "f9277bdd273a838a03aa0739eb3b17daf48834a7",
-        "119": "b52179f9a50028910bcd18bc011d0460fdc7ba1d",
-        "95": "03c0e01ef36ab772ce261857c3f2fd7aa77a07b5",
-        "99": "1f18cfecedcfa0e17fa8c0c20a12af7f629955ed"
+        "126": "252933ac60f24bee9236072acffe3318bef20852",
+        "127": "fecbe37a24e71a69b0d0f9805947d027c7311e43"
       },
-      "created_at": "2026-12-27T13:57:17+00:00",
-      "head": "f9277bdd273a838a03aa0739eb3b17daf48834a7",
-      "id": 47,
+      "created_at": "2026-12-27T14:18:42+00:00",
+      "head": "fecbe37a24e71a69b0d0f9805947d027c7311e43",
+      "id": 48,
       "prs": [
-        102,
-        110,
-        99,
-        95,
-        106,
-        108,
-        111,
-        112,
-        114,
-        119,
-        101,
-        105,
-        118
+        126,
+        127
       ],
-      "why": "all 24 ready entries"
+      "why": "both ready entries"
     }
   ],
-  "dashboard_digest": "7685ee8ee943feb2",
-  "dashboard_times_digest": "a6f769ce11798e0d",
-  "dashboard_written_at": "2026-12-27T14:13:36+00:00",
+  "dashboard_digest": "2eeaabad1ea3a3fe",
+  "dashboard_times_digest": "5e48d912ecca40b5",
+  "dashboard_written_at": "2026-12-27T14:18:42+00:00",
   "entries": {
-    "101": {
+    "126": {
       "batch_limit": null,
-      "comment_id": 8121575317,
-      "enqueued_at": "2026-12-27T13:46:06+00:00",
-      "head": "d5784476c1cd7ff2b2eee2d23b4b07d3f990a87e",
+      "comment_id": 8122440380,
+      "enqueued_at": "2026-12-27T14:18:42+00:00",
+      "head": "68ef3eb3daa815ce05bd3b8c67712361723e3e2c",
       "own_checks_superseded": true,
-      "pr": 101,
+      "pr": 126,
       "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
+      "status_digest": "6ecbccc0f169609e"
     },
-    "102": {
+    "127": {
       "batch_limit": null,
-      "comment_id": 8121098436,
-      "enqueued_at": "2026-12-27T13:10:25+00:00",
-      "head": "eac8b01f924c84b1c54f37474c5b40e964026815",
+      "comment_id": 8122440724,
+      "enqueued_at": "2026-12-27T14:18:42+00:00",
+      "head": "69c692738a39f1b61a4361277cd2dbd5cffaca9b",
       "own_checks_superseded": true,
-      "pr": 102,
+      "pr": 127,
       "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "105": {
-      "batch_limit": null,
-      "comment_id": 8121576084,
-      "enqueued_at": "2026-12-27T13:46:06+00:00",
-      "head": "2ea9f36fb232336f2681f47c7aa15f8811aa3d01",
-      "own_checks_superseded": true,
-      "pr": 105,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "106": {
-      "batch_limit": null,
-      "comment_id": 8121403461,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "26fa7bfc58863c6075a8d3a2892ad950d4b0c261",
-      "own_checks_superseded": true,
-      "pr": 106,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "108": {
-      "batch_limit": null,
-      "comment_id": 8121403856,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "64556aafd5f18961d52ac0241acabbd8b5b49b05",
-      "own_checks_superseded": true,
-      "pr": 108,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "110": {
-      "batch_limit": null,
-      "comment_id": 8121098820,
-      "enqueued_at": "2026-12-27T13:10:25+00:00",
-      "head": "389733342fd74955cfb89f763995cc028053e92b",
-      "own_checks_superseded": true,
-      "pr": 110,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "111": {
-      "batch_limit": null,
-      "comment_id": 8121404572,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "f0f141a8af39bd4a96fc8ab4cae1c7ad3a7b55fe",
-      "own_checks_superseded": true,
-      "pr": 111,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "112": {
-      "batch_limit": null,
-      "comment_id": 8121405006,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "084dc1346003277dd3ccfd4fe8fcbfe47297e2cf",
-      "own_checks_superseded": true,
-      "pr": 112,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "114": {
-      "batch_limit": null,
-      "comment_id": 8121405785,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "70067bc22ae015028cfb8b13f0b5e18c1516b2f8",
-      "own_checks_superseded": true,
-      "pr": 114,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "118": {
-      "batch_limit": null,
-      "comment_id": 8121811156,
-      "enqueued_at": "2026-12-27T13:46:06+00:00",
-      "head": "0febaef1ddff3416e5ed25791e96078cd10a2cc5",
-      "own_checks_superseded": true,
-      "pr": 118,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "119": {
-      "batch_limit": null,
-      "comment_id": 8121696421,
-      "enqueued_at": "2026-12-27T13:40:30+00:00",
-      "head": "4e4d44b966273ca7b7be16e071c38a1bfa3acfa4",
-      "own_checks_superseded": true,
-      "pr": 119,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "95": {
-      "batch_limit": null,
-      "comment_id": 8121401688,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "c2ae712d82d1242b112f221d3dcbd4566fe98601",
-      "own_checks_superseded": true,
-      "pr": 95,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
-    },
-    "99": {
-      "batch_limit": null,
-      "comment_id": 8121196906,
-      "enqueued_at": "2026-12-27T13:15:34+00:00",
-      "head": "2646d6516be2e3fe8b994a10eaa95ae1b5f92ea2",
-      "own_checks_superseded": true,
-      "pr": 99,
-      "priority": 0,
-      "status_digest": "a9ff9d10d26cdbd9"
+      "stacked_on_head": "68ef3eb3daa815ce05bd3b8c67712361723e3e2c",
+      "status_digest": "6ecbccc0f169609e"
     }
   },
   "history": [
@@ -711,6 +580,123 @@
       "queued_at": "2026-12-27T13:25:57+00:00",
       "reason": "it does not apply cleanly; rebase it onto main and label it again",
       "title": "Tell a refused state write from a lost race, see a moved workflow, and build batches with no hooks"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 95,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "the pull request was closed",
+      "title": "Return from a stopped git command, stop a failed snapshot's other reads, and say what stopped a [lanes] command"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 99,
+      "queued_at": "2026-12-27T13:15:34+00:00",
+      "reason": "the pull request was closed",
+      "title": "Make the live e2e run safe to overlap, guard new packages' coverage, and test that the release is built one way"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 101,
+      "queued_at": "2026-12-27T13:46:06+00:00",
+      "reason": "the pull request was closed",
+      "title": "Keep the executor off its adapters, decide the capacity in the domain, and log every batch event with its batch"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 102,
+      "queued_at": "2026-12-27T13:10:25+00:00",
+      "reason": "the pull request was closed",
+      "title": "Refuse configurations that cannot work, read a workflow's triggers as YAML writes them, and keep a reply's echoed word inside its code span"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 105,
+      "queued_at": "2026-12-27T13:46:06+00:00",
+      "reason": "the pull request was closed",
+      "title": "Use errors.AsType, slices, maps and strings.SplitSeq where they make the code plainer"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 106,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "the pull request was closed",
+      "title": "Complete a landing the last reconcile made before withdrawing anything, and write nothing in a dry run of /queue status"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 108,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "the pull request was closed",
+      "title": "Set a repository up with init, check everything the queue needs with doctor, and print help with examples"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 110,
+      "queued_at": "2026-12-27T13:10:25+00:00",
+      "reason": "the pull request was closed",
+      "title": "Add a getting-started walkthrough and a troubleshooting guide held to the code, community health files, and make check"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 111,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "the pull request was closed",
+      "title": "Fuzz the state file, globs and the dashboard's boxes, fix what they found, and freeze the queue in random histories"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 112,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "the pull request was closed",
+      "title": "Benchmark the planner at 10, 100 and 1000 entries, and read stacks, batches and positions once a reconcile"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 114,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "the pull request was closed",
+      "title": "Form no batch from a build holding a withdrawn stacked entry, and pin the planner's decisions that a one-line mutation could change unseen"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 118,
+      "queued_at": "2026-12-27T13:46:06+00:00",
+      "reason": "the pull request was closed",
+      "title": "Record every flake of a batch landed through a later one, and leave a pull request stacked on one left out of a batch out with it"
+    },
+    {
+      "at": "2026-12-27T14:18:42+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 119,
+      "queued_at": "2026-12-27T13:40:30+00:00",
+      "reason": "the pull request was closed",
+      "title": "Make the fake GitHub tell a mutation by its operation, keep its clock a time and list pulls as GitHub does, and make three scenario checks assert something"
     }
   ],
   "landed": [
@@ -775,6 +761,6 @@
       "pr": 92
     }
   ],
-  "next_batch": 48,
+  "next_batch": 49,
   "version": 1
 }
