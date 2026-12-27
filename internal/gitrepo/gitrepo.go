@@ -438,10 +438,15 @@ func (g *Repository) commitEntry(ctx context.Context, worktree string, style dom
 		message = EntryCommitMessage(candidate)
 	}
 	// Whitespace only: a body line starting with # is kept, as GitHub keeps
-	// it. No hook of the clone's has a say in an entry commit (--no-verify).
-	if _, err := g.run(ctx, worktree, env, "commit", "--quiet", "--no-verify", "--cleanup=whitespace", "--message="+message); err != nil {
+	// it. The message is given on standard input, not as an argument: a
+	// failed commit would otherwise put a whole pull request body into its
+	// error, and so into the log and the job summary.
+	args := []string{"commit", "--quiet", "--no-verify", "--cleanup=whitespace", "--file=-"}
+	commit := g.command(ctx, worktree, env, args...)
+	commit.Stdin = strings.NewReader(message)
+	if _, err := capture(commit, args); err != nil {
 		return "", err
 	}
-	commit, err := g.run(ctx, worktree, nil, "rev-parse", "HEAD")
-	return domain.CommitSHA(commit), err
+	head, err := g.run(ctx, worktree, nil, "rev-parse", "HEAD")
+	return domain.CommitSHA(head), err
 }
