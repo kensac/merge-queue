@@ -55,9 +55,19 @@ expected=$(awk -v name="$name" '$2 == name { print $1 }' release/checksums.txt)
 [ -n "$expected" ] || build "release/checksums.txt has no $name"
 
 url="https://github.com/$RELEASE_REPOSITORY/releases/download/$version/$name"
-# Bounded: a few retries a few seconds apart, then the build fallback.
-if ! curl --fail --silent --show-error --location --retry 3 --retry-delay 2 --max-time 60 \
-  --output "$out/$exe" "$url"; then
+# The download is bounded, and the build is the fallback. One attempt may
+# take a minute, many times what a binary of a few megabytes needs on a
+# runner; curl retries a transient failure three times, two seconds apart, as
+# long as a blip lasts. At worst that is four attempts, about four minutes,
+# which with the build still fits the ten minutes the example workflow
+# gives its command job, the shortest of its timeouts.
+download_attempt_seconds=60
+download_retries=3
+download_retry_delay_seconds=2
+# HTTPS only, redirects included: the release redirects to its asset host.
+if ! curl --fail --silent --show-error --location --proto '=https' \
+  --retry "$download_retries" --retry-delay "$download_retry_delay_seconds" \
+  --max-time "$download_attempt_seconds" --output "$out/$exe" "$url"; then
   build "Could not download $url"
 fi
 # Read from stdin: given a path with a backslash, as on Windows, sha256sum

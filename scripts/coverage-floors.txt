@@ -1,7 +1,7 @@
 # Per-package statement coverage floors, checked by scripts/coverage.sh in CI
 # against the coverage every test in the module gives each package. A floor
-# sits a little under what the package has, so a change that drops tested
-# behaviour fails, and it only goes up.
+# is a whole percent a little under what the package has, so a change that
+# drops tested behaviour fails, and it only goes up.
 #
 # The pure core: every decision the queue makes is here, specified by the
 # golden plans and unit tests. What is left is unreachable defensive code
@@ -26,5 +26,12 @@ internal/executor 80
 # Flag parsing and wiring; the environment-reading fallbacks (gh auth token,
 # gh repo view) need a signed-in gh.
 internal/cli 70
-# cmd/merge-queue is three lines calling cli.Main. internal/fakegithub and
-# internal/testutil are test infrastructure, covered by using them.
+# Exempt, marked with - for a floor: every package in the profile has a
+# floor or is listed here, so a new package cannot go unguarded.
+# cmd/merge-queue is three lines calling cli.Main; cmd/testbudget is CI
+# tooling. internal/fakegithub and internal/testutil are test
+# infrastructure, covered by using them.
+cmd/merge-queue -
+cmd/testbudget -
+internal/fakegithub -
+internal/testutil -

@@ -1,9 +1,21 @@
 # The e2e dry run's configuration: the queue planned against this repository
-# itself, writing nothing. This repository's required checks are named as the
-# fallback, for a token that cannot read protection.
+# itself, writing nothing. The fallback is for a token that cannot read
+# protection: the required checks as the `main` ruleset lists them, by the
+# names the jobs of go.yml and e2e.yml report. Rename a job, and change it
+# here and in the ruleset.
 [queue]
 base = "main"
 
 [checks]
-workflows = ["go.yml"]
-fallback = ["test (ubuntu-latest)"]
+workflows = ["go.yml", "e2e.yml"]
+fallback = [
+  "lint",
+  "test (unit)",
+  "test (scenario)",
+  "coverage",
+  "other-systems (macos-latest)",
+  "other-systems (windows-latest)",
+  "release-files",
+  "dry-run",
+  "go-run",
+]
