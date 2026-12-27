@@ -1,0 +1,8 @@
+events:
+  - evicted #1: its title or body failed an admission rule (matches the rule `(?im)^co-authored-by:`)
+actions:
+  - write the status comment on #1: **Merge queue:** removed from the queue: its title or body failed an admission rule (matches the rule `(?im)^co-authored-by:`).
+  - remove labels ready-to-merge from #1
+  - set merge-queue status failure on h1: Removed: its title or body failed an admission rule
+state:
+  next batch: 1
