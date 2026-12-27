@@ -157,6 +157,9 @@ type Fake struct {
 	// Permissions are collaborators' permissions on the repository, by login;
 	// anyone else is not a collaborator.
 	Permissions map[string]string
+	// CustomRoles are the names of collaborators' custom organisation roles,
+	// by login, each built on the role in Permissions.
+	CustomRoles map[string]string
 	// Dispatches lists the workflows dispatched, as "file@ref".
 	Dispatches []string
 	// Reruns lists the workflow runs whose failed jobs were rerun.
@@ -220,6 +223,7 @@ func New(t testing.TB, bare string) *Fake {
 		Bare:               bare,
 		PullRequests:       map[int]*PullRequest{},
 		Permissions:        map[string]string{},
+		CustomRoles:        map[string]string{},
 		Checks:             map[string][]*CheckRun{},
 		Statuses:           map[string][]*Status{},
 		Labels:             map[string]bool{},
@@ -1161,11 +1165,22 @@ func (f *Fake) getPermission(match []string, _ url.Values, _ []byte) answer {
 	if !found {
 		return fail(404)
 	}
+	// As GitHub answers: permission only knows admin, write, read and none.
 	role := permission
-	if permission == "maintain" {
+	switch role {
+	case "maintain":
 		permission = "write"
+	case "triage":
+		permission = "read"
 	}
-	return ok(map[string]any{"permission": permission, "role_name": role})
+	mayTriage := !slices.Contains([]string{"read", "none"}, role)
+	if custom := f.CustomRoles[match[1]]; custom != "" {
+		role = custom
+	}
+	return ok(map[string]any{
+		"permission": permission, "role_name": role,
+		"user": map[string]any{"login": match[1], "permissions": map[string]bool{"triage": mayTriage}},
+	})
 }
 
 func (f *Fake) updateIssue(match []string, _ url.Values, body []byte) answer {

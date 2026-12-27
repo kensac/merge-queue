@@ -576,8 +576,9 @@ flowchart TB
   cover the rest.
 - **Invariant 7**: batches are built with `git merge --squash` in a throwaway
   worktree (`internal/gitrepo`), with every git hook turned off, so no code
-  runs: not the pull request's, and not a hook the runner's clone carries
-  (`TestBuildingRunsNoHookOfTheClone`).
+  runs: not a hook the runner's clone carries
+  (`TestBuildingRunsNoHookOfTheClone`), and not one a pull request brings
+  where the checkout's `core.hooksPath` looks (`TestABuildRunsNoHooks`).
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and
   `domain.CombineRequirements` refuses to return one (unit tests);
   `TestABaseThatRequiresNothingLandsNothing` takes protection off a base

@@ -718,11 +718,18 @@ func (r *Repository) dashboardIssue(ctx context.Context, label domain.LabelName)
 }
 
 // Permission implements the port. GitHub reports maintain as write in
-// permission, and the role itself in role_name.
+// permission, and the role itself in role_name. Triage it reports as read,
+// and an organisation's custom role by its own name, so triage is read from
+// what the user may do, which holds for a custom role built on it too.
 func (r *Repository) Permission(ctx context.Context, user string) (string, error) {
 	var payload struct {
 		Permission string `json:"permission"`
 		RoleName   string `json:"role_name"`
+		User       struct {
+			Permissions struct {
+				Triage bool `json:"triage"`
+			} `json:"permissions"`
+		} `json:"user"`
 	}
 	err := r.Client.Get(ctx, r.path("/collaborators/"+url.PathEscape(user)+"/permission"), &payload)
 	if StatusOf(err) == http.StatusNotFound {
@@ -733,6 +740,9 @@ func (r *Repository) Permission(ctx context.Context, user string) (string, error
 	}
 	if payload.RoleName == "maintain" {
 		return payload.RoleName, nil
+	}
+	if payload.Permission == "read" && payload.User.Permissions.Triage {
+		return "triage", nil
 	}
 	return payload.Permission, nil
 }

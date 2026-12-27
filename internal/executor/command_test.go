@@ -26,11 +26,19 @@ func commentEvent(number int, body string, association string) executor.CommentE
 	event.Comment.ID = 99
 	event.Comment.Body = body
 	event.Comment.AuthorAssociation = association
+	event.Comment.User.Login = commenter
 	return event
 }
 
+// commenter is who commentEvent's comments are from: someone who can write,
+// unless the test gave them another permission.
+const commenter = "commenter"
+
 // command applies a comment command with the executor.
 func (w *world) command(e *executor.Executor, event executor.CommentEvent, workflow string) error {
+	if _, given := w.gh.Permissions[commenter]; !given {
+		w.gh.Permissions[commenter] = "write"
+	}
 	return e.ApplyCommentCommand(context.Background(), event, w.config.CommandAssociations, workflow)
 }
 

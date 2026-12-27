@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/kensac/merge-queue/v2/internal/commands"
 	"github.com/kensac/merge-queue/v2/internal/domain"
@@ -37,6 +38,21 @@ type CommentEvent struct {
 	} `json:"comment"`
 }
 
+// commandPermissions are the collaborator permissions that may command the
+// queue: a command only changes labels, so it is obeyed from whoever GitHub
+// lets label a pull request by hand, the triage role and above. Without
+// this a /queue from someone who can only read would have the queue push
+// their pull request's commits to a batch branch, where CI runs them with
+// the repository's secrets.
+var commandPermissions = []string{"admin", "maintain", "write", "triage"}
+
+// roleAssociations are the associations of someone given a role on the
+// repository, which may be only to read, so that role is checked. The owner
+// may do anything, and any other association commands only where the
+// configuration names it, to let in someone with no role to check: an app
+// that comments, a past contributor.
+var roleAssociations = []string{"MEMBER", "COLLABORATOR"}
+
 // ApplyCommentCommand applies the /queue command in an issue_comment event,
 // if it is one, as a change of labels.
 //
@@ -46,7 +62,8 @@ type CommentEvent struct {
 // Changing a label needs no serialising, and once it is a label any reconcile
 // sees it. A label the workflow token changes starts no workflow, so a change
 // dispatches workflow, the calling one, to reconcile now rather than at the
-// next scheduled one. Only authors with one of associations may command.
+// next scheduled one. Only authors with one of associations may command, and
+// a member or collaborator only if they may label a pull request themselves.
 //
 // Only a comment being made is a command. A workflow that does not filter
 // issue_comment by type also runs for edits and deletions, and those would
@@ -62,23 +79,27 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 	if event.Issue.PullRequest == nil && (err != nil || !invocation.Command.OnIssues()) {
 		return nil // only freezing applies to an issue
 	}
+	command := invocation.Command
 	if !isCommand {
 		return nil
 	}
-	// Before anything is written: a reply to an unknown command is a comment
-	// too, and anyone who can comment could have the queue post one each time.
 	if !commands.Authorised(event.Comment.AuthorAssociation, associations) {
 		slog.Warn("ignoring /queue from an author without write access", "entry", int(number),
 			"user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation)
 		return nil
 	}
+	mayCommand, permissionErr := e.roleMayCommand(ctx, number, event)
+	if permissionErr != nil || !mayCommand {
+		return permissionErr
+	}
+	// Answered only once its author may command: the reply quotes the
+	// comment, and the queue says nothing in a stranger's words.
 	var unknown *commands.UnknownError
 	if errors.As(err, &unknown) {
 		return e.writeCommand(fmt.Sprintf("reply to an unknown command on %s", number), func() error {
 			return e.GitHub.ReplyToComment(ctx, number, unknown.Error())
 		})
 	}
-	command := invocation.Command
 	change, err := commands.LabelChangeOf(invocation, e.settings())
 	var unknownLevel *commands.UnknownLevelError
 	if errors.As(err, &unknownLevel) {
@@ -109,6 +130,27 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		return e.DispatchReconcile(ctx, workflow)
 	}
 	return nil
+}
+
+// roleMayCommand reports whether a comment's author has a role that may
+// command the queue. The association says who they are, not what they may do:
+// a MEMBER is anyone in the organisation and a COLLABORATOR anyone invited,
+// either of whom may only be able to read.
+func (e *Executor) roleMayCommand(ctx context.Context, number domain.PullRequestNumber, event CommentEvent) (bool, error) {
+	user := event.Comment.User.Login
+	if !commands.Authorised(event.Comment.AuthorAssociation, roleAssociations) {
+		return true, nil
+	}
+	permission, err := e.GitHub.Permission(ctx, user)
+	if err != nil {
+		return false, fmt.Errorf("reading %s's permission: %w", user, err)
+	}
+	if !slices.Contains(commandPermissions, permission) {
+		slog.Warn("ignoring /queue from an author who cannot label a pull request", "entry", int(number),
+			"user", user, "permission", permission)
+		return false, nil
+	}
+	return true, nil
 }
 
 // applyLabelChange makes a command's change to the labels of one pull
