@@ -148,3 +148,19 @@ func TestANullBatchOrEntryIsDropped(t *testing.T) {
 		t.Fatalf("entries = %v", queued)
 	}
 }
+
+// A pull request that landed squashed is closed, not merged, so it can be
+// reopened and land again: what is stacked on it adds to its newest landing.
+func TestTheLandedHeadIsTheNewestLanding(t *testing.T) {
+	t.Parallel()
+	state := domain.NewState()
+	state.Landed = []domain.LandedEntry{
+		{PullRequest: 1, Head: "first"}, {PullRequest: 2, Head: "other"}, {PullRequest: 1, Head: "second"},
+	}
+	if head := state.LandedHead(1); head != "second" {
+		t.Fatalf("landed head of #1 = %q", head)
+	}
+	if head := state.LandedHead(3); head != "" {
+		t.Fatalf("landed head of #3, which did not land = %q", head)
+	}
+}

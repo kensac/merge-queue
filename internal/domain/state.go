@@ -133,9 +133,11 @@ const MaxFlakes = 200
 const MaxLanded = 100
 
 // LandedHead is the head an entry landed at, or "" if it is not among the
-// most recent to land.
+// most recent to land. One that landed more than once (reopened after it
+// landed squashed) answers with its newest landing: that is what the base
+// holds.
 func (s *State) LandedHead(number PullRequestNumber) CommitSHA {
-	for _, landed := range s.Landed {
+	for _, landed := range slices.Backward(s.Landed) {
 		if landed.PullRequest == number {
 			return landed.Head
 		}
