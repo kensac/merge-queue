@@ -1,0 +1,72 @@
+name: Bug report
+description: The queue did something wrong, or did nothing when it should have.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting it. [docs/troubleshooting.md](https://github.com/kensac/merge-queue/blob/main/docs/troubleshooting.md) lists the queue's messages by symptom and what to do for each: check it first.
+
+        The queue decides from three things: its configuration, what it read from GitHub (the run's log says), and what it told the pull request (the status comment). With all three a report can usually be reproduced as a test.
+
+        Remove anything secret before pasting. The queue never logs a token or a webhook URL, but a log can hold private branch names and titles.
+
+        A vulnerability is not reported here: see [SECURITY.md](https://github.com/kensac/merge-queue/blob/main/SECURITY.md).
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What the queue did, and what you expected it to do. Link the pull request and the run if the repository is public.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release in the comment on your `uses:` line, or the commit it pins.
+      placeholder: v2.2.0
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Configuration
+      description: The whole of `.github/merge-queue.toml`.
+      render: toml
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: The run's log
+      description: >-
+        The "Reconcile" step of the failing run (or "Check the setup" or "Apply the comment command", if that
+        is the step that failed), from "Check requirements:" to the end. `gh run view <run id> --log` prints it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: comment
+    attributes:
+      label: The status comment
+      description: The queue's comment on the pull request, starting "Merge queue:", as it read when things went wrong.
+      render: markdown
+  - type: textarea
+    id: workflow
+    attributes:
+      label: The calling workflow
+      description: >-
+        `.github/workflows/merge-queue.yml`, if it differs from examples/merge-queue.yml by more than
+        the workflow and label names.
+      render: yaml
+  - type: dropdown
+    id: protection
+    attributes:
+      label: Where the required checks come from
+      options:
+        - Classic branch protection
+        - A ruleset
+        - "`[checks] required` (no branch protection)"
+        - I do not know
+    validations:
+      required: true
