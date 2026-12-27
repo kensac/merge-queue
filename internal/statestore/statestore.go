@@ -19,7 +19,8 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/githubapi"
 )
 
-// Memory is a store in memory, for tests and dry runs.
+// Memory is a store in memory, for tests: a dry run reads the state branch
+// like any reconcile, and saves nothing.
 type Memory struct {
 	Data    []byte
 	Version int
