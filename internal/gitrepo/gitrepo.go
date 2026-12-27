@@ -69,8 +69,8 @@ func (e *CommandError) Error() string {
 // Unwrap is why the command failed.
 func (e *CommandError) Unwrap() error { return e.Err }
 
-// DefaultWaitDelay is how long a run waits, once git is killed because the
-// reconcile's context ended, for git's output to close: a helper git started
+// DefaultWaitDelay is how long a run waits, once git has exited or the
+// reconcile's context ended and killed it, for git's output to close: a helper git started
 // (git-remote-https, ssh, a credential helper) can hold it open, and is not
 // waited for. The same five seconds internal/lanecommand gives a command's
 // descendants: long enough for a pipe to drain, short against a job's
@@ -130,9 +130,8 @@ func (g *Repository) output(ctx context.Context, dir string, env []string, args 
 
 // Succeeds reports whether git succeeds.
 func (g *Repository) Succeeds(ctx context.Context, dir string, args ...string) bool {
-	cmd := g.command(ctx, dir, nil, args...)
-	err := cmd.Run()
-	return err == nil || leftAHelper(cmd, err)
+	// Its output is not read, so a helper holding it is never waited for.
+	return g.command(ctx, dir, nil, args...).Run() == nil
 }
 
 // leftAHelper reports whether the run's only error is that something still
