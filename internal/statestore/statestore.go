@@ -149,17 +149,11 @@ func stripNewlines(text string) string {
 	return string(out)
 }
 
-// Save implements the port. A state that encodes to the very file it was
-// read from is not written again: the write would only spend a request and
-// put an empty commit on the state branch, once per reconcile of an idle
-// queue. The version is the file's blob id, so no request is needed to know.
+// Save implements the port.
 func (b *Branch) Save(ctx context.Context, state *domain.State, version, message string) (string, error) {
 	content, err := state.Encode()
 	if err != nil {
 		return "", err
-	}
-	if version == blobSHA(content) {
-		return version, nil
 	}
 	if version == "" {
 		return b.create(ctx, content, message)
