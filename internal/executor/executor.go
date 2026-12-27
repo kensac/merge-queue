@@ -17,6 +17,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -315,7 +316,17 @@ func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
 		slog.Info("dry run: state not saved")
 		return report, nil
 	}
-	if _, err := e.Store.Save(ctx, plan.State, version, truncate("merge queue: "+message, 200)); err != nil {
+	unchanged, err := sameState(state, plan.State)
+	if err != nil {
+		return report, fmt.Errorf("writing the state: %w", err)
+	}
+	if unchanged && version != "" {
+		// Every write is a commit on the state branch, and a reconcile that
+		// changed nothing has nothing to record: most reconciles of a quiet
+		// queue are the schedule's, and find it as they left it. A state never
+		// saved is still written, so the first reconcile makes the branch.
+		slog.Info("the state is unchanged: not written")
+	} else if _, err := e.Store.Save(ctx, plan.State, version, truncate("merge queue: "+message, 200)); err != nil {
 		return report, fmt.Errorf("writing the state: %w", err)
 	}
 	if e.Notifier != nil {
@@ -517,6 +528,19 @@ func (a *applier) buildBatch(ctx context.Context, build domain.BuildBatch) (doma
 	push := domain.PushBatchBranch{Batch: build.Batch, Branch: build.Branch, Candidate: outcome.Candidate}
 	err = a.write(push, func() error { return a.executor.Git.Push(ctx, outcome.Candidate, build.Branch) })
 	return outcome, err
+}
+
+// sameState reports whether two states are written as the same state file.
+func sameState(before, after *domain.State) (bool, error) {
+	was, err := before.Encode()
+	if err != nil {
+		return false, err
+	}
+	is, err := after.Encode()
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(was, is), nil
 }
 
 // truncate keeps the first n characters of text.
