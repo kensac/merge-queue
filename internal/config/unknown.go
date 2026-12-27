@@ -75,8 +75,8 @@ func tablesWith(key string) []string {
 // didYouMean is a parenthesis naming the candidate a name nearly spells, or
 // "" when none is near.
 func didYouMean(name string, candidates []string) string {
-	if nearest := nearest(name, candidates); nearest != "" {
-		return fmt.Sprintf(" (did you mean %q?)", nearest)
+	if meant := nearest(name, candidates); meant != "" {
+		return fmt.Sprintf(" (did you mean %q?)", meant)
 	}
 	return ""
 }

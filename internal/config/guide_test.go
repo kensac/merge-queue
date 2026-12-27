@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kensac/merge-queue/v2/internal/config"
 	"github.com/kensac/merge-queue/v2/internal/domain"
@@ -161,7 +160,7 @@ func TestEveryRecipeLoadsAndDoesWhatItSays(t *testing.T) {
 			if !known {
 				t.Fatalf("no check of what %s configures", file)
 			}
-			if !does(&c) || !slices.Equal(c.CheckWorkflows, []string{"ci.yml"}) || c.BatchWait != time.Duration(0) {
+			if !does(&c) || !slices.Equal(c.CheckWorkflows, []string{"ci.yml"}) || c.BatchWait != 0 {
 				t.Fatalf("%s does not configure what it says: %+v", file, c)
 			}
 			text, err := os.ReadFile(filepath.Join(dir, file))
@@ -175,5 +174,16 @@ func TestEveryRecipeLoadsAndDoesWhatItSays(t *testing.T) {
 				t.Errorf("%s names %s, which the parser does not know", file, name)
 			}
 		})
+	}
+}
+
+// A first run with no configuration says what to create, and still reports
+// the missing file as one.
+func TestAMissingConfigurationSaysWhatToCreate(t *testing.T) {
+	t.Parallel()
+	_, err := config.Load(filepath.Join(t.TempDir(), "merge-queue.toml"))
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "[checks] workflows") ||
+		!strings.Contains(err.Error(), "examples/recipes/minimal.toml") {
+		t.Fatalf("err = %v", err)
 	}
 }

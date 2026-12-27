@@ -9,6 +9,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -115,6 +116,12 @@ var known = map[string][]string{
 // Load reads and checks the configuration file.
 func Load(path string) (Config, error) {
 	text, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The first run of a new setup: say what the file is and what goes in it.
+		return Config{}, fmt.Errorf("the configuration file does not exist: create it with the one required key, "+
+			"[checks] workflows, naming the workflow files that produce your required checks, as in %s/%s: %w",
+			RecipesDir, Recipes[0].File, err)
+	}
 	if err != nil {
 		return Config{}, fmt.Errorf("reading the configuration: %w", err)
 	}
