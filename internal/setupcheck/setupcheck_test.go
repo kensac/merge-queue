@@ -77,6 +77,20 @@ func TestAConfiguredWorkflowThatDoesNotExistIsAProblem(t *testing.T) {
 	}
 }
 
+// One file named by two keys is one problem, and a directory is no workflow.
+func TestAMissingWorkflowIsReportedOnce(t *testing.T) {
+	t.Parallel()
+	c := parse(t, "[checks]\nworkflows = [\"ci.yml\", \"nested\"]\nafter_land_dispatch = [\"ci.yml\"]\n")
+	dir := repository(t, map[string]string{"nested/other.yml": "on: push\n"})
+	want := []string{
+		".github/workflows/ci.yml is named in the configuration and does not exist",
+		".github/workflows/nested is named in the configuration and does not exist",
+	}
+	if found := setupcheck.Problems(dir, c, ""); !slices.Equal(found, want) {
+		t.Fatalf("problems = %v", found)
+	}
+}
+
 func TestAWorkflowDispatchedAfterLandingMustBeDispatchable(t *testing.T) {
 	t.Parallel()
 	c := parse(t, "[checks]\nworkflows = [\"ci.yml\"]\nafter_land_dispatch = [\"build.yml\", \"deploy.yml\"]\n")
@@ -126,6 +140,22 @@ func TestEveryFormOfADispatchTriggerIsRecognised(t *testing.T) {
 		"'on':\n  - push\n  - workflow_dispatch\n":    true,
 		"on:\n  push:\n":                              false,
 		"on: [push]\n# workflow_dispatch: later\n":    false,
+		// The forms YAML also allows.
+		"on:\n  - push\n  - workflow_dispatch # by hand\n":               true,
+		"on:\n- push\n- workflow_dispatch\njobs: {}\n":                   true,
+		"on: workflow_dispatch # by hand\n":                              true,
+		"on: {push: {}, workflow_dispatch: {}}\n":                        true,
+		"on: [push,\n  workflow_dispatch]\n":                             true,
+		"on:\n  \"workflow_dispatch\":\n":                                true,
+		"on:\r\n  push:\r\n\r\n  workflow_dispatch:\r\njobs: {}\r\n":     true,
+		"# the queue\non: # every event\n  workflow_dispatch:\n":         true,
+		"on:\n  push:\n    # workflow_dispatch:\n":                       false,
+		"on: {push: {branches: [workflow_dispatch]}}\n":                  false,
+		"on:\n  push:\n    branches:\n      - workflow_dispatch\n":       false,
+		"on:\n  workflow_call:\n    inputs:\n      workflow_dispatch:\n": false,
+		// A key of that name outside on: is no trigger.
+		"on:\n  push:\njobs:\n  a:\n    steps:\n      - with:\n          workflow_dispatch: true\n": false,
+		"name: no triggers\n": false,
 	}
 	for text, want := range cases {
 		if got := setupcheck.Dispatchable(text); got != want {
@@ -229,6 +259,17 @@ func TestAnIssuesTriggerIsReadFromTheOnBlockOnly(t *testing.T) {
 		"on: issue_comment" + mode:                                        false,
 		"on:\n  issue_comment:\npermissions:\n  issues: write" + mode:     false,
 		"on:\n  issues:\n    types: [edited]\njobs:\n  a:\n    steps: []": false,
+		// The forms YAML also allows.
+		"on:\n  issues:\n    types: [opened,\n      edited]" + mode:                          true,
+		"on:\n  issues:\n    types:\n    - opened\n    - edited" + mode:                      true,
+		"on:\n  issues: {types: [opened, edited]}" + mode:                                    true,
+		"on:\n  issues: {types: [opened]}" + mode:                                            false,
+		"on:\r\n  issue_comment:\r\n\r\n  issues:\r\n    types: [edited]\r\n" + mode:         true,
+		"on:\n  issues:\n    # all types, edited too\n    types: [opened]" + mode:            false,
+		"on:\n  issues:\n    types: [opened] # not edited" + mode:                            false,
+		"on:\n  issues:\n    types:\n      - opened\n  push:\n    branches: [edited]" + mode: false,
+		// An input called issues is no trigger.
+		"on:\n  workflow_dispatch:\n    inputs:\n      issues:\n        type: string" + mode: false,
 	} {
 		if got := setupcheck.ActsOnDashboardEdits(text); got != acts {
 			t.Errorf("%q: acts = %v, want %v", text, got, acts)
