@@ -17,10 +17,28 @@
       "why": "both ready entries"
     }
   ],
-  "dashboard_digest": "8c92ca4240d70a3b",
-  "dashboard_times_digest": "d76bd57ba89a92d0",
-  "dashboard_written_at": "2026-12-27T13:29:29+00:00",
+  "dashboard_digest": "d385dada13fb4606",
+  "dashboard_times_digest": "3d864bdfcd2611ef",
+  "dashboard_written_at": "2026-12-27T13:35:03+00:00",
   "entries": {
+    "100": {
+      "batch_limit": null,
+      "comment_id": 8121574949,
+      "enqueued_at": "2026-12-27T13:35:03+00:00",
+      "head": "c0ee7cea82bcca4c015a3f616d262c3558d2d95b",
+      "pr": 100,
+      "priority": 0,
+      "status_digest": "91a20761f2a02656"
+    },
+    "101": {
+      "batch_limit": null,
+      "comment_id": 8121575317,
+      "enqueued_at": "2026-12-27T13:35:03+00:00",
+      "head": "46e3b4cfd348bf1bfbf20d8800ed9f998f0ba04d",
+      "pr": 101,
+      "priority": 0,
+      "status_digest": "43bff16b65e0ed52"
+    },
     "102": {
       "batch_limit": null,
       "comment_id": 8121098436,
@@ -28,7 +46,16 @@
       "head": "eac8b01f924c84b1c54f37474c5b40e964026815",
       "pr": 102,
       "priority": 0,
-      "status_digest": "175ffaa167341279"
+      "status_digest": "1e92f3eb5873372e"
+    },
+    "105": {
+      "batch_limit": null,
+      "comment_id": 8121576084,
+      "enqueued_at": "2026-12-27T13:35:03+00:00",
+      "head": "1efcab4f180c2daf1fe39fc1274e574f62180048",
+      "pr": 105,
+      "priority": 0,
+      "status_digest": "f42038c8b975e689"
     },
     "106": {
       "batch_limit": null,
@@ -37,7 +64,7 @@
       "head": "26fa7bfc58863c6075a8d3a2892ad950d4b0c261",
       "pr": 106,
       "priority": 0,
-      "status_digest": "659163db62fb49db"
+      "status_digest": "efc01ce04089d50b"
     },
     "108": {
       "batch_limit": null,
@@ -46,7 +73,7 @@
       "head": "64556aafd5f18961d52ac0241acabbd8b5b49b05",
       "pr": 108,
       "priority": 0,
-      "status_digest": "ab8ade5aa1283449"
+      "status_digest": "9a2fd10d2bcc38df"
     },
     "109": {
       "batch_limit": null,
@@ -55,7 +82,7 @@
       "head": "5a3dbc90d4aca7c281004b56034114862b56c66e",
       "pr": 109,
       "priority": 0,
-      "status_digest": "55c5deb59dfd3cbf"
+      "status_digest": "0a4d88381f451db4"
     },
     "110": {
       "batch_limit": null,
@@ -64,7 +91,7 @@
       "head": "389733342fd74955cfb89f763995cc028053e92b",
       "pr": 110,
       "priority": 0,
-      "status_digest": "350fc27266706f76"
+      "status_digest": "0c4d9325b4c6cc83"
     },
     "111": {
       "batch_limit": null,
@@ -73,7 +100,7 @@
       "head": "f0f141a8af39bd4a96fc8ab4cae1c7ad3a7b55fe",
       "pr": 111,
       "priority": 0,
-      "status_digest": "3d179c156a6aa163"
+      "status_digest": "0755ed045d2f4235"
     },
     "112": {
       "batch_limit": null,
@@ -82,7 +109,7 @@
       "head": "084dc1346003277dd3ccfd4fe8fcbfe47297e2cf",
       "pr": 112,
       "priority": 0,
-      "status_digest": "2e7eef5f11d40581"
+      "status_digest": "e8a1e9683fe7f121"
     },
     "113": {
       "batch_limit": null,
@@ -91,7 +118,7 @@
       "head": "3d7480831052da209d7856ee435cab960154c7c8",
       "pr": 113,
       "priority": 0,
-      "status_digest": "36b029d9b6484440"
+      "status_digest": "f6c4d1766c66a70a"
     },
     "114": {
       "batch_limit": null,
@@ -100,7 +127,7 @@
       "head": "70067bc22ae015028cfb8b13f0b5e18c1516b2f8",
       "pr": 114,
       "priority": 0,
-      "status_digest": "96bb9293d7e02a50"
+      "status_digest": "dba7d8c14d09e96f"
     },
     "91": {
       "batch_limit": null,
@@ -109,7 +136,7 @@
       "head": "888bdef4791568e099e0a01f49dedeb4003e8ba3",
       "pr": 91,
       "priority": 0,
-      "status_digest": "8b2442ee9a3d88e4"
+      "status_digest": "214a1325f1c0320a"
     },
     "93": {
       "batch_limit": null,
@@ -118,7 +145,7 @@
       "head": "a40473e5e62db379b9adc0dbe4fcf535fbd1acdb",
       "pr": 93,
       "priority": 0,
-      "status_digest": "837a618fa8453c1c"
+      "status_digest": "9bf07f46185cd832"
     },
     "94": {
       "batch_limit": null,
@@ -127,7 +154,7 @@
       "head": "784c853664ea7f42a4079b6efefe13a8fadfa1ec",
       "pr": 94,
       "priority": 0,
-      "status_digest": "65692291b06a92e9"
+      "status_digest": "cd480252622ae477"
     },
     "95": {
       "batch_limit": null,
@@ -136,7 +163,16 @@
       "head": "c2ae712d82d1242b112f221d3dcbd4566fe98601",
       "pr": 95,
       "priority": 0,
-      "status_digest": "1908cd69297c39df"
+      "status_digest": "d6442fc518297143"
+    },
+    "96": {
+      "batch_limit": null,
+      "comment_id": 8121196558,
+      "enqueued_at": "2026-12-27T13:35:03+00:00",
+      "head": "17f3da30de9a28afde50a6729416cd13802b1698",
+      "pr": 96,
+      "priority": 0,
+      "status_digest": "93348ba33ea9a172"
     },
     "97": {
       "batch_limit": null,
@@ -145,16 +181,7 @@
       "head": "189953be2aabc477e8384a9101be71f4357bdb8f",
       "pr": 97,
       "priority": 0,
-      "status_digest": "87cbbe7539193bcb"
-    },
-    "98": {
-      "batch_limit": null,
-      "comment_id": 8121402418,
-      "enqueued_at": "2026-12-27T13:25:57+00:00",
-      "head": "a25b387c97556877a8c6683311378c267d28fd85",
-      "pr": 98,
-      "priority": 0,
-      "status_digest": "4a9b61f3554efec5"
+      "status_digest": "adbdda8da3dac11e"
     },
     "99": {
       "batch_limit": null,
@@ -163,7 +190,7 @@
       "head": "2646d6516be2e3fe8b994a10eaa95ae1b5f92ea2",
       "pr": 99,
       "priority": 0,
-      "status_digest": "350fc27266706f76"
+      "status_digest": "0c4d9325b4c6cc83"
     }
   },
   "history": [
@@ -550,6 +577,15 @@
       "queued_at": "2026-12-27T13:00:06+00:00",
       "tested_since": "2026-12-27T13:00:06+00:00",
       "title": "Leave the state unwritten when nothing changed, and read labels and changed files in one request each"
+    },
+    {
+      "at": "2026-12-27T13:35:03+00:00",
+      "author": "kensac",
+      "kind": "withdrawn",
+      "pr": 98,
+      "queued_at": "2026-12-27T13:25:57+00:00",
+      "reason": "new commits were pushed after it was queued; label it again to requeue",
+      "title": "Authorise before answering an unknown command, watch every batch's verdict, and run the lane command once for a pull request"
     }
   ],
   "landed": [
