@@ -90,6 +90,14 @@ func Default() Config {
 	}
 }
 
+// authorAssociations are the values GitHub gives a comment's
+// author_association (its CommentAuthorAssociation). One misspelt in
+// [queue] command_associations would match nobody, and silently shut its
+// people out of /queue.
+var authorAssociations = []string{
+	"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN", "NONE",
+}
+
 var known = map[string][]string{
 	"queue": {
 		"base", "label", "hotfix_label", "batch_branch_prefix", "state_branch", "state_path",
@@ -111,6 +119,22 @@ var known = map[string][]string{
 	"lanes":     {"paths", "command"},
 	"dashboard": {"issue", "label"},
 	"notify":    {"slack", "discord", "ntfy", "webhook", "webhook_secret", "ntfy_token", "events"},
+}
+
+// misplaced quotes unknown keys, saying of each that another table knows
+// which one: a key under the wrong heading is the likeliest unknown key.
+func misplaced(keys []string) []string {
+	described := make([]string, len(keys))
+	for i, key := range keys {
+		described[i] = fmt.Sprintf("%q", key)
+		for _, name := range slices.Sorted(maps.Keys(known)) {
+			if slices.Contains(known[name], key) {
+				described[i] += fmt.Sprintf(" (a [%s] key)", name)
+				break
+			}
+		}
+	}
+	return described
 }
 
 // Load reads and checks the configuration file.
@@ -141,7 +165,8 @@ func Parse(data map[string]any) (Config, error) {
 	}
 	if len(sections) > 0 {
 		sort.Strings(sections)
-		return Config{}, errorf("unknown sections: %s", quoteAll(sections))
+		return Config{}, errorf("unknown sections: %s; known: %s", quoteAll(sections),
+			strings.Join(slices.Sorted(maps.Keys(known)), ", "))
 	}
 	tables := map[string]table{}
 	for name, keys := range known {
@@ -158,7 +183,8 @@ func Parse(data map[string]any) (Config, error) {
 		}
 		if len(unknown) > 0 {
 			sort.Strings(unknown)
-			return Config{}, errorf("unknown keys in [%s]: %s", name, quoteAll(unknown))
+			return Config{}, errorf("unknown keys in [%s]: %s; docs/configuration.md lists every key",
+				name, strings.Join(misplaced(unknown), ", "))
 		}
 		tables[name] = table{name, values}
 	}
@@ -266,6 +292,10 @@ func Parse(data map[string]any) (Config, error) {
 	}
 	for i, association := range c.CommandAssociations {
 		c.CommandAssociations[i] = strings.ToUpper(association)
+		if !slices.Contains(authorAssociations, c.CommandAssociations[i]) {
+			collect(errorf("[queue] command_associations: %q is none of %s",
+				association, strings.Join(authorAssociations, ", ")))
+		}
 	}
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
@@ -280,17 +310,21 @@ func (c *Config) check() error {
 	case c.QueueLabel == "" || c.HotfixLabel == "":
 		return errorf("[queue] label and hotfix_label must not be empty")
 	case c.QueueLabel.Is(c.HotfixLabel):
-		return errorf("the queue and hotfix labels must differ")
+		return errorf("[queue] label and hotfix_label must differ; GitHub matches labels without regard to case")
 	case c.FreezeLabel == "" || c.FreezeLabel.Is(c.QueueLabel) || c.FreezeLabel.Is(c.HotfixLabel):
 		return errorf("[queue] freeze_label must be a label of its own")
 	case c.DashboardLabel == "" || slices.ContainsFunc([]domain.LabelName{c.QueueLabel, c.HotfixLabel, c.FreezeLabel}, c.DashboardLabel.Is):
 		return errorf("[dashboard] label must be a label of its own")
-	case c.BatchBranchPrefix == "" || strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix):
-		return errorf("the state branch must not look like a batch branch")
+	case c.BatchBranchPrefix == "":
+		return errorf("[queue] batch_branch_prefix must not be empty: it is how the queue tells its batch branches from others")
 	case c.StateBranch == "" || c.StatePath == "":
 		return errorf("[queue] state_branch and state_path must not be empty")
+	case strings.HasPrefix(string(c.StateBranch), c.BatchBranchPrefix):
+		return errorf("[queue] state_branch %q starts with batch_branch_prefix %q: the state branch must not "+
+			"look like a batch branch, which the queue deletes when no batch owns it", c.StateBranch, c.BatchBranchPrefix)
 	case len(c.CheckWorkflows) == 0:
-		return errorf("[checks] workflows must name the workflows that produce required checks")
+		return errorf("[checks] workflows must name the workflows that produce required checks, " +
+			"by file name in .github/workflows, like [\"ci.yml\"]")
 	}
 	return nil
 }
@@ -332,6 +366,11 @@ func (t table) integer(key string, into *int) error {
 		return nil
 	}
 	value, ok := raw.(int64)
+	if ok && value == 0 {
+		// Zero is how the reference shows some defaults (retries), and
+		// reads as "off": say how to ask for that.
+		return errorf("[%s] %s must be a positive integer, not 0; leave it out for the default", t.name, key)
+	}
 	if !ok || value < 1 {
 		return errorf("[%s] %s must be a positive integer, not %v", t.name, key, raw)
 	}
@@ -391,7 +430,12 @@ func parseBatching(batching table, c *Config) error {
 		}
 	}
 	var wait string
-	collect(batching.str("wait", &wait))
+	if _, quoted := batching.values["wait"].(string); batching.values["wait"] != nil && !quoted {
+		// A bare number is the likeliest mistake, and has no unit.
+		collect(errorf("[batching] wait must be a duration in quotes, like \"5m\", not %v", batching.values["wait"]))
+	} else {
+		collect(batching.str("wait", &wait))
+	}
 	if wait != "" {
 		duration, err := time.ParseDuration(wait)
 		switch {

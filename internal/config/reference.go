@@ -29,7 +29,7 @@ var Reference = []Key{
 	{"queue", "formation", `"greedy"`, "`greedy` batches every ready entry it may; `single` tests one at a time.", false},
 	{"queue", "hotfix_preempts", "false", "A hotfix abandons the batches in flight to be tested first. Off, it is first in line for the next batch.", false},
 	{"queue", "delete_head_branch", "true", "Delete a landed pull request's head branch, if it is in this repository.", false},
-	{"queue", "command_associations", `["OWNER", "MEMBER", "COLLABORATOR"]`, "`/queue` comments are honoured from these author associations only.", false},
+	{"queue", "command_associations", `["OWNER", "MEMBER", "COLLABORATOR"]`, "`/queue` comments are honoured from these author associations only, as GitHub names them (also `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER`, `MANNEQUIN`, `NONE`); one it does not know is refused.", false},
 	{"queue", "freeze_label", `"merge-queue:freeze"`, "While an open issue or pull request carries it (`/queue freeze`), the queue tests but lands nothing.", false},
 
 	{"capacity", "runner_concurrency", "20", "The runner jobs the plan runs at once. Batches tested at once are this over the jobs one batch's workflows run, measured each reconcile.", true},
@@ -49,13 +49,13 @@ var Reference = []Key{
 
 	{"admission", "reject_patterns", "none", "Refuse a pull request whose title or body (its commit message on the base) matches one of these RE2 patterns.", false},
 
-	{"batching", "wait", "none", "Hold a batch smaller than the bound this long for more entries, as a Go duration (`10m`).", true},
+	{"batching", "wait", "none", "Hold a batch smaller than the bound this long for more entries, as a Go duration (`10m`), at most `24h`.", true},
 	{"batching", "own_checks", `"await"`, "`await` batches a pull request once its own required checks passed; `concurrent` batches it unless they failed, testing its batch alongside them; `supersede` does too, and cancels its own runs of `[checks] workflows` once it is batched, freeing their runners for the batch.", false},
 	{"batching", "adaptive", "false", "Halve the batch size bound after a failed batch; grow it by one per landing.", false},
 	{"batching", "isolate_label", "none", "A pull request carrying it is tested in a batch of its own.", false},
 	{"batching", "isolate_paths", "none", "A pull request changing a path matching one of these globs (`**` spans directories) is tested alone.", false},
 
-	{"priority", "levels", "none", "Named priority levels and their numbers, like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`. Level names, like labels, are matched without regard to case, so two that differ only in case are refused.", false},
+	{"priority", "levels", "none", "Named priority levels and their numbers from -100 to 100, higher served first, like `{ high = 5, low = -5 }`; each is a label, set with `/queue priority <level>`. Level names, like labels, are matched without regard to case, so two that differ only in case are refused.", false},
 	{"priority", "label_prefix", `"priority:"`, "A level's label is this and its name.", false},
 
 	{"lanes", "paths", "none", "Lanes by glob, like `{ web = [\"web/**\"] }`. A batch only holds one lane's pull requests.", false},
