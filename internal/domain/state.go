@@ -180,7 +180,10 @@ func (s *State) RecordStatusComment(entry PullRequestNumber, comment CommentID, 
 // Clone is a deep copy, so a plan can be compared with the state it started
 // from.
 func (s *State) Clone() *State {
-	data, err := s.Encode()
+	// Marshalled as it is, not as the state file: Encode's sorted, indented
+	// layout is for the file's readers, and costs a second pass through
+	// generic maps that reading it back does not need.
+	data, err := json.Marshal(s)
 	if err != nil {
 		panic(err) // a State always encodes
 	}
