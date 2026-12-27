@@ -166,6 +166,29 @@ func TestTheBranchStoreReportsAStateBranchGitHubRefuses(t *testing.T) {
 	}
 }
 
+// GitHub answers a write it will not take (a ruleset covering the state
+// branch, say) as it answers a lost race. With the file still as this
+// reconcile read it, nobody else wrote: the refusal is an error to report.
+func TestTheBranchStoreReportsAWriteGitHubRefusesWithNobodyElseWriting(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, gh, store := branchStore(t, "merge-queue/state")
+	version := saveAndReload(t, store(), "", 2)
+	gh.Fault = func(call fakegithub.Call, _ int) fakegithub.Failure {
+		if call.Method == http.MethodPut {
+			return fakegithub.Failure{Status: http.StatusConflict}
+		}
+		return fakegithub.Failure{}
+	}
+	state := domain.NewState()
+	state.NextBatchID = 3
+	_, err := store().Save(ctx, state, version, "refused")
+	if err == nil || errors.Is(err, statestore.ErrConflict) || githubapi.StatusOf(err) != http.StatusConflict ||
+		!strings.Contains(err.Error(), "writing the state file on merge-queue/state") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 // The first save creates the state branch from a tree and a commit, which a
 // repeat cannot double, so a 5xx on either is retried; the ref, whose repeat
 // would read as a conflict, is sent once.

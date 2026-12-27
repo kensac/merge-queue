@@ -80,13 +80,12 @@ type contents struct {
 
 // Load implements the port.
 func (b *Branch) Load(ctx context.Context) (*domain.State, string, error) {
-	var payload contents
-	err := b.API.Get(ctx, b.API.Repo("/contents/"+b.Path+"?ref="+githubapi.Quote(string(b.Branch))), &payload)
-	if githubapi.StatusOf(err) == 404 {
-		return domain.NewState(), "", nil
-	}
+	payload, err := b.read(ctx)
 	if err != nil {
 		return nil, "", err
+	}
+	if payload.SHA == "" {
+		return domain.NewState(), "", nil
 	}
 	data, err := base64.StdEncoding.DecodeString(stripNewlines(payload.Content))
 	if err != nil {
@@ -97,6 +96,17 @@ func (b *Branch) Load(ctx context.Context) (*domain.State, string, error) {
 		return nil, "", err
 	}
 	return state, payload.SHA, nil
+}
+
+// read is the state file as GitHub holds it now, or the zero contents when
+// the branch or the file is not there.
+func (b *Branch) read(ctx context.Context) (contents, error) {
+	var payload contents
+	err := b.API.Get(ctx, b.API.Repo("/contents/"+b.Path+"?ref="+githubapi.Quote(string(b.Branch))), &payload)
+	if githubapi.StatusOf(err) == 404 {
+		return contents{}, nil
+	}
+	return payload, err
 }
 
 func stripNewlines(text string) string {
@@ -157,12 +167,26 @@ func (b *Branch) put(ctx context.Context, content []byte, version, message strin
 	}
 	err := b.API.Put(ctx, b.API.Repo("/contents/"+b.Path), request, &payload)
 	if status := githubapi.StatusOf(err); status == 409 || status == 422 {
-		return "", fmt.Errorf("%w: %w", ErrConflict, err)
+		return "", b.refusal(ctx, version, err)
 	}
 	if err != nil {
 		return "", err
 	}
 	return payload.Content.SHA, nil
+}
+
+// refusal is the error for a write of the state file over version that
+// GitHub refused. GitHub answers a lost race and a write it will not take (a
+// ruleset covering the state branch, a path it does not accept) with the same
+// statuses, so the file is read again: only another blob in its place says
+// another reconcile wrote first. Anything else is reported as GitHub put it,
+// and a failed look is dropped for the same reason.
+func (b *Branch) refusal(ctx context.Context, version string, refused error) error {
+	current, err := b.read(ctx)
+	if err == nil && current.SHA != version {
+		return fmt.Errorf("%w: %w", ErrConflict, refused)
+	}
+	return fmt.Errorf("writing the state file on %s: %w", b.Branch, refused)
 }
 
 // createBranch creates the state branch as an orphan holding only the state
