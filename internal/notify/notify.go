@@ -98,9 +98,13 @@ type Payload struct {
 }
 
 // KindOf is the kind of an event worth telling people about, or "".
+//
+// A domain.BatchLandedThrough is not one: it is recorded before the base is
+// asked to move, which protection may refuse, and every batch that did land
+// through another has its own domain.BatchLanded.
 func KindOf(event domain.Event) string {
 	switch e := event.(type) {
-	case domain.BatchLanded, domain.BatchLandedThrough:
+	case domain.BatchLanded:
 		return Landed
 	case domain.EntryDeparted:
 		if e.Reason.Evicted() {

@@ -88,6 +88,30 @@ func TestEachDestinationGetsOneMessageInItsOwnShape(t *testing.T) {
 	}
 }
 
+// Landing through a later batch is recorded before the base is asked to move,
+// so it tells no one by itself: a refused landing is no landing, and one that
+// happened is told once for each batch, by the batch's own event.
+func TestLandingThroughALaterBatchIsToldOnlyOnceTheBaseMoved(t *testing.T) {
+	t.Parallel()
+	s, got := server(t, http.StatusOK)
+	n := notify.Notifier{Repository: "o/r", Destinations: []notify.Destination{{Kind: notify.Webhook, Variable: "HOOK", URL: s.URL}}}
+	first := &domain.Batch{ID: 1, Entries: []domain.PullRequestNumber{1}, Candidate: "abcdef1234"}
+	second := &domain.Batch{ID: 2, Entries: []domain.PullRequestNumber{2}, Candidate: "1234abcdef"}
+	through := domain.BatchLandedThrough{Batches: []*domain.Batch{first}, Through: second, Why: "optimistic"}
+	if err := n.Notify(context.Background(), []domain.Event{through}); err != nil || len(got()) != 0 {
+		t.Fatalf("sent %v for a landing not yet made: %v", got(), err)
+	}
+	landed := []domain.Event{through, domain.BatchLanded{Batch: first}, domain.BatchLanded{Batch: second}}
+	if err := n.Notify(context.Background(), landed); err != nil || len(got()) != 1 {
+		t.Fatalf("sent %v: %v", got(), err)
+	}
+	var payload notify.Payload
+	if err := json.Unmarshal([]byte(got()[0].body), &payload); err != nil || len(payload.Items) != 2 ||
+		!strings.HasPrefix(payload.Items[0].Text, "landed batch 1") || !strings.HasPrefix(payload.Items[1].Text, "landed batch 2") {
+		t.Fatalf("payload %+v: %v", payload, err)
+	}
+}
+
 func TestOnlyTheChosenEventsAreSent(t *testing.T) {
 	t.Parallel()
 	s, got := server(t, http.StatusOK)
