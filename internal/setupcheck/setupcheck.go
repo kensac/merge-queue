@@ -141,7 +141,7 @@ func listValue(value string, following []string) string {
 	for _, line := range following {
 		item := strings.TrimSpace(line)
 		open := strings.Count(value, "[")+strings.Count(value, "{") > strings.Count(value, "]")+strings.Count(value, "}")
-		if !open && !(block && strings.HasPrefix(item, "-")) {
+		if runsOn := open || block && strings.HasPrefix(item, "-"); !runsOn {
 			break
 		}
 		value += " " + item
