@@ -56,7 +56,11 @@ func TestEveryConfigurationInTheREADMELoads(t *testing.T) {
 func TestTheQuickstartIsAWorkingSetup(t *testing.T) {
 	t.Parallel()
 	readme := document(t, "README.md")
-	blocks := fenced(readme[strings.Index(readme, "## Quickstart"):], "toml")
+	_, quickstart, found := strings.Cut(readme, "\n## Quickstart\n")
+	if !found {
+		t.Fatal("README.md has no Quickstart section")
+	}
+	blocks := fenced(quickstart, "toml")
 	if len(blocks) == 0 {
 		t.Fatal("the quickstart shows no configuration")
 	}
