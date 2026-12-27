@@ -462,21 +462,44 @@ func TestAStateBranchWithoutTheStateFileGetsOne(t *testing.T) {
 func TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite(t *testing.T) {
 	t.Parallel()
 	skipSweepIfShort(t)
+	recoversFromStoppingAfterAnyWrite(t, domain.SquashLanding)
+}
+
+// Under the merge landing GitHub marks a pull request merged the moment the
+// base holds its head, before the queue has recorded the landing: a
+// reconcile that stopped there must not take the merged pull request for
+// one a person closed.
+func TestUnderTheMergeLandingTheQueueRecoversFromAReconcileStoppingAfterAnyWrite(t *testing.T) {
+	t.Parallel()
+	skipSweepIfShort(t)
+	recoversFromStoppingAfterAnyWrite(t, domain.MergeLanding)
+}
+
+// thirdPullRequest is the pull request the sweep opens once batch 1 has its
+// batch pull request, which GitHub numbered 3.
+const thirdPullRequest = 4
+
+// recoversFromStoppingAfterAnyWrite sweeps the reconcile that does the most:
+// it lands batch 1 (moves the base, tells its pull requests, closes them,
+// deletes their branches and the batch's) and forms batch 2.
+func recoversFromStoppingAfterAnyWrite(t *testing.T, landing domain.LandingStyle) {
+	toml := "[queue]\nlanding = \"" + string(landing) + "\"\n"
 	scenario := func(w *world) {
 		w.openPullRequest(1, file("a.txt"), label)
 		w.openPullRequest(2, file("b.txt"), label)
 		w.reconcileOK()
-		w.openPullRequest(3, file("c.txt"), label)
+		w.openPullRequest(thirdPullRequest, file("c.txt"), label)
 		w.ci()
 	}
-	// The reference: how many writes the next reconcile makes when nothing fails.
-	reference := newWorld(t, "")
+	// The reference: the writes the next reconcile makes when nothing fails.
+	reference := newWorld(t, toml)
 	scenario(reference)
 	before := len(reference.gh.Writes())
 	reference.reconcileOK()
-	writes := len(reference.gh.Writes()) - before
-	if writes < 8 {
-		t.Fatalf("the reference reconcile made only %d writes", writes)
+	made := reference.gh.Writes()[before:]
+	writes := len(made)
+	if !slices.Contains(made, "PATCH /repos/"+fakegithub.Repository+"/git/refs/heads/main") || len(reference.state().Batches) != 1 {
+		t.Fatalf("the reference reconcile did not land batch 1 and form batch 2: it wrote %v", made)
 	}
 	faults := map[string]func(k int) func(fakegithub.Call, int) fakegithub.Failure{
 		"stops after write %d":         stopAfterWrite,
@@ -486,18 +509,26 @@ func TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite(t *testing.T) {
 		for k := range writes {
 			t.Run(fmt.Sprintf(name, k), func(t *testing.T) {
 				t.Parallel()
-				w := newWorld(t, "")
+				w := newWorld(t, toml)
 				scenario(w)
 				w.gh.Fault = fault(k)
 				w.reconcile()
 				w.gh.Fault = nil
 				w.invariants()
 				w.settle(6)
-				if got := w.landed(); !slices.Equal(got, []int{1, 2, 3}) {
+				if got := w.landed(); !slices.Equal(got, []int{1, 2, thirdPullRequest}) {
 					t.Fatalf("landed = %v", got)
 				}
 				if branches := w.batchBranches(); len(branches) != 0 {
 					t.Fatalf("batch branches left behind: %v", branches)
+				}
+				for _, number := range []int{1, 2, thirdPullRequest} {
+					if comment := w.gh.Comment(number); strings.Contains(comment, "removed from the queue") {
+						t.Fatalf("#%d landed, and its status comment says it was removed:\n%s", number, comment)
+					}
+					if state := w.gh.PullRequests[number].State; state == "OPEN" {
+						t.Fatalf("#%d landed and is still open", number)
+					}
 				}
 			})
 		}

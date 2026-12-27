@@ -154,10 +154,34 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (
 	return nil, ""
 }
 
+// completeUnrecordedLandings completes the landings a reconcile made and
+// stopped before recording: the base holds those batches, and the state
+// still does too. It comes before the entries are reconciled with their pull
+// requests, which the landing changed: the reconcile that stopped may have
+// closed them, and under the merge landing GitHub marked them merged the
+// moment the base held their heads. Asked first, they would be withdrawn as
+// closed and their landed batch abandoned.
+func (r *Reconciliation) completeUnrecordedLandings() {
+	for len(r.state.Batches) > 0 && r.snapshot.LandedBatches[r.state.Batches[0].ID] {
+		first := r.state.Batches[0]
+		for _, number := range first.Entries {
+			// One the reconcile that stopped did not get to is still open
+			// and labelled until this reconcile's actions run.
+			r.departed[number] = true
+		}
+		r.completeLanding(first)
+	}
+	// The base head read this reconcile holds them, and may have moved on
+	// since: what is built on the last of them is checked against it.
+	r.baseHead = r.snapshot.BaseHead
+}
+
 // AdmitAndWithdraw reconciles the entries with what their pull requests now
 // say: withdraws or evicts the ones that changed, and queues newly labelled
-// pull requests.
+// pull requests. Entries that landed in a reconcile that stopped before
+// recording it leave as landed first.
 func (r *Reconciliation) AdmitAndWithdraw() {
+	r.completeUnrecordedLandings()
 	labels := r.settings.QueueLabels()
 	for _, number := range r.state.QueuedEntries() {
 		entry := r.state.Entries[number]
@@ -288,11 +312,6 @@ func (r *Reconciliation) NextLanding() *FastForwardBase {
 	}
 	for !r.advanced && len(r.state.Batches) > 0 {
 		first := r.state.Batches[0]
-		if r.snapshot.LandedBatches[first.ID] {
-			// A reconcile that landed it stopped before writing the state.
-			r.completeLanding(first)
-			continue
-		}
 		if first.BatchBase != r.baseHead {
 			r.abandonFrom(0, fmt.Sprintf("%s moved to %s outside the queue", r.settings.Base, r.baseHead.Short()))
 			break

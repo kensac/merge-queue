@@ -67,13 +67,23 @@ func (w *world) landingsWereAskedOnlyForPassedCandidates() {
 // is built on the base head, and each later one on the candidate commit of
 // the batch before it. A reconcile abandons a batch whose batch base is no
 // longer that, so no saved state holds one.
+//
+// The state is written last, so one a stopped reconcile left behind may
+// still hold the batches it landed: those the base already contains come
+// first, and the chain goes on from the last of them.
 func (w *world) batchesFormAChain() {
 	w.t.Helper()
-	on := domain.CommitSHA(w.gh.Ref(string(w.config.Base)))
-	for index, batch := range w.state().Batches {
+	baseHead := w.gh.Ref(string(w.config.Base))
+	batches := w.state().Batches
+	on := domain.CommitSHA(baseHead)
+	for len(batches) > 0 && testutilOK(w.remote.Bare, "merge-base", "--is-ancestor", string(batches[0].Candidate), baseHead) == nil {
+		on = batches[0].Candidate
+		batches = batches[1:]
+	}
+	for _, batch := range batches {
 		if batch.BatchBase != on {
-			w.t.Fatalf("batch %d (at %d in the chain) is built on %s, not on %s, the commit before it in the chain",
-				batch.ID, index, batch.BatchBase.Short(), on.Short())
+			w.t.Fatalf("batch %d is built on %s, not on %s, the commit before it in the chain (the base head is %.7s)",
+				batch.ID, batch.BatchBase.Short(), on.Short(), baseHead)
 		}
 		on = batch.Candidate
 	}

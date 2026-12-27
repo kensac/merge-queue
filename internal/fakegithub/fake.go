@@ -309,6 +309,12 @@ func (f *Fake) AddPullRequest(pullRequest *PullRequest) *PullRequest {
 	if pullRequest.HeadRepo == Repository {
 		_, _ = f.git("update-ref", "refs/heads/"+pullRequest.HeadRef, pullRequest.Head)
 	}
+	if existing := f.PullRequests[pullRequest.Number]; existing != nil && existing.Batch {
+		// A test that numbers its pull requests by hand must leave out the
+		// numbers the batch pull requests took: replacing one silently
+		// leaves its batch untested, and the test tests less than it says.
+		f.t.Fatalf("pull request #%d is the batch pull request of %s: number the new one past it", pullRequest.Number, existing.HeadRef)
+	}
 	f.PullRequests[pullRequest.Number] = pullRequest
 	return pullRequest
 }
