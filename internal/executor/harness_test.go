@@ -344,6 +344,10 @@ func (w *world) invariants() {
 			seen[number] = true
 		}
 	}
+	w.landingsWereAskedOnlyForPassedCandidates()
+	w.entriesLandedAtTheirHeads()
+	w.batchesFormAChain()
+	w.entriesAreInAtMostOneBatch()
 	w.isolatedEntriesAreAlone()
 	w.stacksAreBatchedInOrder()
 	w.lanesNeverShareABatch()
