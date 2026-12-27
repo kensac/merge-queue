@@ -374,7 +374,8 @@ func (a *applier) write(action domain.Action, write func() error) error {
 	return nil
 }
 
-// eventAttributes are an event's structured log keys.
+// eventAttributes are an event's structured log keys: event, and entry,
+// batch, attempt and reason where it has them.
 func eventAttributes(event domain.Event) []any {
 	attributes := []any{"event", strings.TrimPrefix(fmt.Sprintf("%T", event), "domain.")}
 	switch e := event.(type) {
@@ -390,6 +391,16 @@ func eventAttributes(event domain.Event) []any {
 		attributes = append(attributes, "batch", int(e.Batch.ID))
 	case domain.AttemptStarted:
 		attributes = append(attributes, "batch", int(e.Batch.ID), "attempt", e.Attempt)
+	case domain.SecondStageStarted:
+		attributes = append(attributes, "batch", int(e.Batch.ID))
+	case domain.LandingFrozen:
+		attributes = append(attributes, "batch", int(e.Batch.ID))
+	case domain.BatchLandedThrough:
+		// The batch whose candidate the base moves to; the event's text
+		// names the batches before it that land with it.
+		attributes = append(attributes, "batch", int(e.Through.ID))
+	case domain.FlakeRecorded:
+		attributes = append(attributes, "batch", int(e.Batch.ID))
 	}
 	return attributes
 }
