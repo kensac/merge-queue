@@ -67,6 +67,7 @@ jobs:
           go-version-file: go.mod
       - name: Test
         env:
+          PART: ${{ matrix.part.name }}
           PACKAGES: ${{ matrix.part.packages }}
         run: |
           if [ -z "$PACKAGES" ]; then
@@ -78,7 +79,7 @@ jobs:
           go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out -json $PACKAGES \
             | "$RUNNER_TEMP/testbudget" -package 90s -test 30s | tee budget.txt
           status=${PIPESTATUS[1]}
-          { echo "## Test time (${{ matrix.part.name }})"; echo; echo '```'; cat budget.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Test time ($PART)"; echo; echo '```'; cat budget.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
