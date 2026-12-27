@@ -29,7 +29,7 @@ func TestTheMemoryStoreRefusesAWriteBasedOnAStaleRead(t *testing.T) {
 	if _, err := memory.Save(ctx, state, version, "first"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := memory.Save(ctx, state, version, "second"); !errors.Is(err, statestore.ErrConflict) {
+	if _, err := memory.Save(ctx, state, version, "second"); !errors.Is(err, domain.ErrStateConflict) {
 		t.Fatalf("err = %v", err)
 	}
 	state.NextBatchID = 5
@@ -126,7 +126,7 @@ func TestTheBranchStoreRefusesAFirstSaveAnotherReconcileBeat(t *testing.T) {
 		// The winner saves after the loser has read, and before the loser
 		// writes anything.
 		saveAndReload(t, store(), "", 7)
-		if _, err := loser.Save(ctx, state, version, "lost"); !errors.Is(err, statestore.ErrConflict) {
+		if _, err := loser.Save(ctx, state, version, "lost"); !errors.Is(err, domain.ErrStateConflict) {
 			t.Errorf("branch existed: %v: err = %v", branchExists, err)
 		}
 		if loaded, _, _ := store().Load(ctx); loaded.NextBatchID != 7 {
@@ -151,7 +151,7 @@ func TestTheBranchStoreRefusesABranchCreatedUnderItsFirstSave(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if _, err := store().Save(ctx, domain.NewState(), "", "lost"); !errors.Is(err, statestore.ErrConflict) || !raced {
+	if _, err := store().Save(ctx, domain.NewState(), "", "lost"); !errors.Is(err, domain.ErrStateConflict) || !raced {
 		t.Fatalf("raced = %v, err = %v", raced, err)
 	}
 }
@@ -161,7 +161,7 @@ func TestTheBranchStoreReportsAStateBranchGitHubRefuses(t *testing.T) {
 	t.Parallel()
 	_, _, store := branchStore(t, "merge-queue..state")
 	_, err := store().Save(context.Background(), domain.NewState(), "", "first")
-	if err == nil || errors.Is(err, statestore.ErrConflict) || githubapi.StatusOf(err) != 422 {
+	if err == nil || errors.Is(err, domain.ErrStateConflict) || githubapi.StatusOf(err) != 422 {
 		t.Fatalf("err = %v", err)
 	}
 }

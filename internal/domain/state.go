@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 )
 
 // StateVersion is the state file's format version. Version 1 is the Python
@@ -14,6 +15,14 @@ import (
 // a version 1 reader ignores, so a repository can switch between the two
 // with batches in flight.
 const StateVersion = 1
+
+// timeLayout is how the state records a time: RFC 3339 in UTC to the second,
+// its offset written +00:00 as the Python implementation's isoformat wrote
+// it, so the two write the same file.
+const timeLayout = "2006-01-02T15:04:05+00:00"
+
+// Timestamp is a time as the state records it (Snapshot.Now).
+func Timestamp(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 // Entry is a pull request in the queue, pinned to its queued head.
 //
@@ -254,6 +263,11 @@ func (s *State) Encode() ([]byte, error) {
 
 // ErrStateVersion is a state file in a format this version cannot read.
 var ErrStateVersion = errors.New("unsupported merge queue state version")
+
+// ErrStateConflict is a save of a State that another reconcile has replaced
+// since this one read it: the save changed nothing, and the next reconcile
+// starts from the state that won. Every store refuses such a save with it.
+var ErrStateConflict = errors.New("the state changed under this reconcile")
 
 // DecodeState reads a state file. Fields it does not know are ignored: the
 // state outlives the code that wrote it. A state the queue could not have
