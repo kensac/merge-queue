@@ -3,10 +3,15 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kensac/merge-queue/v2/internal/cli"
@@ -137,5 +142,34 @@ func TestCommandModeReadsAnIssuesEvent(t *testing.T) {
 	}
 	if code, _, stderr := run(t, dir, env, "command"); code != 1 || !strings.Contains(stderr, "reading the event") {
 		t.Fatalf("code = %d, stderr = %q", code, stderr)
+	}
+}
+
+// GitHub Enterprise Server has GraphQL outside its REST root, and Actions
+// says where in GITHUB_GRAPHQL_URL. This server knows only what the read of
+// the pull requests needs, so the reconcile fails after it.
+func TestGraphQLIsAskedWhereActionsSaysItIs(t *testing.T) {
+	dir := writeRepository(t, nil, "[checks]\nworkflows = [\"ci.yml\"]\n")
+	var mu sync.Mutex
+	var posted []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			mu.Lock()
+			posted = append(posted, r.URL.Path)
+			mu.Unlock()
+			_, _ = fmt.Fprint(w, `{"data": {}}`)
+		case r.URL.Path == "/api/v3/repos/o/r/branches/main":
+			_, _ = fmt.Fprint(w, `{"protection": {"required_status_checks": {"contexts": ["check"]}}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	env := map[string]string{"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t",
+		"GITHUB_API_URL": server.URL + "/api/v3", "GITHUB_GRAPHQL_URL": server.URL + "/api/graphql"}
+	code, _, stderr := run(t, dir, env, "run", "--dry-run")
+	if code != 1 || !slices.Equal(posted, []string{"/api/graphql"}) {
+		t.Fatalf("code = %d, posted to %v, stderr = %q", code, posted, stderr)
 	}
 }
