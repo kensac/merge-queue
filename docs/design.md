@@ -265,7 +265,9 @@ race for the state tells no one; best effort, so a failure is a warning.
 at most 500): landed (with the batch and its size), evicted (with the
 reason) or withdrawn, with when each was queued and left. Analytics sum up
 a week of it with the flakes; they go in every job summary and, with
-`[dashboard] issue`, in the dashboard issue. The queue rewrites it at once
+`[dashboard] issue`, in the dashboard issue: the newest open issue with
+`[dashboard] label` whose body carries `<!-- merge-queue-dashboard -->`, as
+the queue wrote it; with none, the queue opens one. The queue rewrites it at once
 when anything but its times changed, and at most every five minutes when
 only those did (elapsed, waiting, ETAs), so a watched batch does not edit
 the issue every reconcile.
