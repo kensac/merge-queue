@@ -3,6 +3,7 @@ package githubapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,7 @@ func client(t *testing.T, handler http.HandlerFunc) (*githubapi.Client, *[]time.
 	t.Cleanup(server.Close)
 	c := githubapi.New("token", "o/r", server.URL)
 	var waits []time.Duration
-	c.Sleep = func(d time.Duration) { waits = append(waits, d) }
+	c.Sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
 	return c, &waits
 }
 
@@ -40,7 +41,7 @@ func TestATransientFailureIsRetriedWithBackoff(t *testing.T) {
 	if err := c.Get(context.Background(), "/x", &out); err != nil || !out.OK {
 		t.Fatalf("out = %+v, err = %v", out, err)
 	}
-	if !slices.Equal(*waits, []time.Duration{2 * time.Second, 4 * time.Second}) {
+	if !slices.Equal(*waits, []time.Duration{githubapi.FirstBackoff, 2 * githubapi.FirstBackoff}) {
 		t.Fatalf("waits = %v", *waits)
 	}
 }
@@ -63,6 +64,65 @@ func TestTheSecondaryRateLimitWaitsAsLongAsGitHubSays(t *testing.T) {
 	}
 	if !slices.Equal(*waits, []time.Duration{7 * time.Second}) {
 		t.Fatalf("waits = %v", *waits)
+	}
+}
+
+// Waiting out a rate limit holds the queue's single runner. One that asks
+// for longer than the queue waits, or names no wait at all (GitHub's guidance
+// is then at least a minute), fails the request at once, and says it was a
+// rate limit.
+func TestARateLimitAskingForTooLongOrNoWaitFailsWithoutWaiting(t *testing.T) {
+	t.Parallel()
+	tooLong := fmt.Sprint(int(githubapi.LongestWait/time.Second) + 1)
+	for name, retryAfter := range map[string]string{"too long": tooLong, "no wait named": "", "zero": "0", "negative": "-5"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			c, waits := client(t, func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				if retryAfter != "" {
+					w.Header().Set("Retry-After", retryAfter)
+				}
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprint(w, `{"message": "You have exceeded a secondary rate limit"}`)
+			})
+			err := c.Get(context.Background(), "/x", nil)
+			if !githubapi.RateLimited(err) || calls != 1 || len(*waits) != 0 {
+				t.Fatalf("err = %v, calls = %d, waits = %v", err, calls, *waits)
+			}
+		})
+	}
+	calls := 0
+	c, waits := client(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Retry-After", fmt.Sprint(int(githubapi.LongestWait/time.Second)))
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	err := c.Get(context.Background(), "/x", nil)
+	if !githubapi.RateLimited(err) || calls != c.Attempts || !slices.Equal(*waits, []time.Duration{githubapi.LongestWait, githubapi.LongestWait}) {
+		t.Fatalf("the longest wait given: err = %v, calls = %d, waits = %v", err, calls, *waits)
+	}
+}
+
+// A run that is cancelled, or a watch past its deadline, does not sit out
+// the wait before another attempt.
+func TestACancelledContextEndsTheWaitBetweenAttempts(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) { calls++; w.WriteHeader(http.StatusBadGateway) })
+	c.Sleep = func(ctx context.Context, _ time.Duration) error { cancel(); return context.Cause(ctx) }
+	if err := c.Get(ctx, "/x", nil); !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("err = %v, calls = %d", err, calls)
+	}
+	// The client's own wait is the one that ends: an hour, on a context
+	// already cancelled.
+	real := githubapi.New("token", "o/r", "")
+	if err := real.Sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the wait on a cancelled context: %v", err)
+	}
+	if err := real.Sleep(context.Background(), time.Nanosecond); err != nil {
+		t.Fatalf("a wait that ran out: %v", err)
 	}
 }
 

@@ -23,6 +23,23 @@ import (
 // DefaultAPI is GitHub's REST API root.
 const DefaultAPI = "https://api.github.com"
 
+const (
+	// requestTimeout is how long one attempt may take, answer read. GitHub
+	// ends a request itself after 10 seconds; the rest is for a slow
+	// connection and a large page.
+	requestTimeout = 60 * time.Second
+	// firstBackoff is the wait before the second attempt at a request that
+	// failed with a 5xx or a lost answer, and each later wait is twice the
+	// one before: a transient GitHub error clears within seconds.
+	firstBackoff = 2 * time.Second
+	// longestWait is the longest wait a rate limit may ask for and be given.
+	// One attempt may already hold the queue's single runner for
+	// requestTimeout, and waiting out a rate limit is allowed to hold it no
+	// longer than that. A rate limit asking for more fails the request, and
+	// the next scheduled reconcile is the retry.
+	longestWait = requestTimeout
+)
+
 // Error is a request GitHub answered with an error status.
 type Error struct {
 	Status int
@@ -73,10 +90,14 @@ func rateLimited(status int, headers http.Header, body []byte) bool {
 
 // Client makes REST and GraphQL calls for one repository.
 //
-// Transient failures (5xx, and the secondary rate limit's 403/429 with a
-// retry hint) are retried with backoff. Three attempts: a transient GitHub
-// error clears within seconds, and the next scheduled reconcile is the retry beyond
-// that, so a longer loop would only hold the queue's single runner.
+// Transient failures (5xx, and a rate limit's 403/429 that says how long to
+// wait) are retried: a 5xx after a backoff, a rate limit after the wait
+// GitHub asked for. Three attempts: a transient GitHub error clears within
+// seconds, and the next scheduled reconcile is the retry beyond that, so a
+// longer loop would only hold the queue's single runner. For the same reason
+// a rate limit that asks for longer than longestWait, or names no wait (for
+// which GitHub's guidance is at least a minute, and longer each time), is not
+// waited out here.
 //
 // A 5xx or a lost answer (a transport error, or the timeout) does not say
 // whether GitHub applied the request, so only a request that applying twice
@@ -84,7 +105,7 @@ func rateLimited(status int, headers http.Header, body []byte) bool {
 // a GraphQL query, and PostIdempotent. Any other POST, a mutation sent with
 // Mutate among them, returns the error; the reconcile stops, and the next
 // finds what the POST made by its marker or branch (docs/design.md,
-// invariant 6). The secondary rate limit refuses a request without applying
+// invariant 6). A rate limit refuses a request without applying
 // it, so a POST it refused is sent again.
 type Client struct {
 	Token      string
@@ -92,8 +113,9 @@ type Client struct {
 	API        string
 	HTTP       *http.Client
 	Attempts   int
-	// Sleep waits between attempts; tests replace it.
-	Sleep func(time.Duration)
+	// Sleep waits between attempts, returning early with an error when ctx
+	// is done; tests replace it.
+	Sleep func(ctx context.Context, wait time.Duration) error
 	// Calls counts requests made, for the reconcile's summary.
 	Calls atomic.Int64
 
@@ -156,10 +178,31 @@ func New(token, repository, api string) *Client {
 		Token:      token,
 		Repository: repository,
 		API:        strings.TrimRight(api, "/"),
-		HTTP:       &http.Client{Timeout: 60 * time.Second},
+		HTTP:       &http.Client{Timeout: requestTimeout},
 		Attempts:   3,
-		Sleep:      time.Sleep,
+		Sleep:      sleep,
 	}
+}
+
+// sleep waits, or returns early with ctx's error when ctx is done: a
+// cancelled run, or a watch past its deadline, does not sit out a wait.
+func sleep(ctx context.Context, wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("waiting to ask again: %w", context.Cause(ctx))
+	case <-timer.C:
+		return nil
+	}
+}
+
+// wait sleeps before another attempt at a request.
+func (c *Client) wait(ctx context.Context, method, path string, wait time.Duration) error {
+	if err := c.Sleep(ctx, wait); err != nil {
+		return fmt.Errorf("%s %s: %w", method, path, err)
+	}
+	return nil
 }
 
 // Repo is a path under the repository: Repo("/pulls") is /repos/o/r/pulls.
@@ -216,7 +259,9 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 		if err != nil {
 			if idempotent && attempt < c.Attempts && ctx.Err() == nil {
 				slog.Warn("request failed; retrying", "method", method, "path", path, "error", err)
-				c.Sleep(backoff(attempt, ""))
+				if err := c.wait(ctx, method, path, backoff(attempt)); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			return nil, fmt.Errorf("%s %s: %w", method, path, err)
@@ -234,19 +279,18 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 			c.cache(target, cachedAnswer{etag: etag, headers: response.Header, body: raw})
 		}
 		if response.StatusCode >= 300 && !notModified {
-			retryAfter := response.Header.Get("Retry-After")
-			retryable := (response.StatusCode >= 500 && idempotent) ||
-				((response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests) &&
-					(strings.Contains(strings.ToLower(string(raw)), "secondary rate limit") || retryAfter != ""))
-			if retryable && attempt < c.Attempts {
-				wait := backoff(attempt, retryAfter)
-				slog.Warn("GitHub refused a request; retrying", "method", method, "path", path,
-					"status", response.StatusCode, "wait", wait)
-				c.Sleep(wait)
-				continue
-			}
-			return response.Header, &Error{Status: response.StatusCode, Method: method, Path: path, Body: string(raw),
+			failure := &Error{Status: response.StatusCode, Method: method, Path: path, Body: string(raw),
 				RateLimited: rateLimited(response.StatusCode, response.Header, raw)}
+			wait, retry := retryIn(failure, response.Header, idempotent, attempt)
+			if !retry || attempt >= c.Attempts {
+				return response.Header, failure
+			}
+			slog.Warn("GitHub refused a request; retrying", "method", method, "path", path,
+				"status", response.StatusCode, "wait", wait)
+			if err := c.wait(ctx, method, path, wait); err != nil {
+				return response.Header, err
+			}
+			continue
 		}
 		if out != nil && len(bytes.TrimSpace(raw)) > 0 {
 			if err := json.Unmarshal(raw, out); err != nil {
@@ -257,12 +301,34 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	}
 }
 
-func backoff(attempt int, retryAfter string) time.Duration {
-	if seconds, err := strconv.Atoi(retryAfter); err == nil {
-		return time.Duration(seconds) * time.Second
+// retryIn says whether a refused request is sent again, and after how long.
+// A rate limit did not apply the request, so any request is sent again after
+// the wait GitHub asked for, when it asked for one the queue will wait. A 5xx
+// may have applied it, so only an idempotent request is.
+func retryIn(failure *Error, headers http.Header, idempotent bool, attempt int) (time.Duration, bool) {
+	switch {
+	case failure.RateLimited:
+		asked := retryAfter(headers)
+		return asked, asked > 0 && asked <= longestWait
+	case failure.Status >= http.StatusInternalServerError:
+		return backoff(attempt), idempotent
 	}
-	return time.Duration(1<<attempt) * time.Second
+	return 0, false
 }
+
+// retryAfter is the wait a Retry-After header asks for in seconds, or 0 when
+// it asks for none.
+func retryAfter(headers http.Header) time.Duration {
+	seconds, err := strconv.Atoi(headers.Get("Retry-After"))
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// backoff is the wait after a failed attempt, counted from 1: firstBackoff,
+// then twice the wait before.
+func backoff(attempt int) time.Duration { return firstBackoff << (attempt - 1) }
 
 // Get decodes a GET into out.
 func (c *Client) Get(ctx context.Context, path string, out any) error {

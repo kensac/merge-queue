@@ -26,7 +26,7 @@ func repository(t *testing.T, pageSize int) (*githubapi.Repository, *fakegithub.
 	gh := fakegithub.New(t, t.TempDir())
 	gh.PageSize = pageSize
 	client := githubapi.New("token", fakegithub.Repository, gh.URL())
-	client.Sleep = func(time.Duration) {}
+	client.Sleep = func(context.Context, time.Duration) error { return nil }
 	return &githubapi.Repository{Client: client, PullRequestClient: client,
 		Settings: githubapi.RepositorySettings{Base: "main"}}, gh
 }

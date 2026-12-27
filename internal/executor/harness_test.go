@@ -94,7 +94,7 @@ func (w *world) openStackedPullRequest(number int, on *fakegithub.PullRequest, f
 
 func (w *world) api(token string) *githubapi.Client {
 	client := githubapi.New(token, fakegithub.Repository, w.gh.URL())
-	client.Sleep = func(time.Duration) {}
+	client.Sleep = func(context.Context, time.Duration) error { return nil }
 	return client
 }
 

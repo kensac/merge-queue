@@ -53,7 +53,7 @@ func branchStore(t *testing.T, branch domain.BranchName) (*testutil.Remote, *fak
 	gh := fakegithub.New(t, remote.Bare)
 	store := func() *statestore.Branch {
 		client := githubapi.New("token", fakegithub.Repository, gh.URL())
-		client.Sleep = func(time.Duration) {}
+		client.Sleep = func(context.Context, time.Duration) error { return nil }
 		return &statestore.Branch{API: client, Branch: branch, Path: "state.json"}
 	}
 	return remote, gh, store
@@ -189,7 +189,7 @@ func TestTheFirstSaveRetriesTheTreeAndCommitButNotTheRef(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	api := githubapi.New("token", "o/r", server.URL)
-	api.Sleep = func(time.Duration) {}
+	api.Sleep = func(context.Context, time.Duration) error { return nil }
 	store := &statestore.Branch{API: api, Branch: "merge-queue/state", Path: "state.json"}
 
 	if _, err := store.Save(context.Background(), domain.NewState(), "", "first"); githubapi.StatusOf(err) != http.StatusBadGateway {
