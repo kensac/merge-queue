@@ -8,9 +8,25 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run of the commit it replaced: nobody
+# will merge that commit, and its jobs hold the runners the new run waits
+# for (this account's plan runs 20 jobs at once, 5 of them on macOS). A push
+# to main is a group of its own, so every landing is tested to the end.
+concurrency:
+  group: go-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  # Each job runs alongside the others; setup-go caches modules and the build
-  # cache, keyed on go.sum. The whole run's budget is about three minutes.
+  # Each job runs alongside the others. The whole run's budget is about three
+  # minutes, and each job's timeout leaves room for a slow runner, so a hung
+  # test or download costs minutes and not GitHub's default of six hours.
+  #
+  # setup-go saves one cache of modules and compiled packages per runner
+  # system, keyed on go.sum, the first time a job ends without one, and never
+  # replaces it. So only the test jobs keep one, whose race-detector build of
+  # the standard library is the slow part every run repeats; a job that
+  # compiles something else, or nothing, says `cache: false`, or its cache
+  # would be the one every job restores.
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -19,6 +35,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
@@ -50,6 +67,7 @@ jobs:
           go-version-file: go.mod
       - name: Test
         env:
+          PART: ${{ matrix.part.name }}
           PACKAGES: ${{ matrix.part.packages }}
         run: |
           if [ -z "$PACKAGES" ]; then
@@ -61,7 +79,7 @@ jobs:
           go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out -json $PACKAGES \
             | "$RUNNER_TEMP/testbudget" -package 90s -test 30s | tee budget.txt
           status=${PIPESTATUS[1]}
-          { echo "## Test time (${{ matrix.part.name }})"; echo; echo '```'; cat budget.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Test time ($PART)"; echo; echo '```'; cat budget.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -92,8 +110,16 @@ jobs:
     # -short skips the two sweeps of the queue's logic (random histories,
     # stopping after every write), which the Linux jobs run in full; every
     # other test runs, since git and paths are what differ here.
+    #
+    # The action's install step is tried here too, not in a job of its own:
+    # macOS runners are the scarcest, and with two macOS jobs to a run the
+    # second waited up to 35 minutes for one while a dozen pull requests
+    # were open, and every batch waits for this job.
+    #
+    # On Windows the tests take up to seven minutes and the install step one
+    # more, so this job's timeout is about twice that.
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -104,6 +130,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -short ./...
+      - uses: ./.github/actions/install
 
   release-files:
     # release/checksums.txt must be what this source builds, or the action
@@ -115,6 +142,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - run: scripts/release-files.sh --check
 
   go-run:
@@ -143,40 +171,14 @@ jobs:
           case "$out" in v2.*) ;; *) echo "::error::expected a v2 module version, got $out"; exit 1 ;; esac
 
   install:
-    # The action's install step on each runner it supports: the released
-    # binary when this commit is a release's source, a build otherwise.
+    # The action's install step on the Linux runners it supports; the
+    # other-systems job runs the same step on macOS and Windows.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: install
-        shell: bash
-        env:
-          ACTION_PATH: ${{ github.workspace }}
-          RELEASE_REPOSITORY: ${{ github.repository }}
-        run: scripts/install.sh
-      - if: steps.install.outputs.build == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - if: steps.install.outputs.build == 'true'
-        shell: bash
-        env:
-          BIN: ${{ steps.install.outputs.bin }}
-          VERSION: ${{ steps.install.outputs.version }}
-        run: CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$VERSION" -o "$BIN" ./cmd/merge-queue
-      - name: Run it
-        shell: bash
-        env:
-          BIN: ${{ steps.install.outputs.bin }}
-        run: |
-          version=$("$BIN" version)
-          echo "merge-queue $version"
-          if [ -f release/VERSION ] && [ "$(scripts/source-digest.sh)" = "$(cat release/source.sha256)" ]; then
-            test "$version" = "$(cat release/VERSION)"
-          fi
+      - uses: ./.github/actions/install

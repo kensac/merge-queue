@@ -13,22 +13,36 @@ on:
     - cron: "17 6 * * *"
   workflow_dispatch:
 
+# The live run reads this repository and writes only to the sandbox, with the
+# sandbox's token; what the dry run reads here is its job's own.
 permissions:
   contents: read
-  pull-requests: read
-  checks: read
-  statuses: read
-  actions: read
+
+# As in go.yml: a push to a pull request cancels the run of the commit it
+# replaced, and every other run is a group of its own.
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   dry-run:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # What a plan reads: the pull requests, their checks and statuses, and
+    # the workflow runs behind them.
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # go.yml's test jobs keep the cache; see there.
+          cache: false
       - run: go build -o merge-queue ./cmd/merge-queue
       - name: Plan against this repository
         env:
@@ -80,6 +94,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - if: steps.sandbox.outputs.configured == 'true'
         run: go build -o merge-queue ./cmd/merge-queue
       - if: steps.sandbox.outputs.configured == 'true'

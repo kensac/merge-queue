@@ -1,0 +1,39 @@
+name: Install the queue as the action does
+description: >-
+  The steps action.yml installs the queue with, run from this checkout, and a
+  check that the binary they leave runs. One copy for every job of go.yml
+  that tries a runner, so the jobs cannot drift apart; action.yml is the
+  original, and a change to its install steps is made here too.
+
+runs:
+  using: composite
+  steps:
+    # The released binary when this commit is a release's source, a build
+    # otherwise.
+    - id: install
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.workspace }}
+        RELEASE_REPOSITORY: ${{ github.repository }}
+      run: scripts/install.sh
+    - if: steps.install.outputs.build == 'true'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache: false
+    - if: steps.install.outputs.build == 'true'
+      shell: bash
+      env:
+        BIN: ${{ steps.install.outputs.bin }}
+        VERSION: ${{ steps.install.outputs.version }}
+      run: CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$VERSION" -o "$BIN" ./cmd/merge-queue
+    - name: Run it
+      shell: bash
+      env:
+        BIN: ${{ steps.install.outputs.bin }}
+      run: |
+        version=$("$BIN" version)
+        echo "merge-queue $version"
+        if [ -f release/VERSION ] && [ "$(scripts/source-digest.sh)" = "$(cat release/source.sha256)" ]; then
+          test "$version" = "$(cat release/VERSION)"
+        fi
