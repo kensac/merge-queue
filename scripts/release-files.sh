@@ -46,9 +46,8 @@ case "${1:-}" in
     out=$(mktemp -d)
     trap 'rm -rf "$out"' EXIT
     mkdir -p release
-    build "$1" "$out" > release/checksums.txt
-    scripts/source-digest.sh > release/source.sha256
-    echo "$1" > release/VERSION
+    # The pins first: the binary embeds examples/merge-queue.yml, so the
+    # checksums and the digest are of the source as it is committed.
     if [[ $1 != *-* ]]; then
       for doc in README.md examples/merge-queue.yml; do
         sed -E -i.bak -e "s|(kensac/merge-queue@[^ ]+ # )v[^ \`]+|\1$1|g" \
@@ -56,6 +55,9 @@ case "${1:-}" in
         rm "$doc.bak"
       done
     fi
+    build "$1" "$out" > release/checksums.txt
+    scripts/source-digest.sh > release/source.sha256
+    echo "$1" > release/VERSION
     cat release/checksums.txt
     ;;
   *)
