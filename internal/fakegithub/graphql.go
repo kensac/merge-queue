@@ -14,6 +14,14 @@ var alias = regexp.MustCompile(`(p\d+): pullRequest\(number: (\d+)\)`)
 // contextsFirst is the page of a status check rollup a query asks for.
 var contextsFirst = regexp.MustCompile(`contexts\(first: (\d+)\)`)
 
+// filesFirst is the page of changed files a query asks for, when its $files
+// variable includes them.
+var filesFirst = regexp.MustCompile(`files\(first: (\d+)\) @include\(if: \$files\)`)
+
+// pageSizes are the pages a query asks for of each pull request: of its
+// status check rollup, and of its changed files (0 when it asks for none).
+type pageSizes struct{ contexts, files int }
+
 // graphql answers the three operations the queue sends: the open pull
 // requests carrying a label, pull requests by number, and turning off
 // auto-merge.
@@ -23,9 +31,12 @@ func (f *Fake) graphql(body []byte) answer {
 		Variables map[string]any `json:"variables"`
 	}
 	decode(body, &request)
-	contexts := f.PageSize
+	asked := pageSizes{contexts: f.PageSize}
 	if match := contextsFirst.FindStringSubmatch(request.Query); match != nil {
-		contexts = min(contexts, atoi(match[1]))
+		asked.contexts = min(asked.contexts, atoi(match[1]))
+	}
+	if match := filesFirst.FindStringSubmatch(request.Query); match != nil && request.Variables["files"] == true {
+		asked.files = min(f.PageSize, atoi(match[1]))
 	}
 	switch {
 	case strings.Contains(request.Query, "disablePullRequestAutoMerge"):
@@ -39,14 +50,14 @@ func (f *Fake) graphql(body []byte) answer {
 		return ok(map[string]any{"errors": []any{map[string]string{"message": "no such pull request"}}})
 	case strings.Contains(request.Query, "pullRequests(states: OPEN"):
 		return ok(map[string]any{"data": map[string]any{"repository": map[string]any{
-			"pullRequests": f.labelledPage(request.Variables, contexts),
+			"pullRequests": f.labelledPage(request.Variables, asked),
 		}}})
 	case alias.MatchString(request.Query):
 		repository := map[string]any{}
 		for _, match := range alias.FindAllStringSubmatch(request.Query, -1) {
 			number, _ := strconv.Atoi(match[2])
 			if pullRequest := f.PullRequests[number]; pullRequest != nil {
-				repository[match[1]] = f.node(pullRequest, contexts)
+				repository[match[1]] = f.node(pullRequest, asked)
 			} else {
 				repository[match[1]] = nil
 			}
@@ -59,7 +70,7 @@ func (f *Fake) graphql(body []byte) answer {
 
 func (pullRequest *PullRequest) nodeID() string { return fmt.Sprintf("PR_%d", pullRequest.Number) }
 
-func (f *Fake) labelledPage(variables map[string]any, contexts int) map[string]any {
+func (f *Fake) labelledPage(variables map[string]any, asked pageSizes) map[string]any {
 	var wanted []string
 	if labels, ok := variables["labels"].([]any); ok {
 		for _, label := range labels {
@@ -84,7 +95,7 @@ func (f *Fake) labelledPage(variables map[string]any, contexts int) map[string]a
 	end := min(len(matching), start+f.PageSize)
 	nodes := make([]any, 0, end-start)
 	for _, pullRequest := range matching[start:end] {
-		nodes = append(nodes, f.node(pullRequest, contexts))
+		nodes = append(nodes, f.node(pullRequest, asked))
 	}
 	return map[string]any{
 		"pageInfo": map[string]any{"hasNextPage": end < len(matching), "endCursor": strconv.Itoa(end)},
@@ -93,9 +104,10 @@ func (f *Fake) labelledPage(variables map[string]any, contexts int) map[string]a
 }
 
 // node is a pull request, with the first page of its last commit's status
-// check rollup, of at most contexts. Its last commit is its head unless
-// RollupCommit says otherwise.
-func (f *Fake) node(pullRequest *PullRequest, contexts int) map[string]any {
+// check rollup and, when asked, of its changed files. Its last commit is
+// its head unless RollupCommit says otherwise.
+func (f *Fake) node(pullRequest *PullRequest, asked pageSizes) map[string]any {
+	contexts := asked.contexts
 	labels := make([]any, len(pullRequest.Labels))
 	for i, label := range pullRequest.Labels {
 		labels[i] = map[string]string{"name": label}
@@ -123,7 +135,7 @@ func (f *Fake) node(pullRequest *PullRequest, contexts int) map[string]any {
 	if pullRequest.AutoMerge {
 		autoMerge = map[string]string{"enabledAt": "2026-01-01T00:00:00Z"}
 	}
-	return map[string]any{
+	node := map[string]any{
 		"id": pullRequest.nodeID(), "number": pullRequest.Number, "state": pullRequest.State, "isDraft": pullRequest.Draft,
 		"baseRefName": pullRequest.Base, "headRefName": pullRequest.HeadRef, "headRefOid": pullRequest.Head,
 		"title": pullRequest.Title, "body": pullRequest.Body,
@@ -139,6 +151,20 @@ func (f *Fake) node(pullRequest *PullRequest, contexts int) map[string]any {
 			}},
 		}}}},
 	}
+	// A pull request whose diff GitHub cannot give has no files to page.
+	if asked.files == 0 {
+		return node
+	}
+	if changed, err := f.changedFiles(pullRequest); err == nil {
+		paths := make([]any, 0, min(len(changed), asked.files))
+		for _, path := range changed[:min(len(changed), asked.files)] {
+			paths = append(paths, map[string]string{"path": path})
+		}
+		node["files"] = map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": len(changed) > asked.files}, "nodes": paths,
+		}
+	}
+	return node
 }
 
 func nullable(text string) any {

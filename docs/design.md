@@ -280,8 +280,9 @@ and a check run is a **check**.
 
 **State.** What the queue persists between reconciles: entries, batches and
 the next BatchID. One JSON file on the **state branch**
-(`[queue] state_branch`), written last in each reconcile, by compare-and-swap
-on its blob, so two reconciles that read the same state cannot both write.
+(`[queue] state_branch`), written last in each reconcile that changed it, by
+compare-and-swap on its blob, so two reconciles that read the same state
+cannot both write.
 
 **Snapshot.** What one reconcile reads from GitHub: the pull requests the
 state names or that carry a queue label, the base head, the

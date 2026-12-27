@@ -17,6 +17,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -137,14 +138,14 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		if snapshot.BatchBranches, err = e.GitHub.BatchBranches(ctx); err != nil {
 			return err
 		}
-		for _, branch := range snapshot.BatchBranches {
-			number, err := e.GitHub.OpenPullRequestFrom(ctx, branch)
-			if err != nil {
-				return err
-			}
-			if number != 0 {
+		numbers, err := e.batchPullRequests(ctx, snapshot.BatchBranches)
+		if err != nil {
+			return err
+		}
+		for i, branch := range snapshot.BatchBranches {
+			if numbers[i] != 0 {
 				snapshot.OpenBatchPullRequests[branch] = true
-				snapshot.BatchPullRequests[branch] = number
+				snapshot.BatchPullRequests[branch] = numbers[i]
 			}
 		}
 		return nil
@@ -193,6 +194,22 @@ func (e *Executor) ReadSnapshot(ctx context.Context, state *domain.State) (*doma
 		}
 	}
 	return snapshot, nil
+}
+
+// batchPullRequests reads the open pull request from each batch branch (0
+// where there is none): one request a branch, at once like the snapshot's
+// other reads, since one after another they are the slowest read of a chain
+// of batches.
+func (e *Executor) batchPullRequests(ctx context.Context, branches []domain.BranchName) ([]domain.PullRequestNumber, error) {
+	numbers := make([]domain.PullRequestNumber, len(branches))
+	var reads reads
+	for i, branch := range branches {
+		reads.do(func() (err error) {
+			numbers[i], err = e.GitHub.OpenPullRequestFrom(ctx, branch)
+			return err
+		})
+	}
+	return numbers, reads.wait()
 }
 
 // workflowRunsGoing reads which of the batches' workflow runs to rerun have
@@ -315,7 +332,17 @@ func (e *Executor) Reconcile(ctx context.Context) (*Report, error) {
 		slog.Info("dry run: state not saved")
 		return report, nil
 	}
-	if _, err := e.Store.Save(ctx, plan.State, version, truncate("merge queue: "+message, 200)); err != nil {
+	unchanged, err := sameState(state, plan.State)
+	if err != nil {
+		return report, fmt.Errorf("writing the state: %w", err)
+	}
+	if unchanged && version != "" {
+		// Every write is a commit on the state branch, and a reconcile that
+		// changed nothing has nothing to record: most reconciles of a quiet
+		// queue are the schedule's, and find it as they left it. A state never
+		// saved is still written, so the first reconcile makes the branch.
+		slog.Info("the state is unchanged: not written")
+	} else if _, err := e.Store.Save(ctx, plan.State, version, truncate("merge queue: "+message, 200)); err != nil {
 		return report, fmt.Errorf("writing the state: %w", err)
 	}
 	if e.Notifier != nil {
@@ -517,6 +544,19 @@ func (a *applier) buildBatch(ctx context.Context, build domain.BuildBatch) (doma
 	push := domain.PushBatchBranch{Batch: build.Batch, Branch: build.Branch, Candidate: outcome.Candidate}
 	err = a.write(push, func() error { return a.executor.Git.Push(ctx, outcome.Candidate, build.Branch) })
 	return outcome, err
+}
+
+// sameState reports whether two states are written as the same state file.
+func sameState(before, after *domain.State) (bool, error) {
+	was, err := before.Encode()
+	if err != nil {
+		return false, err
+	}
+	is, err := after.Encode()
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(was, is), nil
 }
 
 // truncate keeps the first n characters of text.

@@ -548,6 +548,7 @@ var routes = []route{
 	r("GET", `/commits/([0-9a-f]+)/check-runs`, (*Fake).checkRuns),
 	r("GET", `/commits/([0-9a-f]+)/status`, (*Fake).combinedStatus),
 	r("POST", `/statuses/([0-9a-f]+)`, (*Fake).postStatus),
+	r("GET", `/labels`, (*Fake).listLabels),
 	r("GET", `/labels/(.+)`, (*Fake).getLabel),
 	r("POST", `/labels`, (*Fake).createLabel),
 	r("POST", `/issues/(\d+)/labels`, (*Fake).addLabels),
@@ -989,6 +990,14 @@ func carries(labels []string, name string) bool {
 	return slices.ContainsFunc(labels, func(label string) bool { return strings.EqualFold(label, name) })
 }
 
+func (f *Fake) listLabels(_ []string, query url.Values, _ []byte) answer {
+	var items []any
+	for _, name := range slices.Sorted(maps.Keys(f.Labels)) {
+		items = append(items, map[string]string{"name": name})
+	}
+	return f.paginate("/repos/"+Repository+"/labels", query, items)
+}
+
 func (f *Fake) getLabel(match []string, _ url.Values, _ []byte) answer {
 	if !carries(slices.Collect(maps.Keys(f.Labels)), match[1]) {
 		return fail(404)
@@ -1128,15 +1137,24 @@ func (f *Fake) pullFiles(match []string, query url.Values, _ []byte) answer {
 	if pullRequest == nil {
 		return fail(404)
 	}
-	changed, err := f.git("diff", "--name-only", "refs/heads/"+pullRequest.Base+"..."+pullRequest.Head)
+	changed, err := f.changedFiles(pullRequest)
 	if err != nil {
 		return failed(500, err.Error())
 	}
 	var items []any
-	for _, name := range strings.Fields(changed) {
+	for _, name := range changed {
 		items = append(items, map[string]string{"filename": name})
 	}
 	return f.paginate("/repos/"+Repository+"/pulls/"+match[1]+"/files", query, items)
+}
+
+// changedFiles are the paths a pull request changes against its base branch.
+func (f *Fake) changedFiles(pullRequest *PullRequest) ([]string, error) {
+	changed, err := f.git("diff", "--name-only", "refs/heads/"+pullRequest.Base+"..."+pullRequest.Head)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(changed), nil
 }
 
 func (f *Fake) listComments(match []string, query url.Values, _ []byte) answer {
