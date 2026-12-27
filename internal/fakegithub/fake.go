@@ -242,6 +242,25 @@ func (f *Fake) id() int64 { f.nextID++; return f.nextID }
 // clock only has to give each check a later time than the one before.
 var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
+// firstCreatedNumber is the least number the fake gives a pull request or
+// issue created through the API (a batch pull request, the dashboard
+// issue). Tests number the pull requests they add by hand, counting from 1
+// as they go; GitHub would have counted the queue's in between, and a test
+// that did not would replace a batch pull request with its own next one,
+// leaving that batch untested. Starting the API's numbers far above any a
+// test counts to keeps the two apart.
+const firstCreatedNumber = 1000
+
+// nextNumber is the number of the next pull request or issue created
+// through the API.
+func (f *Fake) nextNumber() int {
+	number := firstCreatedNumber
+	for existing := range f.PullRequests {
+		number = max(number, existing+1)
+	}
+	return number
+}
+
 // tick moves the clock on a second and returns the time as GitHub writes
 // one. The queue orders checks by comparing these strings, so they must
 // stay real times however long a world lives.
@@ -339,6 +358,12 @@ func (f *Fake) AddPullRequest(pullRequest *PullRequest) *PullRequest {
 	}
 	if pullRequest.HeadRepo == Repository {
 		_, _ = f.git("update-ref", "refs/heads/"+pullRequest.HeadRef, pullRequest.Head)
+	}
+	if existing := f.PullRequests[pullRequest.Number]; existing != nil && existing.Batch {
+		// Replacing a batch pull request silently leaves its batch
+		// untested, and the test tests less than it says.
+		f.t.Fatalf("pull request #%d is the batch pull request of %s: number the new one below %d", pullRequest.Number,
+			existing.HeadRef, firstCreatedNumber)
 	}
 	f.PullRequests[pullRequest.Number] = pullRequest
 	return pullRequest
@@ -1117,10 +1142,7 @@ func (f *Fake) createIssue(_ []string, _ url.Values, body []byte) answer {
 		Labels []string `json:"labels"`
 	}
 	decode(body, &request)
-	number := 1
-	for existing := range f.PullRequests {
-		number = max(number, existing+1)
-	}
+	number := f.nextNumber()
 	f.PullRequests[number] = &PullRequest{Number: number, State: "OPEN", Title: request.Title, Body: request.Body,
 		Labels: request.Labels, Issue: true}
 	return created(map[string]any{"number": number})
@@ -1315,10 +1337,7 @@ func (f *Fake) createPull(_ []string, _ url.Values, body []byte) answer {
 			return failed(422, "A pull request already exists")
 		}
 	}
-	number := 1
-	for existing := range f.PullRequests {
-		number = max(number, existing+1)
-	}
+	number := f.nextNumber()
 	pullRequest := &PullRequest{Number: number, State: "OPEN", Base: request.Base, HeadRef: request.Head, HeadRepo: Repository,
 		Head: head, Title: request.Title, Body: request.Body, Author: "merge-queue-bot", Batch: true}
 	f.PullRequests[number] = pullRequest

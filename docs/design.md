@@ -499,11 +499,19 @@ flowchart TB
   rewrites them for review.
 - **Scenarios** (`internal/executor/scenario_test.go`): the real executor and
   adapters against `internal/fakegithub` and real git, one story each. After
-  every reconcile, `invariants()` in `harness_test.go` checks invariants 1, 2
-  and 5: every move of the base was a fast-forward to a commit whose required
-  check passed (the fake records each landing), no pull request's commit is
-  on the base twice, and every departed pull request's status comment gives a
-  known reason. The fake refuses a non-fast-forward like GitHub.
+  every reconcile, `invariants()` in `harness_test.go` checks invariants 1
+  to 5: every move of the base was a fast-forward to a commit whose required
+  check passed (the fake records each landing), and the queue asked for no
+  other (the fake, like protection, refuses a non-fast-forward and a commit
+  whose required checks have not passed, and the queue takes a refusal for a
+  rule it cannot see, so only its requests show a landing asked for too
+  early); no pull request's commit is on the base twice, and each is the
+  change of the head its pull request has; the saved batches chain from the
+  base head, each holding only queued entries and no entry twice; and every
+  departed pull request's status comment gives a known reason.
+  `TestAPassedBatchDoesNotLandOnceOneOfItsPullRequestsWasPushedTo` is
+  invariant 2's other half: a candidate that passed does not land once it
+  holds a head its pull request no longer has.
 - **Randomised histories** (`internal/executor/property_test.go`): seeded
   sequences of opening, queueing, breaking CI, conflicting, changing
   workflows, pushing, unlabelling, labelling again, making a draft, closing,
@@ -512,13 +520,29 @@ flowchart TB
   while the queue was frozen, and at the end every queued pull request
   either landed (and never one that breaks CI) or says why it left. Every change runs six fixed seeds on Linux; a nightly job (`long.yml`)
   runs a hundred more from a different first seed each night.
-- **Stopping after any write** (`TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite`):
-  the fake fails every request after the k-th write, for every k a
-  reconcile makes, and again applies the k-th write but answers it 502, as
-  when GitHub's answer is lost; the next reconciles land everything exactly
-  once, leave no batch branch behind and no pull request with two status
-  comments (invariant 6). So after a 5xx or a lost answer the client sends
-  a POST again only when repeating it cannot double what it made.
+- **Randomised plans** (`internal/domain/property_test.go`): the planner
+  alone, against a model of GitHub and git in memory, so every change runs
+  400 histories in a few seconds. Each plan and each state is
+  checked: a landing is asked for only through a whole chain to a candidate
+  that passed, of entries at the heads their pull requests have (1, 2); the
+  saved batches chain, within the capacity and the size limit (3, 4); an
+  entry leaves the state landed or with a known reason, never both (5);
+  reconciles stop at any action after a landing and the next completes it
+  (6); stacks, isolation and lanes hold (9, 10, 11); and the queue settles
+  with every stack landed in order and nothing that breaks CI landed.
+- **Stopping after any write** (`TestTheQueueRecoversFromAReconcileStoppingAfterAnyWrite`,
+  and its twin under the merge landing): the reconcile swept is the one
+  that lands a batch, tells and closes its pull requests, deletes their
+  branches and forms the next batch (the test fails if it stops doing all
+  of that). The fake fails every request after the k-th write, for every k
+  that reconcile makes, and again applies the k-th write but answers it 502,
+  as when GitHub's answer is lost; the next reconciles land everything
+  exactly once, leave no batch branch behind, no pull request with two
+  status comments, and no landed pull request open or told it was removed
+  (invariant 6). So after a 5xx or a lost answer the client sends a POST
+  again only when repeating it cannot double what it made, and a landing
+  the state does not record is completed before its pull requests, closed
+  or merged by then, are asked whether they are still queued.
   `TestTheQueueRecoversFromAReconcileStoppingAfterEachKindOfWrite`
   (`crash_test.go`) does the same once for each kind of write that reconcile
   never makes: a repository's first reconcile (labels, the state branch, the
@@ -534,7 +558,8 @@ flowchart TB
 - **Invariants 3 and 4** follow from the planner: a batch's base is checked
   against the batch before it on every reconcile (golden plans for a moved
   base and abandoned chains), and only unbatched entries are offered to a
-  build.
+  build. The harness checks both on the state every reconcile saved, in
+  every scenario and random history.
 - **Invariants 9, 10 and 11**: random histories stack a third of new pull
   requests on an open one, half the seeds isolate pull requests by label
   and by path, and half put files in lanes and hold batches for more
@@ -551,7 +576,9 @@ flowchart TB
   runs: not the pull request's, and not a hook the runner's clone carries
   (`TestBuildingRunsNoHookOfTheClone`).
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and
-  `domain.CombineRequirements` refuses to return one (unit tests).
+  `domain.CombineRequirements` refuses to return one (unit tests);
+  `TestABaseThatRequiresNothingLandsNothing` takes protection off a base
+  with a passed batch, and the reconcile fails instead of landing it.
 - **Fuzzing**: everything read from text someone else wrote. The
   configuration (as text, and as values the queue later trusts: globs, lane
   names, priority levels) and comment commands; the state file, which must
