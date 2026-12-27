@@ -164,8 +164,8 @@ takes, unless `[capacity] concurrent_batches` sets it.
 **landing style** (`[queue] landing`) says:
 
 - `squash` (the default): the change of its pull request squashed onto the
-  batch so far, authored by the pull request's author, with its title and
-  number as the subject and its body as the message. The queue closes the
+  batch so far, authored by the author of its head commit, with its title
+  and number as the subject and its body as the message. The queue closes the
   pull request once it lands, with a link to the entry commit.
 - `merge`: a merge commit of the pull request's head into the batch so far,
   "Merge pull request #N from <branch>" with the title as its message. The

@@ -108,6 +108,24 @@ func TestEachPullRequestBecomesOneSquashedCommitWithItsTitle(t *testing.T) {
 	}
 }
 
+// GitHub's squash credits the pull request's author; the queue has only the
+// commits, and credits the author of the head commit. A suggestion a reviewer
+// committed last makes the two differ, and this is the rule the queue keeps.
+func TestASquashedEntryCommitIsAuthoredByItsHeadCommitsAuthor(t *testing.T) {
+	t.Parallel()
+	r := testutil.NewRemote(t)
+	r.PullRequest(1, r.Base, map[string]string{"one.txt": "one\n"})
+	r.Write("one.txt", "one, as suggested\n")
+	testutil.Git(t, r.Work, "commit", "--quiet", "--all", "--author=Reviewer <reviewer@example.com>", "-m", "apply a suggestion")
+	heads := map[int]string{1: testutil.Git(t, r.Work, "rev-parse", "HEAD")}
+	testutil.Git(t, r.Work, "push", "--quiet", "--force", r.Bare, heads[1]+":refs/pull/1/head")
+	result := build(t, r, r.Base, false, candidate(1, heads, ""))
+	if got := testutil.Git(t, r.Clone, "log", "-1", "--format=%an|%ae|%cn", result.commits[1]); got !=
+		"Reviewer|reviewer@example.com|github-actions[bot]" {
+		t.Fatalf("author and committer = %q", got)
+	}
+}
+
 // A stacked entry's commit holds what its pull request adds to the one below
 // it, and nothing else: here #1 gained a commit after #2 was built on it, so
 // the two last shared #1's earlier head, and the change is taken from there.
