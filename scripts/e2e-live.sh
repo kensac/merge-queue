@@ -14,8 +14,26 @@ set -eu
 binary=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 : "${SANDBOX_REPOSITORY:?}" "${GITHUB_TOKEN:?}"
 export GH_TOKEN=$GITHUB_TOKEN GITHUB_REPOSITORY=$SANDBOX_REPOSITORY
+# How many of the base's newest commits are searched for this run's: GitHub's
+# largest page, far more than other runs sharing the sandbox land meanwhile.
+recent_commits=100
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+number="" pushed="" landed=""
+# A run that stops before its pull request landed takes it out of the
+# sandbox, or the next run's queue would batch and land it. Nothing here may
+# fail: the exit status is the run's.
+cleanup() {
+	rm -rf "$work"
+	if [ -n "$landed" ]; then
+		return
+	fi
+	if [ -n "$number" ]; then
+		gh pr close "$number" --repo "$SANDBOX_REPOSITORY" --delete-branch >/dev/null || true
+	elif [ -n "$pushed" ]; then
+		gh api --method DELETE "repos/$SANDBOX_REPOSITORY/git/refs/heads/$branch" >/dev/null || true
+	fi
+}
+trap cleanup EXIT
 git clone --quiet "https://x-access-token:$GITHUB_TOKEN@github.com/$SANDBOX_REPOSITORY.git" "$work/sandbox"
 cd "$work/sandbox"
 git config user.name "merge-queue e2e"
@@ -25,6 +43,7 @@ git switch --quiet -c "$branch"
 echo "$branch" > "e2e-$$.txt"
 git add . && git commit --quiet -m "e2e $branch"
 git push --quiet origin "$branch"
+pushed=yes
 url=$(gh pr create --repo "$SANDBOX_REPOSITORY" --head "$branch" --title "e2e $branch" --body "Opened by the merge queue's e2e run.")
 number=${url##*/}
 gh pr edit "$number" --repo "$SANDBOX_REPOSITORY" --add-label ready-to-merge >/dev/null
@@ -39,10 +58,13 @@ for round in 1 2 3 4 5 6; do
 		break
 	fi
 done
-subject=$(gh api "repos/$SANDBOX_REPOSITORY/commits/main" --jq .commit.message | head -n 1)
-if [ "$subject" != "e2e $branch (#$number)" ]; then
-	echo "the queue did not land #$number: main's head is \"$subject\"" >&2
-	gh pr close "$number" --repo "$SANDBOX_REPOSITORY" --delete-branch >/dev/null || true
+# Its commit is looked for among the base's newest, not only at its head:
+# another run sharing the sandbox may have landed after this one.
+subjects=$(gh api "repos/$SANDBOX_REPOSITORY/commits?sha=main&per_page=$recent_commits" \
+	--jq '.[].commit.message | split("\n")[0]')
+if ! printf '%s\n' "$subjects" | grep -Fqx "e2e $branch (#$number)"; then
+	echo "the queue did not land #$number: main's newest commit is \"$(printf '%s\n' "$subjects" | head -n 1)\"" >&2
 	exit 1
 fi
-echo "landed #$number as main's head"
+landed=yes
+echo "landed #$number on main"
