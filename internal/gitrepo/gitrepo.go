@@ -42,6 +42,14 @@ func identity() []string {
 	}
 }
 
+// noHooks are the options that keep git from running any hook (invariant 7).
+// Where git looks for hooks is configuration, and a checkout may say a path
+// in the tree (core.hooksPath = .husky): the throwaway worktree holds a pull
+// request's files once it is applied, so its post-merge, prepare-commit-msg,
+// post-commit and reference-transaction hooks would run with the queue's
+// token in their environment. The null device holds none.
+func noHooks() []string { return []string{"-c", "core.hooksPath=" + os.DevNull} }
+
 // CommandError is a git command that failed.
 type CommandError struct {
 	Args   []string
@@ -70,7 +78,7 @@ func (g *Repository) command(ctx context.Context, dir string, env []string, args
 	if dir == "" {
 		dir = g.Dir
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append(noHooks(), args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	return cmd
