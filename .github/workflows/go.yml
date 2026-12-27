@@ -4,8 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Each night on main, for the jobs pull requests skip: the queue lands with
-  # the workflow token, and a push made with it starts no workflow.
+  # Each night on main: the queue lands with the workflow token, and a push
+  # made with it starts no workflow, so nothing else tests what main is now
+  # against runners that changed under it.
   schedule:
     - cron: "23 5 * * *"
   workflow_dispatch:
@@ -22,11 +23,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # For now, every job but lint and test is skipped on pull requests, batches
-  # included, to land a backlog: jobs waited up to twenty minutes for a
-  # runner. A skipped job passes the check the ruleset requires. They run each
-  # night on main.
-  #
   # Each job runs alongside the others. The whole run's budget is about three
   # minutes, and each job's timeout leaves room for a slow runner, so a hung
   # test or download costs minutes and not GitHub's default of six hours.
@@ -99,7 +95,6 @@ jobs:
 
   coverage:
     needs: test
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -126,7 +121,6 @@ jobs:
     # The tests take up to seven minutes here and the install step one more,
     # so the timeout is about twice that.
     name: other-systems (windows-latest)
-    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -138,13 +132,10 @@ jobs:
       - uses: ./.github/actions/install
 
   macos:
-    # As windows, but skipped on pull requests, batches included: GitHub's
-    # macOS runners are the scarcest, and one was often what a batch waited
-    # for longest. The ruleset requires this check by name, and a skipped job
-    # passes it without taking a runner. So a change that breaks only macOS is
-    # found by the nightly run, after it lands.
+    # As windows. A job of its own, so that each run asks for one macOS
+    # runner: they are the scarcest of GitHub's, and often what a batch waits
+    # for longest.
     name: other-systems (macos-latest)
-    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -158,7 +149,6 @@ jobs:
   release-files:
     # release/checksums.txt must be what this source builds, or the action
     # refuses the downloaded binaries.
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -174,7 +164,6 @@ jobs:
     # an empty module cache, fetched through the module proxy as users fetch
     # it. Go refuses the whole module if one file path is not allowed (v2.0.0
     # shipped a golden file with an apostrophe), so only this proves it.
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -198,7 +187,6 @@ jobs:
   install:
     # The action's install step on the Linux runners it supports; the windows
     # and macos jobs run the same step there.
-    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
