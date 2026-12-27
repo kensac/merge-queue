@@ -64,8 +64,27 @@ func (w *dashboardWorld) batch(id int, formed time.Duration, verdict *domain.Ver
 func (w *dashboardWorld) render(t *testing.T, name string) string {
 	t.Helper()
 	body := domain.Dashboard(w.settings, w.state, w.snapshot, domain.PriorityThenFIFO{}, dashboardNow)
+	w.mentionsNoOne(t, body)
 	golden(t, "dashboard-"+name, body)
 	return body
+}
+
+// mentionsNoOne fails the test if the body mentions an author: GitHub
+// notifies whoever an issue's body mentions, each time one is added.
+func (w *dashboardWorld) mentionsNoOne(t *testing.T, body string) {
+	t.Helper()
+	authors := map[string]bool{}
+	for _, pullRequest := range w.snapshot.PullRequests {
+		authors[pullRequest.Author] = true
+	}
+	for _, exit := range w.state.History {
+		authors[exit.Author] = true
+	}
+	for author := range authors {
+		if author != "" && strings.Contains(body, "@"+author) {
+			t.Errorf("the dashboard mentions @%s:\n%s", author, body)
+		}
+	}
 }
 
 func checks(states ...domain.CheckState) domain.Verdict {

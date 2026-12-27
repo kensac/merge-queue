@@ -424,13 +424,16 @@ func (d *dashboard) describe(number PullRequestNumber, pullRequest *PullRequest)
 	return d.titled(number, pullRequest.Title, pullRequest.Author)
 }
 
+// titled is a pull request's link, title and author. The author is a bare
+// login, not a mention: GitHub notifies and subscribes whoever an issue's
+// body mentions, and the dashboard is rewritten all day.
 func (d *dashboard) titled(number PullRequestNumber, title, author string) string {
 	text := d.link(number)
 	if title != "" {
 		text += " " + escapeCell(title)
 	}
 	if author != "" {
-		text += fmt.Sprintf("<br><sub>@%s</sub>", author)
+		text += fmt.Sprintf("<br><sub>%s</sub>", escapeCell(author))
 	}
 	return text
 }

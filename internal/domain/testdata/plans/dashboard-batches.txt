@@ -19,8 +19,8 @@
 
 | # | Pull request | Priority | Waiting |
 |--:|---|---|--:|
-| 4 | [#5](https://github.com/o/r/pull/5) Change 5<br><sub>@alice</sub> | 🔥 hotfix | 2m |
-| 5 | [#4](https://github.com/o/r/pull/4) Change 4<br><sub>@alice</sub> | normal | 5m, own checks waiting on: test |
+| 4 | [#5](https://github.com/o/r/pull/5) Change 5<br><sub>alice</sub> | 🔥 hotfix | 2m |
+| 5 | [#4](https://github.com/o/r/pull/4) Change 4<br><sub>alice</sub> | normal | 5m, own checks waiting on: test |
 
 <details><summary>Act on a queued pull request</summary>
 
@@ -40,12 +40,12 @@
 
 | Pull request | Batch | In the queue | Landed |
 |---|--:|--:|--:|
-| [#43](https://github.com/o/r/pull/43) Landed change<br><sub>@bob</sub> | 31 | 20m | 1 day ago |
-| [#46](https://github.com/o/r/pull/46) Landed change<br><sub>@bob</sub> | 32 | 20m | 2 days ago |
-| [#47](https://github.com/o/r/pull/47) Landed change<br><sub>@bob</sub> | 32 | 30m | 2 days ago |
-| [#52](https://github.com/o/r/pull/52) Landed change<br><sub>@bob</sub> | 34 | 20m | 4 days ago |
-| [#55](https://github.com/o/r/pull/55) Landed change<br><sub>@bob</sub> | 35 | 20m | 5 days ago |
-| [#56](https://github.com/o/r/pull/56) Landed change<br><sub>@bob</sub> | 35 | 30m | 5 days ago |
+| [#43](https://github.com/o/r/pull/43) Landed change<br><sub>bob</sub> | 31 | 20m | 1 day ago |
+| [#46](https://github.com/o/r/pull/46) Landed change<br><sub>bob</sub> | 32 | 20m | 2 days ago |
+| [#47](https://github.com/o/r/pull/47) Landed change<br><sub>bob</sub> | 32 | 30m | 2 days ago |
+| [#52](https://github.com/o/r/pull/52) Landed change<br><sub>bob</sub> | 34 | 20m | 4 days ago |
+| [#55](https://github.com/o/r/pull/55) Landed change<br><sub>bob</sub> | 35 | 20m | 5 days ago |
+| [#56](https://github.com/o/r/pull/56) Landed change<br><sub>bob</sub> | 35 | 30m | 5 days ago |
 
 </details>
 
