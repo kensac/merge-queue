@@ -6,5 +6,5 @@
 workflows = ["ci.yml"]
 # The checks a pull request and a batch must pass, named as GitHub shows them
 # on a pull request (the job's `name`, or its id). A check named here that no
-# job reports leaves every batch waiting.
+# job reports leaves every pull request waiting.
 required = ["test", "lint"]

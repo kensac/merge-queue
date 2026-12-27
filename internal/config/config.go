@@ -119,7 +119,7 @@ func Load(path string) (Config, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		// The first run of a new setup: say what the file is and what goes in it.
 		return Config{}, fmt.Errorf("the configuration file does not exist: create it with the one required key, "+
-			"[checks] workflows, naming the workflow files that produce your required checks, as in %s/%s: %w",
+			"[checks] workflows, naming the workflow files that produce your required checks, as in %s/%s of kensac/merge-queue: %w",
 			RecipesDir, Recipes[0].File, err)
 	}
 	if err != nil {

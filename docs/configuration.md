@@ -27,7 +27,7 @@ workflows = ["ci.yml"]
 
 ## Recipes
 
-Each is a complete file to copy to `.github/merge-queue.toml`, and each is loaded by the tests. [`examples/merge-queue.toml`](../examples/merge-queue.toml) has every key in one file, with comments.
+Each is a complete file to copy to `.github/merge-queue.toml`, and each is loaded by the tests. [`examples/merge-queue.toml`](../examples/merge-queue.toml) is a longer file, with comments on most keys.
 
 - [`minimal.toml`](../examples/recipes/minimal.toml): The smallest configuration: the one required key.
 - [`no-branch-protection.toml`](../examples/recipes/no-branch-protection.toml): A repository with no branch protection: the required checks, listed.
@@ -61,7 +61,7 @@ retries_reason = "the browser tests time out about once a week; one rerun clears
 
 ## Name the base branch, the labels and who may comment
 
-A label you rename here is also named in the calling workflow's `if:` filters; the action's setup check fails the run when they disagree.
+The calling workflow's `if:` filters name `label` and `hotfix_label` too, so rename them in both; the action's setup check fails the run when they disagree.
 
 | key | type | default | |
 |---|---|---|---|
@@ -128,7 +128,7 @@ For a monorepo: a batch holds one lane's pull requests, so a failure is bisected
 
 ## See what the queue is doing
 
-Each `[notify]` value names the environment variable holding a URL or secret, never the secret itself: set the variable on the action's step from a repository secret.
+Each `[notify]` value names the environment variable holding a URL or secret, never the secret itself: set the variable on the action's step in the reconcile job from a repository secret. The calling workflow filters the dashboard's edits by its `label`, so rename that in both.
 
 | key | type | default | |
 |---|---|---|---|
@@ -144,7 +144,7 @@ Each `[notify]` value names the environment variable holding a URL or secret, ne
 
 ## Move what the queue keeps in the repository
 
-The defaults suit unless a branch of yours already has one of these names.
+The defaults suit unless a branch of yours already has one of these names. The calling workflow's `if:` filters name `batch_branch_prefix` too, so rename it in both.
 
 | key | type | default | |
 |---|---|---|---|
@@ -154,7 +154,7 @@ The defaults suit unless a branch of yours already has one of these names.
 
 ## When the configuration is refused
 
-The action checks the configuration before every reconcile (its *Check the setup* step) and fails the run, changing nothing, when it is refused. The run's log has `Error: .github/merge-queue.toml:` and the problems, together rather than one a run, each naming its table and key. For example:
+The action checks the configuration before every reconcile (its *Check the setup* step) and fails the run, changing nothing, when it is refused. The run's log has `Error: .github/merge-queue.toml:` and what is wrong: every name it does not know, or, once it knows them all, the values it refuses. For example:
 
 | mistake | the queue says |
 |---|---|
@@ -165,12 +165,40 @@ The action checks the configuration before every reconcile (its *Check the setup
 
 ## Every key, by table
 
-- `[queue]`: `base`, `label`, `hotfix_label`, `batch_branch_prefix`, `state_branch`, `state_path`, `landing`, `ordering`, `formation`, `hotfix_preempts`, `delete_head_branch`, `command_associations`, `freeze_label`
-- `[capacity]`: `runner_concurrency`, `concurrent_batches`, `max_batch_size`
-- `[checks]`: `workflows`, `sources`, `fallback`, `required`, `after_land_dispatch`, `retries`, `optimistic`, `pending_failure_depth`, `second_stage_workflows`, `second_stage_checks`
-- `[admission]`: `reject_patterns`
-- `[batching]`: `wait`, `own_checks`, `adaptive`, `isolate_label`, `isolate_paths`
-- `[priority]`: `levels`, `label_prefix`
-- `[lanes]`: `paths`, `command`
-- `[dashboard]`: `issue`, `label`
-- `[notify]`: `slack`, `discord`, `ntfy`, `ntfy_token`, `webhook`, `webhook_secret`, `events`
+Each key is described under its goal, above.
+
+### `[queue]`
+
+`base`, `label`, `hotfix_label`, `batch_branch_prefix`, `state_branch`, `state_path`, `landing`, `ordering`, `formation`, `hotfix_preempts`, `delete_head_branch`, `command_associations`, `freeze_label`
+
+### `[capacity]`
+
+`runner_concurrency`, `concurrent_batches`, `max_batch_size`
+
+### `[checks]`
+
+`workflows`, `sources`, `fallback`, `required`, `after_land_dispatch`, `retries`, `optimistic`, `pending_failure_depth`, `second_stage_workflows`, `second_stage_checks`
+
+### `[admission]`
+
+`reject_patterns`
+
+### `[batching]`
+
+`wait`, `own_checks`, `adaptive`, `isolate_label`, `isolate_paths`
+
+### `[priority]`
+
+`levels`, `label_prefix`
+
+### `[lanes]`
+
+`paths`, `command`
+
+### `[dashboard]`
+
+`issue`, `label`
+
+### `[notify]`
+
+`slack`, `discord`, `ntfy`, `ntfy_token`, `webhook`, `webhook_secret`, `events`

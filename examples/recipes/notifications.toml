@@ -4,7 +4,7 @@
 #
 # Each value names an environment variable, never the URL itself: a webhook
 # URL is a credential. Keep it in a repository secret and set the variable on
-# the action's step in .github/workflows/merge-queue.yml:
+# the action's step of the reconcile job in .github/workflows/merge-queue.yml:
 #
 #   - uses: kensac/merge-queue@...
 #     env:

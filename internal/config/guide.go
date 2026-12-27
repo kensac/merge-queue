@@ -47,8 +47,8 @@ var Goals = []Goal{
 	},
 	{
 		"Name the base branch, the labels and who may comment",
-		"A label you rename here is also named in the calling workflow's `if:` filters; the action's setup check " +
-			"fails the run when they disagree.",
+		"The calling workflow's `if:` filters name `label` and `hotfix_label` too, so rename them in both; the " +
+			"action's setup check fails the run when they disagree.",
 		[]Usage{
 			{"queue", "base", typeString, `base = "trunk"`, "", ""},
 			{"queue", "label", typeString, `label = "queue"`, "", ""},
@@ -121,7 +121,8 @@ var Goals = []Goal{
 	{
 		"See what the queue is doing",
 		"Each `[notify]` value names the environment variable holding a URL or secret, never the secret itself: " +
-			"set the variable on the action's step from a repository secret.",
+			"set the variable on the action's step in the reconcile job from a repository secret. The calling " +
+			"workflow filters the dashboard's edits by its `label`, so rename that in both.",
 		[]Usage{
 			{"dashboard", "issue", typeBoolean, `issue = true`, "", ""},
 			{"dashboard", "label", typeString, `label = "queue:dashboard"`, "", ""},
@@ -136,7 +137,8 @@ var Goals = []Goal{
 	},
 	{
 		"Move what the queue keeps in the repository",
-		"The defaults suit unless a branch of yours already has one of these names.",
+		"The defaults suit unless a branch of yours already has one of these names. The calling workflow's `if:` " +
+			"filters name `batch_branch_prefix` too, so rename it in both.",
 		[]Usage{
 			{"queue", "batch_branch_prefix", typeString, `batch_branch_prefix = "queue/batch-"`, "", ""},
 			{"queue", "state_branch", typeString, `state_branch = "queue/state"`, "", ""},

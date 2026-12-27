@@ -98,7 +98,7 @@ func ReferenceMarkdown() string {
 
 	b.WriteString("\n## Recipes\n\n")
 	b.WriteString("Each is a complete file to copy to `" + DefaultPath + "`, and each is loaded by the tests. ")
-	b.WriteString("[`examples/merge-queue.toml`](../examples/merge-queue.toml) has every key in one file, with comments.\n\n")
+	b.WriteString("[`examples/merge-queue.toml`](../examples/merge-queue.toml) is a longer file, with comments on most keys.\n\n")
 	for _, recipe := range Recipes {
 		fmt.Fprintf(&b, "- [`%s`](../%s/%s): %s\n", recipe.File, RecipesDir, recipe.File, recipe.For)
 	}
@@ -136,8 +136,8 @@ func ReferenceMarkdown() string {
 
 	b.WriteString("\n## When the configuration is refused\n\n")
 	b.WriteString("The action checks the configuration before every reconcile (its *Check the setup* step) and fails the run, ")
-	b.WriteString("changing nothing, when it is refused. The run's log has `Error: " + DefaultPath + ":` and the problems, ")
-	b.WriteString("together rather than one a run, each naming its table and key. For example:\n\n")
+	b.WriteString("changing nothing, when it is refused. The run's log has `Error: " + DefaultPath + ":` and what is wrong: ")
+	b.WriteString("every name it does not know, or, once it knows them all, the values it refuses. For example:\n\n")
 	b.WriteString("| mistake | the queue says |\n|---|---|\n")
 	for _, refusal := range Refusals {
 		_, err := ParseTOML(refusal.Text)
@@ -145,6 +145,9 @@ func ReferenceMarkdown() string {
 	}
 
 	b.WriteString("\n## Every key, by table\n\n")
+	b.WriteString("Each key is described under its goal, above.\n")
+	// A heading for each table, so that a link to configuration.md#checks
+	// finds it.
 	table := ""
 	for _, key := range Reference {
 		if key.Table != table {
@@ -152,11 +155,11 @@ func ReferenceMarkdown() string {
 				b.WriteString("\n")
 			}
 			table = key.Table
-			fmt.Fprintf(&b, "- `[%s]`:", table)
+			fmt.Fprintf(&b, "\n### `[%s]`\n\n", table)
 		} else {
-			b.WriteString(",")
+			b.WriteString(", ")
 		}
-		fmt.Fprintf(&b, " `%s`", key.Name)
+		fmt.Fprintf(&b, "`%s`", key.Name)
 	}
 	b.WriteString("\n")
 	return b.String()

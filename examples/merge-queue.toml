@@ -1,4 +1,4 @@
-# Merge queue configuration, every key in one file: copy to
+# Merge queue configuration, with comments on most keys: copy to
 # .github/merge-queue.toml in the repository the queue merges for.
 # docs/configuration.md says what each key means. Only [checks] workflows is
 # required; examples/recipes has short files for the common setups, starting
