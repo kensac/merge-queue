@@ -49,7 +49,12 @@ jobs:
           ./merge-queue run --dry-run --config e2e/dry-run.toml $assume | tee plan.txt
           grep -q '^Check requirements: ' plan.txt
           grep -q '^Capacity: ' plan.txt
-          if [ -n "$NUMBER" ]; then grep -q "queued #$NUMBER" plan.txt; fi
+          # A pull request that already carries a queue label may be in the
+          # queue by now, and then the plan has nothing to queue.
+          if [ -n "$NUMBER" ] &&
+            ! gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.labels[].name' | grep -q '^ready-to-merge'; then
+            grep -q "queued #$NUMBER" plan.txt
+          fi
 
   live:
     if: github.event_name != 'pull_request'
