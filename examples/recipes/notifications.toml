@@ -1,0 +1,22 @@
+# Tell people what the queue did: what landed, what was evicted and why,
+# flaky checks, and the queue freezing and unfreezing.
+# Copy to .github/merge-queue.toml.
+#
+# Each value names an environment variable, never the URL itself: a webhook
+# URL is a credential. Keep it in a repository secret and set the variable on
+# the action's step of the reconcile job in .github/workflows/merge-queue.yml:
+#
+#   - uses: kensac/merge-queue@...
+#     env:
+#       MERGE_QUEUE_SLACK_URL: ${{ secrets.MERGE_QUEUE_SLACK_URL }}
+
+[checks]
+workflows = ["ci.yml"]
+
+[notify]
+# A Slack incoming-webhook URL. `discord`, `ntfy` (with `ntfy_token`) and
+# `webhook` (signed JSON, with `webhook_secret`) work the same way.
+slack = "MERGE_QUEUE_SLACK_URL"
+# Left out, every kind of event is sent: landed, evicted, flaky, frozen,
+# unfrozen.
+events = ["landed", "evicted"]

@@ -9,12 +9,12 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -139,6 +139,12 @@ const reasonSuffix = "_reason"
 // Load reads and checks the configuration file.
 func Load(path string) (Config, error) {
 	text, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The first run of a new setup: say what the file is and what goes in it.
+		return Config{}, fmt.Errorf("the configuration file does not exist: create it with the one required key, "+
+			"[checks] workflows, naming the workflow files that produce your required checks, as in %s/%s of kensac/merge-queue: %w",
+			RecipesDir, Recipes[0].File, err)
+	}
 	if err != nil {
 		return Config{}, fmt.Errorf("reading the configuration: %w", err)
 	}
@@ -170,7 +176,8 @@ func (p problems) err() error { return errors.Join(p...) }
 func Parse(data map[string]any) (Config, error) {
 	c := Default()
 	var found problems
-	tables := tablesOf(data, &found)
+	found.add(unknownNames(data))
+	tables := tablesOf(data)
 	// Reference says which keys bound behaviour with a number, so the
 	// documented keys and the refused ones are the same.
 	for _, key := range Reference {
@@ -193,40 +200,13 @@ func Parse(data map[string]any) (Config, error) {
 	return c, c.check()
 }
 
-// tablesOf is the configuration's tables by name, each known one present
-// (empty when the file leaves it out), adding to found each section and key
-// the parser does not know. Tables are visited in the order of the
-// reference, so one file is refused with the same words on every run.
-func tablesOf(data map[string]any, found *problems) map[string]table {
-	var sections []string
-	for name := range data {
-		if _, ok := known[name]; !ok {
-			sections = append(sections, name)
-		}
-	}
-	if len(sections) > 0 {
-		sort.Strings(sections)
-		found.add(errorf("unknown sections: %s", quoteAll(sections)))
-	}
+// tablesOf is the configuration's tables by name, each known one present:
+// empty when the file leaves it out, or sets it to something that is not a
+// table, which unknownNames refuses while the other tables are still checked.
+func tablesOf(data map[string]any) map[string]table {
 	tables := map[string]table{}
 	for _, name := range tableNames {
-		raw, present := data[name]
-		values, ok := raw.(map[string]any)
-		if present && !ok {
-			found.add(errorf("[%s] must be a table", name))
-		}
-		var unknown []string
-		for key := range values {
-			if !slices.Contains(known[name], key) {
-				unknown = append(unknown, key)
-			}
-		}
-		if len(unknown) > 0 {
-			sort.Strings(unknown)
-			found.add(errorf("unknown keys in [%s]: %s", name, quoteAll(unknown)))
-		}
-		// A section that is not a table is read as an empty one: its
-		// problem is recorded, and the other tables are still checked.
+		values, _ := data[name].(map[string]any)
 		tables[name] = table{name, values}
 	}
 	return tables
@@ -488,6 +468,10 @@ func (t table) strs(key string, into *[]string) error {
 		return nil
 	}
 	items, ok := raw.([]any)
+	if single, isString := raw.(string); isString {
+		// One value written bare is the likeliest mistake: show the list.
+		return errorf("[%s] %s must be a list of strings: write %s = [%q]", t.name, key, key, single)
+	}
 	if !ok {
 		return errorf("[%s] %s must be a list of strings, not %v", t.name, key, raw)
 	}
@@ -533,14 +517,6 @@ func (t table) needsReason(key string) error {
 		return errorf("[%s] %s needs %s saying why", t.name, key, key+reasonSuffix)
 	}
 	return nil
-}
-
-func quoteAll(items []string) string {
-	quoted := make([]string, len(items))
-	for i, item := range items {
-		quoted[i] = fmt.Sprintf("%q", item)
-	}
-	return strings.Join(quoted, ", ")
 }
 
 // wholeHours writes a duration of whole hours as the file would: 24h.

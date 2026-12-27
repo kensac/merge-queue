@@ -1,0 +1,21 @@
+# Let some pull requests go first. Copy to .github/merge-queue.toml.
+#
+# A hotfix needs no configuration: the label "ready-to-merge:hotfix", or the
+# comment `/queue hotfix`, queues a pull request ahead of everything else,
+# and a batch holding one is never held back for more entries.
+
+[checks]
+workflows = ["ci.yml"]
+
+[queue]
+# A hotfix abandons the batches already testing, to be tested first. That
+# discards the CI they have run. Left out (false), a hotfix is first in line
+# for the next batch instead.
+hotfix_preempts = true
+
+[priority]
+# Named levels, from -100 to 100; higher is served first, and a pull request
+# with none is at 0. Each level is a label, "priority:" and its name, which
+# the queue creates: label a pull request priority:high, or comment
+# `/queue priority high` (`/queue priority none` drops it).
+levels = { high = 10, low = -10 }

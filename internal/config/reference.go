@@ -9,7 +9,8 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/notify"
 )
 
-// Key documents one configuration key, for docs/configuration.md.
+// Key documents one configuration key, for docs/configuration.md. Goals, in
+// guide.go, says how each is written and what it is for.
 type Key struct {
 	Table, Name string
 	// Default is how the default reads: a TOML value, or a word (none,
@@ -90,24 +91,102 @@ func Known() map[string][]string { return known }
 // ReferenceMarkdown is docs/configuration.md.
 func ReferenceMarkdown() string {
 	var b strings.Builder
-	b.WriteString("<!-- Generated from internal/config/reference.go by\n")
+	b.WriteString("<!-- Generated from internal/config/reference.go and guide.go by\n")
 	b.WriteString("     go test ./internal/config -run TestTheReferenceIsCurrent -update. Do not edit. -->\n\n")
 	b.WriteString("# Configuration reference\n\n")
-	b.WriteString("Every key of `.github/merge-queue.toml`. ")
-	b.WriteString("A number marked *needs a reason* is refused without `<key>_reason` beside it, saying why that number: ")
-	b.WriteString("a limit cannot be picked and forgotten. ")
-	b.WriteString("[`examples/merge-queue.toml`](../examples/merge-queue.toml) is a commented starting point.\n")
+	b.WriteString("The queue reads `" + DefaultPath + "` from the repository it merges for. ")
+	b.WriteString("One key is required, so this is a whole configuration:\n\n")
+	b.WriteString("```toml\n[checks]\nworkflows = [\"ci.yml\"]\n```\n\n")
+	b.WriteString("`workflows` names the workflow files, in `.github/workflows`, whose jobs are your required checks. ")
+	b.WriteString("It has no default because they are the repository's own, and a batch is judged by nothing else. ")
+	b.WriteString("Every other key has the default shown below, and is left out until you want something else.\n\n")
+	b.WriteString("- [Recipes](#recipes): whole files for the common setups.\n")
+	for _, goal := range Goals {
+		fmt.Fprintf(&b, "- [%s](#%s)\n", goal.Title, anchor(goal.Title))
+	}
+	b.WriteString("- [When the configuration is refused](#when-the-configuration-is-refused)\n")
+	b.WriteString("- [Every key, by table](#every-key-by-table)\n")
+
+	b.WriteString("\n## Recipes\n\n")
+	b.WriteString("Each is a complete file to copy to `" + DefaultPath + "`, and each is loaded by the tests. ")
+	b.WriteString("[`examples/merge-queue.toml`](../examples/merge-queue.toml) is a longer file, with comments on most keys.\n\n")
+	for _, recipe := range Recipes {
+		fmt.Fprintf(&b, "- [`%s`](../%s/%s): %s\n", recipe.File, RecipesDir, recipe.File, recipe.For)
+	}
+
+	b.WriteString("\n## Numbers need a reason\n\n")
+	b.WriteString("A number that bounds the queue, marked *needs a reason* below, is refused without `<key>_reason` beside it, ")
+	b.WriteString("a string saying why that number: a limit cannot be picked and forgotten.\n\n")
+	b.WriteString("```toml\n[checks]\nworkflows = [\"ci.yml\"]\nretries = 1\n")
+	b.WriteString("retries_reason = \"the browser tests time out about once a week; one rerun clears it\"\n```\n")
+
+	documented := map[string]Key{}
+	for _, key := range Reference {
+		documented[key.Table+"."+key.Name] = key
+	}
+	for _, goal := range Goals {
+		fmt.Fprintf(&b, "\n## %s\n\n", goal.Title)
+		if goal.Intro != "" {
+			b.WriteString(goal.Intro + "\n\n")
+		}
+		b.WriteString("| key | type | default | |\n|---|---|---|---|\n")
+		for _, usage := range goal.Keys {
+			key := documented[usage.Table+"."+usage.Name]
+			doc := key.Doc
+			if key.Reasoned {
+				doc += " *Needs a reason.*"
+			}
+			example := "`" + usage.Example + "`"
+			if usage.Reason != "" {
+				example += fmt.Sprintf(" with `%s_reason = %q`", usage.Name, usage.Reason)
+			}
+			fmt.Fprintf(&b, "| `[%s]` `%s` | %s | %s | %s<br>Example: %s |\n",
+				usage.Table, usage.Name, usage.Type, defaultCell(key.Default), doc, example)
+		}
+	}
+
+	b.WriteString("\n## When the configuration is refused\n\n")
+	b.WriteString("The action checks the configuration before every reconcile (its *Check the setup* step) and fails the run, ")
+	b.WriteString("changing nothing, when it is refused. The run's log has `Error: " + DefaultPath + ":` and what is wrong: ")
+	b.WriteString("every name it does not know and every value it refuses. For example:\n\n")
+	b.WriteString("| mistake | the queue says |\n|---|---|\n")
+	for _, refusal := range Refusals {
+		_, err := ParseTOML(refusal.Text)
+		fmt.Fprintf(&b, "| %s | `%v` |\n", refusal.Mistake, err)
+	}
+
+	b.WriteString("\n## Every key, by table\n\n")
+	b.WriteString("Each key is described under its goal, above.\n")
+	// A heading for each table, so that a link to configuration.md#checks
+	// finds it.
 	table := ""
 	for _, key := range Reference {
 		if key.Table != table {
+			if table != "" {
+				b.WriteString("\n")
+			}
 			table = key.Table
-			fmt.Fprintf(&b, "\n## [%s]\n\n| key | default | |\n|---|---|---|\n", table)
+			fmt.Fprintf(&b, "\n### `[%s]`\n\n", table)
+		} else {
+			b.WriteString(", ")
 		}
-		doc := key.Doc
-		if key.Reasoned {
-			doc += " *Needs a reason.*"
+		fmt.Fprintf(&b, "`%s`", key.Name)
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// anchor is the fragment GitHub gives a heading: lower case, punctuation
+// dropped, spaces as hyphens.
+func anchor(heading string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(heading) {
+		switch {
+		case r == ' ':
+			b.WriteRune('-')
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", key.Name, defaultCell(key.Default), doc)
 	}
 	return b.String()
 }

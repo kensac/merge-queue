@@ -1,7 +1,9 @@
-# Merge queue configuration: copy to .github/merge-queue.toml in the
-# repository the queue merges for. docs/configuration.md says what each key
-# means. A number that bounds the queue needs a `<key>_reason` beside it, or
-# the queue refuses to start.
+# Merge queue configuration, with comments on most keys: copy to
+# .github/merge-queue.toml in the repository the queue merges for.
+# docs/configuration.md says what each key means. Only [checks] workflows is
+# required; examples/recipes has short files for the common setups, starting
+# with minimal.toml. A number that bounds the queue needs a `<key>_reason`
+# beside it, or the queue refuses to start.
 
 [queue]
 base = "main"
