@@ -18,8 +18,8 @@
 
 | # | Pull request | Lane | Priority | Stacked on | Waiting |
 |--:|---|---|---|---|--:|
-| 2 | [#2](https://github.com/o/r/pull/2) Change 2<br><sub>@alice</sub> | api | high |  | 50m |
-| 3 | [#3](https://github.com/o/r/pull/3) Change 3<br><sub>@alice</sub> | api | normal | [#2](https://github.com/o/r/pull/2) | 10m |
+| 2 | [#2](https://github.com/o/r/pull/2) Change 2<br><sub>alice</sub> | api | high |  | 50m |
+| 3 | [#3](https://github.com/o/r/pull/3) Change 3<br><sub>alice</sub> | api | normal | [#2](https://github.com/o/r/pull/2) | 10m |
 
 <details><summary>Act on a queued pull request</summary>
 

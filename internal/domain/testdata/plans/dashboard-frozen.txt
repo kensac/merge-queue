@@ -19,7 +19,7 @@ No batch is testing.
 
 | # | Pull request | Priority | Waiting |
 |--:|---|---|--:|
-| 1 | [#1](https://github.com/o/r/pull/1) Change 1<br><sub>@alice</sub> | normal | 40m |
+| 1 | [#1](https://github.com/o/r/pull/1) Change 1<br><sub>alice</sub> | normal | 40m |
 
 <details><summary>Act on a queued pull request</summary>
 

@@ -101,8 +101,8 @@ type State struct {
 	Batches     []*Batch                     `json:"batches"`
 	// AdaptiveSize is the adaptive batch size bound, when one applies.
 	AdaptiveSize *int `json:"adaptive_size,omitempty"`
-	// History is how the most recent entries left (at most MaxHistory),
-	// for analytics.
+	// History is how the most recent entries left (at most MaxHistory, see
+	// minHistory and historyWindow for which), for analytics.
 	History []Exit `json:"history,omitempty"`
 	// Frozen are the issues freezing the queue when it was last reconciled.
 	Frozen []IssueNumber `json:"frozen,omitempty"`
@@ -112,8 +112,9 @@ type State struct {
 	DashboardDigest      string `json:"dashboard_digest,omitempty"`
 	DashboardTimesDigest string `json:"dashboard_times_digest,omitempty"`
 	DashboardWrittenAt   string `json:"dashboard_written_at,omitempty"`
-	// Flakes are the most recent flaky checks (at most MaxFlakes): checks
-	// that failed on a batch and passed when rerun.
+	// Flakes are the most recent flaky checks (at most MaxFlakes, see
+	// minFlakes for which): checks that failed on a batch and passed when
+	// rerun.
 	Flakes []Flake `json:"flakes,omitempty"`
 	// Landed are the most recent entries to land (at most MaxLanded), for
 	// pull requests stacked on them that are queued later.
@@ -135,12 +136,15 @@ type Flake struct {
 	At      string              `json:"at"`
 }
 
-// MaxFlakes bounds State.Flakes, oldest dropped first. The value is a chosen
-// bound on the state file's size, not derived from anything: each flake is
-// a few lines of it, read and written whole every reconcile. Analytics count
-// the flakes of the last week (AnalyticsWindow); a week with more than this
-// many shows only the newest.
-const MaxFlakes = 200
+// minFlakes is how many flakes State.Flakes keeps however old they are;
+// past it, a flake is kept while the analytics still count it (it is within
+// AnalyticsWindow), so a week with more is counted whole.
+const minFlakes = 200
+
+// MaxFlakes bounds State.Flakes, for the size of the state (see MaxHistory).
+// A flake takes a batch that landed after a retry, so this many in a week
+// is far more than a queue that lands anything produces.
+const MaxFlakes = 2 * minFlakes
 
 // MaxLanded bounds State.Landed, oldest dropped first. Like MaxFlakes it is a
 // chosen bound on the state file's size. It has to cover the landings

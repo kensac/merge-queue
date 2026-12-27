@@ -147,21 +147,34 @@ func TestCommandModeReadsAnIssuesEvent(t *testing.T) {
 
 // GitHub Enterprise Server has GraphQL outside its REST root, and Actions
 // says where in GITHUB_GRAPHQL_URL. This server knows only what the read of
-// the pull requests needs, so the reconcile fails after it.
+// the pull requests needs, so the reconcile fails after it: the snapshot's
+// first failed read stops the others, so the rest fail only once that one has
+// been asked for.
 func TestGraphQLIsAskedWhereActionsSaysItIs(t *testing.T) {
 	dir := writeRepository(t, nil, "[checks]\nworkflows = [\"ci.yml\"]\n")
 	var mu sync.Mutex
 	var posted []string
+	asked := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost:
 			mu.Lock()
 			posted = append(posted, r.URL.Path)
+			if len(posted) == 1 {
+				close(asked)
+			}
 			mu.Unlock()
 			_, _ = fmt.Fprint(w, `{"data": {}}`)
 		case r.URL.Path == "/api/v3/repos/o/r/branches/main":
 			_, _ = fmt.Fprint(w, `{"protection": {"required_status_checks": {"contexts": ["check"]}}}`)
+		case strings.Contains(r.URL.Path, "/contents/"), strings.Contains(r.URL.Path, "/protection/"), strings.Contains(r.URL.Path, "/rules/"):
+			// The state and the required checks, read before the pull requests.
+			w.WriteHeader(http.StatusNotFound)
 		default:
+			select {
+			case <-asked:
+			case <-r.Context().Done():
+			}
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))

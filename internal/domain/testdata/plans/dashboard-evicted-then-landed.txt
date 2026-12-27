@@ -20,7 +20,7 @@ Nothing waits for a batch.
 
 | Pull request | Batch | In the queue | Landed |
 |---|--:|--:|--:|
-| [#5](https://github.com/o/r/pull/5) Change 5<br><sub>@alice</sub> | 2 | 20m | 20m ago |
+| [#5](https://github.com/o/r/pull/5) Change 5<br><sub>alice</sub> | 2 | 20m | 20m ago |
 
 </details>
 
