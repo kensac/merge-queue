@@ -21,6 +21,9 @@ type EntryView struct {
 	CILink string
 	// OwnChecksPending: the entry waits for its own checks to pass.
 	OwnChecksPending bool
+	// QueueLabels are the queue labels the pull request carries: removing
+	// them is what takes it out. Empty reads as the queue label alone.
+	QueueLabels []LabelName
 	// Freezes freeze the queue.
 	Freezes []Freeze
 	// Base is the base branch and Style the landing style, for saying what
@@ -61,8 +64,18 @@ func QueuedComment(view EntryView, repository string, queueLabel LabelName) stri
 	if len(view.Freezes) > 0 {
 		lines = append(lines, "", FreezeNote(view.Freezes))
 	}
+	// The labels it carries, not always the queue label: a hotfix told to
+	// remove a label it does not have would stay queued.
+	carried := "`" + string(queueLabel) + "`"
+	if len(view.QueueLabels) > 0 {
+		quoted := make([]string, len(view.QueueLabels))
+		for i, label := range view.QueueLabels {
+			quoted[i] = "`" + string(label) + "`"
+		}
+		carried = strings.Join(quoted, " and ")
+	}
 	lines = append(lines, "", fmt.Sprintf(
-		"Pushing to this branch removes it from the queue. `/queue dequeue` or removing `%s` takes it out.", queueLabel))
+		"Pushing to this branch removes it from the queue. `/queue dequeue` or removing %s takes it out.", carried))
 	return strings.Join(lines, "\n")
 }
 

@@ -908,6 +908,9 @@ func viewOf(settings Settings, state *State, snapshot *Snapshot, order []PullReq
 ) EntryView {
 	view := EntryView{Position: slices.Index(order, number) + 1, Total: len(order), Freezes: snapshot.Freezes,
 		Base: settings.Base, Style: settings.landingStyle()}
+	if pullRequest := snapshot.PullRequests[number]; pullRequest != nil {
+		view.QueueLabels = pullRequest.LabelsAmong(settings.QueueLabels()...)
+	}
 	if batch := state.BatchHolding(number); batch != nil {
 		progress := "starting checks"
 		if verdict, judged := snapshot.BatchVerdicts[batch.ID]; judged {

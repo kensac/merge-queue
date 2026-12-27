@@ -91,3 +91,34 @@ func TestAnEvictionOnAnotherBaseNeverNamesMain(t *testing.T) {
 		}
 	}
 }
+
+// A queued comment names the queue labels its pull request carries as the
+// ones to remove: a hotfix carries no `ready-to-merge` to take off.
+func TestTheQueuedCommentNamesTheLabelsThePullRequestCarries(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		labels []domain.LabelName
+		says   string
+	}{
+		"the queue label": {[]domain.LabelName{"ready-to-merge"}, "or removing `ready-to-merge` takes it out."},
+		"the hotfix label alone": {
+			[]domain.LabelName{"ready-to-merge:hotfix"}, "or removing `ready-to-merge:hotfix` takes it out.",
+		},
+		"both": {
+			[]domain.LabelName{"Ready-To-Merge:Hotfix", "ready-to-merge"},
+			"or removing `ready-to-merge` and `ready-to-merge:hotfix` takes it out.",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.pullRequest(1, func(pullRequest *domain.PullRequest) { pullRequest.Labels = tc.labels })
+			f.queued(1)
+			f.batch(&pending, 1)
+			if body := statusComment(t, f, 1); !strings.HasSuffix(body, tc.says) {
+				t.Errorf("the queued comment does not end %q:\n%s", tc.says, body)
+			}
+		})
+	}
+}
