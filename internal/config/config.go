@@ -289,6 +289,12 @@ func (c *Config) check() error {
 		return errorf("the state branch must not look like a batch branch")
 	case c.StateBranch == "" || c.StatePath == "":
 		return errorf("[queue] state_branch and state_path must not be empty")
+	case c.StateBranch == c.Base:
+		// The state is committed to its branch on every change, and each
+		// commit on the base moves it under the batches in flight.
+		return errorf("[queue] state_branch must not be the base: the state lives outside the base's history")
+	case strings.HasPrefix(string(c.Base), c.BatchBranchPrefix):
+		return errorf("[queue] base must not look like a batch branch")
 	case len(c.CheckWorkflows) == 0:
 		return errorf("[checks] workflows must name the workflows that produce required checks")
 	}
