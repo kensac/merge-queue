@@ -89,7 +89,7 @@ func (w *world) dryRun() []string {
 func TestADryRunOfACommandWritesNothing(t *testing.T) {
 	t.Parallel()
 	w := dashboardWorld(t)
-	w.config.Settings.PriorityLevels = map[string]int{"high": 10}
+	w.config.PriorityLevels = map[string]int{"high": 10}
 	w.openPullRequest(1, file("a.txt"), label)
 	w.openPullRequest(2, file("b.txt"))
 	w.gh.AddIssue(50, "Release", "merge-queue:freeze")

@@ -923,6 +923,13 @@ var scenarios = map[string]func(f *fixture){
 		f.snapshot.BaseHead = "b3"
 		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true, 2: true, 3: true}
 	},
+	"an unrecorded landing the base has moved past is completed and the batch built on it abandoned": func(f *fixture) {
+		f.queued(1, 2)
+		f.batch(&passed, 1)
+		f.batch(&passed, 2)
+		f.snapshot.BaseHead = "elsewhere"
+		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
+	},
 	"a landing with no workflows to dispatch dispatches none": func(f *fixture) {
 		f.settings.LandingStartsWorkflows = true
 		f.queued(1)
