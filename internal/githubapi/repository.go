@@ -237,7 +237,7 @@ func (r *Repository) Contains(ctx context.Context, ancestor, descendant domain.C
 		Status string `json:"status"`
 	}
 	err := r.Client.Get(ctx, r.path(fmt.Sprintf("/compare/%s...%s", ancestor, descendant)), &payload)
-	if StatusOf(err) == 404 { // a commit GitHub no longer has
+	if StatusOf(err) == http.StatusNotFound { // a commit GitHub no longer has
 		return false, nil
 	}
 	if err != nil {
@@ -676,7 +676,7 @@ func (r *Repository) Permission(ctx context.Context, user string) (string, error
 		RoleName   string `json:"role_name"`
 	}
 	err := r.Client.Get(ctx, r.path("/collaborators/"+url.PathEscape(user)+"/permission"), &payload)
-	if StatusOf(err) == 404 {
+	if StatusOf(err) == http.StatusNotFound {
 		return "none", nil
 	}
 	if err != nil {
@@ -846,7 +846,7 @@ func (r *Repository) FastForward(ctx context.Context, branch domain.BranchName, 
 // DeleteBranch implements the port; a branch already gone is fine.
 func (r *Repository) DeleteBranch(ctx context.Context, branch domain.BranchName) error {
 	err := r.Client.Delete(ctx, r.path("/git/refs/heads/"+Quote(string(branch))))
-	if status := StatusOf(err); status == 404 || status == 422 {
+	if status := StatusOf(err); status == http.StatusNotFound || status == http.StatusUnprocessableEntity {
 		return nil
 	}
 	return err
@@ -953,7 +953,7 @@ func (r *Repository) SetCommitStatus(ctx context.Context, commit domain.CommitSH
 	description string,
 ) error {
 	return r.Client.PostIdempotent(ctx, r.path("/statuses/"+string(commit)), map[string]string{
-		"state": string(state), "context": "merge-queue", "description": description,
+		"state": string(state), "context": domain.CommitStatusContext, "description": description,
 	}, nil)
 }
 
@@ -1016,7 +1016,7 @@ func (r *Repository) WorkflowRunGoing(ctx context.Context, workflowRun domain.Wo
 	}
 	err := r.Client.Get(ctx, r.path(fmt.Sprintf("/actions/runs/%d", workflowRun)), &run)
 	switch {
-	case StatusOf(err) == 404:
+	case StatusOf(err) == http.StatusNotFound:
 		return false, nil
 	case err != nil:
 		return false, fmt.Errorf("reading workflow run %d: %w", workflowRun, err)
@@ -1061,7 +1061,7 @@ func (r *Repository) CancelOwnChecks(ctx context.Context, entry domain.PullReque
 	}
 	for _, id := range going {
 		err := r.Client.PostIdempotent(ctx, r.path(fmt.Sprintf("/actions/runs/%d/cancel", id)), map[string]any{}, nil)
-		if StatusOf(err) == 409 {
+		if StatusOf(err) == http.StatusConflict {
 			continue
 		}
 		if err != nil {

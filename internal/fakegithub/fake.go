@@ -28,6 +28,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kensac/merge-queue/v2/internal/domain"
 	"github.com/kensac/merge-queue/v2/internal/testutil"
 )
 
@@ -414,7 +415,7 @@ func (f *Fake) StatusOf(sha string) *Status {
 	defer f.mu.Unlock()
 	var found *Status
 	for _, status := range f.Statuses[sha] {
-		if status.Context == "merge-queue" {
+		if status.Context == domain.CommitStatusContext {
 			found = status
 		}
 	}

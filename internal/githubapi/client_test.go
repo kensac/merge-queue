@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
 	"github.com/kensac/merge-queue/v2/internal/githubapi"
@@ -137,6 +139,20 @@ func TestAClientErrorIsNotRetriedAndKeepsItsStatus(t *testing.T) {
 	err := c.Patch(context.Background(), "/x", map[string]string{"sha": "a"}, nil)
 	if githubapi.StatusOf(err) != 422 || calls != 1 {
 		t.Fatalf("err = %v, calls = %d", err, calls)
+	}
+}
+
+// An error quotes the start of GitHub's answer, and never half a character
+// of it.
+func TestAnErrorQuotesTheStartOfALongAnswerInWholeCharacters(t *testing.T) {
+	t.Parallel()
+	long := "a" + strings.Repeat("é", 1000)
+	message := (&githubapi.Error{Status: 422, Method: "GET", Path: "/x", Body: long}).Error()
+	if !utf8.ValidString(message) || len(message) >= len(long) || !strings.HasPrefix(message, "GET /x -> 422: aé") {
+		t.Fatalf("message = %q", message)
+	}
+	if short := (&githubapi.Error{Status: 404, Method: "GET", Path: "/x", Body: "gone"}).Error(); short != "GET /x -> 404: gone" {
+		t.Fatalf("message = %q", short)
 	}
 }
 

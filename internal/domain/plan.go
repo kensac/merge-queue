@@ -49,6 +49,10 @@ type Action interface {
 	Describe() string
 }
 
+// CommitStatusContext is the context of the commit status the queue sets on
+// a pull request's head.
+const CommitStatusContext = "merge-queue"
+
 // CommitStatusState is the state of the merge-queue commit status.
 type CommitStatusState string
 

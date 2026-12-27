@@ -18,12 +18,24 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // DefaultAPI is GitHub's REST API root.
 const DefaultAPI = "https://api.github.com"
 
 const (
+	// apiVersion is the REST API version the payloads here were written
+	// against, sent with every request so that GitHub answers in it.
+	apiVersion = "2022-11-28"
+	// restPage is the REST API's largest page.
+	restPage = 100
+	// defaultAttempts is how many times a request is made before its
+	// failure is returned; the Client's comment says why no more.
+	defaultAttempts = 3
+	// errorBodyLimit is how many bytes of GitHub's answer an error quotes,
+	// which keeps a log line readable.
+	errorBodyLimit = 500
 	// requestTimeout is how long one attempt may take, answer read. GitHub
 	// ends a request itself after 10 seconds; the rest is for a slow
 	// connection and a large page.
@@ -53,11 +65,18 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	body := e.Body
-	if len(body) > 500 {
-		body = body[:500]
+	return fmt.Sprintf("%s %s -> %d: %s", e.Method, e.Path, e.Status, cut(e.Body, errorBodyLimit))
+}
+
+// cut is text's first limit bytes at most, ending on a whole character.
+func cut(text string, limit int) string {
+	if len(text) <= limit {
+		return text
 	}
-	return fmt.Sprintf("%s %s -> %d: %s", e.Method, e.Path, e.Status, body)
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
 }
 
 // StatusOf is the HTTP status of a GitHub error, or 0.
@@ -179,7 +198,7 @@ func New(token, repository, api string) *Client {
 		Repository: repository,
 		API:        strings.TrimRight(api, "/"),
 		HTTP:       &http.Client{Timeout: requestTimeout},
-		Attempts:   3,
+		Attempts:   defaultAttempts,
 		Sleep:      sleep,
 	}
 }
@@ -293,7 +312,7 @@ func (c *Client) send(ctx context.Context, method, target string, payload []byte
 	}
 	request.Header.Set("Authorization", "Bearer "+c.Token)
 	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	request.Header.Set("X-GitHub-Api-Version", apiVersion)
 	request.Header.Set("User-Agent", "merge-queue")
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
@@ -390,7 +409,7 @@ func Paginate[T any](ctx context.Context, c *Client, path, key string, each func
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	next := path + separator + "per_page=100"
+	next := fmt.Sprintf("%s%sper_page=%d", path, separator, restPage)
 	for next != "" {
 		var raw json.RawMessage
 		headers, err := c.Request(ctx, http.MethodGet, next, nil, &raw)
