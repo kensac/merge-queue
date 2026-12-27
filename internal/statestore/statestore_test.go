@@ -227,7 +227,7 @@ func TestTheBranchStoreReportsAStateBranchGitHubRefuses(t *testing.T) {
 	t.Parallel()
 	_, _, store := branchStore(t, "merge-queue..state")
 	_, err := store().Save(context.Background(), domain.NewState(), "", "first")
-	if err == nil || errors.Is(err, statestore.ErrConflict) || githubapi.StatusOf(err) != 422 {
+	if err == nil || errors.Is(err, statestore.ErrConflict) || githubapi.StatusOf(err) != http.StatusUnprocessableEntity {
 		t.Fatalf("err = %v", err)
 	}
 }

@@ -25,10 +25,15 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/githubapi"
 )
 
+// regularFileMode is git's mode for a file that is not executable, as a tree
+// entry names it.
+const regularFileMode = "100644"
+
 // ErrConflict is a write based on a state another run has since replaced.
 var ErrConflict = errors.New("the state changed under this reconcile")
 
-// Memory is a store in memory, for tests and dry runs.
+// Memory is a store in memory, for tests. (A dry run reads the state branch
+// and does not save.)
 type Memory struct {
 	Data    []byte
 	Version int
@@ -172,7 +177,7 @@ func (b *Branch) create(ctx context.Context, content []byte, message string) (st
 		// appeared since this reconcile read none.
 		return b.put(ctx, content, "", message)
 	}
-	if githubapi.StatusOf(err) != 404 {
+	if githubapi.StatusOf(err) != http.StatusNotFound {
 		return "", fmt.Errorf("reading the state branch %s: %w", b.Branch, err)
 	}
 	if err := b.createBranch(ctx, content, message); err != nil {
@@ -198,7 +203,7 @@ func (b *Branch) put(ctx context.Context, content []byte, version, message strin
 		Content contents `json:"content"`
 	}
 	err := b.API.Put(ctx, b.contentsPath(), request, &payload)
-	if status := githubapi.StatusOf(err); status == 409 || status == 422 {
+	if status := githubapi.StatusOf(err); status == http.StatusConflict || status == http.StatusUnprocessableEntity {
 		return b.refused(ctx, content, version, err)
 	}
 	if err != nil {
@@ -236,7 +241,7 @@ func (b *Branch) createBranch(ctx context.Context, content []byte, message strin
 		SHA string `json:"sha"`
 	}
 	err := b.API.PostIdempotent(ctx, b.API.Repo("/git/trees"), map[string]any{
-		"tree": []map[string]string{{"path": b.Path, "mode": "100644", "type": "blob", "content": string(content)}},
+		"tree": []map[string]string{{"path": b.Path, "mode": regularFileMode, "type": "blob", "content": string(content)}},
 	}, &tree)
 	if err != nil {
 		return err
@@ -257,7 +262,7 @@ func (b *Branch) createBranch(ctx context.Context, content []byte, message strin
 	// take alike. Only a state file on the branch now says another
 	// reconcile made it first. A failed look is dropped: GitHub's refusal is
 	// what went wrong, and the error worth reporting.
-	if githubapi.StatusOf(err) == 422 {
+	if githubapi.StatusOf(err) == http.StatusUnprocessableEntity {
 		if _, version, loadErr := b.Load(ctx); loadErr == nil && version != "" {
 			return fmt.Errorf("%w: another reconcile created the state branch", ErrConflict)
 		}
