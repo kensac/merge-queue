@@ -19,7 +19,7 @@ on:
   # pull_request_target for the merge queue") allows it, and the other events
   # here, for this workflow file only.
   pull_request_target:
-    types: [labeled, unlabeled, synchronize, closed, converted_to_draft, ready_for_review, edited]
+    types: [labeled, unlabeled, synchronize, closed, reopened, converted_to_draft, ready_for_review, edited]
   issue_comment:
     types: [created]
   # A batch's checks finishing is what lets it land; a pull request's own CI
