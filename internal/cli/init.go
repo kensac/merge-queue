@@ -84,7 +84,6 @@ func onboarding(ctx context.Context, args []string, env Env) (code int, handled 
 
 type initOptions struct {
 	dryRun, force bool
-	config        string
 	base          string
 	// checkWorkflows is --check-workflows: workflow files, comma-separated.
 	checkWorkflows string
@@ -117,7 +116,6 @@ func initialise(ctx context.Context, args []string, env Env) int {
 	var o initOptions
 	flags.BoolVar(&o.dryRun, "dry-run", false, "print the files instead of writing them")
 	flags.BoolVar(&o.force, "force", false, "write a file again even if it exists")
-	flags.StringVar(&o.config, "config", config.DefaultPath, "the configuration, relative to the checkout")
 	flags.StringVar(&o.base, "base", "", "the branch the queue lands on (default: the repository's default branch)")
 	flags.StringVar(&o.checkWorkflows, "check-workflows", "",
 		"the workflow files that produce the required checks, as ci.yml,lint.yml "+
@@ -231,20 +229,19 @@ func writeSetup(ctx context.Context, o initOptions, env Env) error {
 	if err != nil {
 		return err
 	}
-	configuration := setupFile{name: filepath.ToSlash(o.config)}
-	configPath := o.config
-	if !filepath.IsAbs(configPath) {
-		configPath = filepath.Join(env.Dir, configPath)
-	}
+	// Always where the action looks by default: the workflow init writes
+	// passes the action no `config:`.
+	configuration := setupFile{name: config.DefaultPath}
+	configPath := filepath.Join(env.Dir, filepath.FromSlash(config.DefaultPath))
 	var c config.Config
 	if exists(configPath) && !o.force {
 		if o.base != "" || o.checkWorkflows != "" {
 			return fmt.Errorf("--base and --check-workflows are for a new configuration, and %s exists: "+
-				"edit it, or write it again with --force", o.config)
+				"edit it, or write it again with --force", configuration.name)
 		}
 		if c, err = config.Load(configPath); err != nil {
 			return fmt.Errorf("%s exists and the queue cannot run with it: %w (fix it, or write it again with --force)",
-				o.config, err)
+				configuration.name, err)
 		}
 	} else {
 		if configuration.text, err = newConfiguration(o, env.Dir, facts.DefaultBranch); err != nil {
@@ -294,10 +291,18 @@ func writeSetup(ctx context.Context, o initOptions, env Env) error {
 	if warning != "" {
 		fmt.Fprintf(env.Stdout, "Warning: %s.\n", warning)
 	}
-	if !o.dryRun {
-		for _, problem := range setupcheck.Problems(env.Dir, &c, workflowPath) {
-			fmt.Fprintf(env.Stdout, "Warning: %s.\n", problem)
-		}
+	kept := configuration.text == "" && workflow.text == ""
+	if o.dryRun && !kept {
+		fmt.Fprintln(env.Stdout, "Nothing was written. Run `merge-queue init` to write what is shown.")
+		return nil
+	}
+	// What is in the checkout now is what will run: say so if it disagrees.
+	for _, problem := range setupcheck.Problems(env.Dir, &c, workflowPath) {
+		fmt.Fprintf(env.Stdout, "Warning: %s.\n", problem)
+	}
+	if kept {
+		fmt.Fprintln(env.Stdout, "Nothing to write. `merge-queue doctor` checks the setup that is here.")
+		return nil
 	}
 	fmt.Fprint(env.Stdout, nextSteps(&c, client.Repository, facts, server(env)))
 	return nil

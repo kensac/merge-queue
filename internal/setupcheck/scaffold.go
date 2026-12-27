@@ -55,9 +55,9 @@ type Pin struct {
 // usesAction matches a step running the queue's action.
 var usesAction = regexp.MustCompile(`(?m)^\s*(?:-\s*)?uses\s*:\s*["']?` + regexp.QuoteMeta(Action) + `@`)
 
-// pullRequestTrigger matches a workflow that runs on pull requests, as one
-// that produces a pull request's required checks does.
-var pullRequestTrigger = trigger("pull_request")
+// pullRequestEvent is the event a workflow that produces a pull request's
+// required checks runs on.
+const pullRequestEvent = "pull_request"
 
 // workflowFiles lists the workflow files of a checkout, sorted.
 func workflowFiles(root string) ([]string, error) {
@@ -83,7 +83,7 @@ func workflowFiles(root string) ([]string, error) {
 // workflows.
 func PullRequestWorkflows(root string) ([]string, error) {
 	return workflowsWhere(root, func(text string) bool {
-		return pullRequestTrigger.MatchString(text) && !usesAction.MatchString(text)
+		return slices.Contains(Triggers(text), pullRequestEvent) && !usesAction.MatchString(text)
 	})
 }
 
@@ -114,15 +114,102 @@ func workflowsWhere(root string, matches func(text string) bool) ([]string, erro
 	return found, nil
 }
 
-// Triggers lists, of the events given, the ones a workflow's text triggers on.
-func Triggers(text string, events []string) []string {
-	var found []string
-	for _, event := range events {
-		if trigger(regexp.QuoteMeta(event)).MatchString(text) {
-			found = append(found, event)
+var (
+	eventName = regexp.MustCompile(`[a-z_]+`)
+	// eventEntry is an event under a block `on:`, as a key or a list item.
+	eventEntry = regexp.MustCompile(`^(?:-\s*)?["']?([a-z_]+)["']?\s*(?::.*|#.*)?$`)
+)
+
+// Triggers lists the events a workflow's text triggers on: what its `on:`
+// names, in its inline value (`on: push`, `on: [push, schedule]`) or as the
+// entries of its block at the block's own indent. A key of the same name
+// anywhere else, such as `issues: write` under permissions, is not one.
+func Triggers(text string) []string {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		match := onKey.FindStringSubmatch(line)
+		if match == nil {
+			continue
 		}
+		if inline := strings.TrimSpace(match[1]); inline != "" && !strings.HasPrefix(inline, "#") {
+			return eventName.FindAllString(yamlComment.ReplaceAllString(inline, ""), -1)
+		}
+		var events []string
+		indent := 0
+		for _, entry := range lines[i+1:] {
+			trimmed := strings.TrimSpace(entry)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			depth := len(entry) - len(strings.TrimLeft(entry, " "))
+			if depth == 0 {
+				break
+			}
+			if indent == 0 {
+				indent = depth
+			}
+			if entry := eventEntry.FindStringSubmatch(trimmed); depth == indent && entry != nil {
+				events = append(events, entry[1])
+			}
+		}
+		return events
 	}
-	return found
+	return nil
+}
+
+// completions matches the workflows a workflow_run trigger names, written
+// as a flow sequence on one line, as the example writes them.
+var completions = regexp.MustCompile(`(?m)^\s+workflows\s*:\s*\[(.*)\]\s*(?:#.*)?$`)
+
+// CompletionsOf lists the workflows whose completion a workflow's text
+// triggers on, by name. listed is false when it names none in a form this
+// reads (a flow sequence on one line), so nothing can be said of them.
+func CompletionsOf(text string) (names []string, listed bool) {
+	match := completions.FindStringSubmatch(text)
+	if match == nil {
+		return nil, false
+	}
+	// A name may hold a comma inside its quotes; a quote doubled inside
+	// single quotes closes and opens them again.
+	var name strings.Builder
+	var quote rune
+	quoted := false
+	flush := func() {
+		if trimmed := strings.TrimSpace(name.String()); trimmed != "" {
+			names = append(names, unquoteYAML(trimmed))
+		}
+		name.Reset()
+		quote, quoted = 0, false
+	}
+	for _, r := range match[1] {
+		switch {
+		case !quoted && r == ',':
+			flush()
+			continue
+		case strings.TrimSpace(name.String()) == "" && (r == '\'' || r == '"'):
+			quote, quoted = r, true
+		case quote != 0 && r == quote:
+			quoted = !quoted
+		}
+		name.WriteRune(r)
+	}
+	flush()
+	return names, true
+}
+
+// unquoteYAML reads a YAML scalar on one line: single-quoted, double-quoted
+// or plain.
+func unquoteYAML(scalar string) string {
+	switch {
+	case len(scalar) >= 2 && scalar[0] == '\'' && scalar[len(scalar)-1] == '\'':
+		return strings.ReplaceAll(scalar[1:len(scalar)-1], "''", "'")
+	case len(scalar) >= 2 && scalar[0] == '"' && scalar[len(scalar)-1] == '"':
+		if unquoted, err := strconv.Unquote(scalar); err == nil {
+			return unquoted
+		}
+		return scalar[1 : len(scalar)-1]
+	}
+	return scalar
 }
 
 var (
@@ -143,19 +230,14 @@ func WorkflowName(root, file string) (string, error) {
 		return Workflows + "/" + file, nil
 	}
 	name := string(match[1])
-	switch {
-	case len(name) >= 2 && name[0] == '\'' && name[len(name)-1] == '\'':
-		return strings.ReplaceAll(name[1:len(name)-1], "''", "'"), nil
-	case len(name) >= 2 && name[0] == '"' && name[len(name)-1] == '"':
-		if unquoted, err := strconv.Unquote(name); err == nil {
-			return unquoted, nil
-		}
-		return name[1 : len(name)-1], nil
+	if unquoted := unquoteYAML(name); unquoted != name {
+		return unquoted, nil
 	}
+	// What follows the name is a comment, unless it was inside its quotes.
 	if name = yamlComment.ReplaceAllString(name, ""); name == "" || strings.HasPrefix(name, "#") {
 		return Workflows + "/" + file, nil
 	}
-	return name, nil
+	return unquoteYAML(name), nil
 }
 
 // Configuration is the example configuration for a repository whose base

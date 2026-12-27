@@ -162,8 +162,37 @@ func examineCheckout(c *config.Config, env Env) ([]finding, []string) {
 			findings = append(findings, finding{level: fine,
 				what: fmt.Sprintf("%s/%s agrees with the configuration", setupcheck.Workflows, workflow)})
 		}
+		findings = append(findings, examineCompletions(c, workflow, env)...)
 	}
 	return findings, workflows
+}
+
+// examineCompletions checks that the queue's workflow runs when each check
+// workflow completes, which is what lands a batch without waiting.
+func examineCompletions(c *config.Config, workflow string, env Env) []finding {
+	text, err := os.ReadFile(filepath.Join(env.Dir, setupcheck.Workflows, workflow))
+	if err != nil {
+		return nil
+	}
+	triggering, listed := setupcheck.CompletionsOf(string(text))
+	if !listed {
+		return nil
+	}
+	var findings []finding
+	for _, file := range c.CheckWorkflows {
+		name, err := setupcheck.WorkflowName(env.Dir, file)
+		if err != nil || slices.Contains(triggering, name) {
+			continue
+		}
+		findings = append(findings, finding{warning,
+			fmt.Sprintf("%s/%s does not run when %s (%s, in [checks] workflows) completes",
+				setupcheck.Workflows, workflow, name, file),
+			"a batch lands when its checks finish, and a queued pull request is ready when its own do; without " +
+				"this trigger each waits for the next scheduled run",
+			fmt.Sprintf("name %q under `workflow_run: workflows:` in %s/%s, and where its reconcile job's `if:` "+
+				"compares github.event.workflow_run.name", name, setupcheck.Workflows, workflow)})
+	}
+	return findings
 }
 
 // examineGitHub checks what only GitHub knows.
@@ -279,10 +308,6 @@ func examineActions(ctx context.Context, client *githubapi.Client, pages string)
 	return finding{level: fine, what: "Actions is on and may run " + setupcheck.Action}
 }
 
-// policyEvents are the events an Actions policy can allow a workflow, of
-// which the queue's workflow uses some: an allowlist must name each.
-var policyEvents = []string{"pull_request_target", "issue_comment", "issues", "workflow_run", "schedule", "workflow_dispatch"}
-
 // restrictsEvents is the type of the policy rule that allows events.
 const restrictsEvents = "restrict_action_events"
 
@@ -318,7 +343,7 @@ func (p policy) appliesTo(workflowPath string) bool {
 // examinePolicy checks, on a public repository, that an Actions policy lets
 // the queue's workflow run on pull_request_target and its other events.
 func examinePolicy(ctx context.Context, client *githubapi.Client, workflow, text, pages string) []finding {
-	uses := setupcheck.Triggers(text, policyEvents)
+	uses := setupcheck.Triggers(text)
 	const target = "pull_request_target"
 	if !slices.Contains(uses, target) {
 		return nil

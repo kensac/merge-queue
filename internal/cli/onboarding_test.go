@@ -66,9 +66,9 @@ func TestHelpPrintsTheActionsAndExamples(t *testing.T) {
 			t.Errorf("%s: code = %d, out = %q", arg, code, out)
 		}
 	}
-	for _, action := range []string{"init", "doctor"} {
+	for action, flag := range map[string]string{"init": "-check-workflows", "doctor": "-config"} {
 		code, out, _ := run(t, t.TempDir(), nil, action, "--help")
-		if code != 0 || !strings.Contains(out, "usage: merge-queue "+action) || !strings.Contains(out, "-config") {
+		if code != 0 || !strings.Contains(out, "usage: merge-queue "+action) || !strings.Contains(out, flag) {
 			t.Errorf("%s --help: code = %d, out = %q", action, code, out)
 		}
 		if code, _, stderr := run(t, t.TempDir(), nil, action, "extra"); code != 2 || !strings.Contains(stderr, "unexpected arguments") {
@@ -87,7 +87,8 @@ func TestInitWritesASetupThatPassesTheCheck(t *testing.T) {
 	dir := remote.Clone
 
 	code, out, stderr := run(t, dir, env, "init", "--dry-run")
-	if code != 0 || !strings.Contains(out, "Would write "+configFile) || !strings.Contains(out, "Would write "+workflowFile) {
+	if code != 0 || !strings.Contains(out, "Would write "+configFile) || !strings.Contains(out, "Would write "+workflowFile) ||
+		!strings.HasSuffix(out, "Nothing was written. Run `merge-queue init` to write what is shown.\n") {
 		t.Fatalf("code = %d, out = %q, stderr = %q", code, out, stderr)
 	}
 	for _, name := range []string{configFile, workflowFile} {
@@ -367,6 +368,16 @@ func TestDoctorChecksTheCheckoutsWiring(t *testing.T) {
 	code, out, _ := run(t, dir, env, "doctor")
 	if code != 1 || !strings.Contains(out, "problem  "+workflowFile+" does not filter events by 'ready-to-merge:hotfix'") ||
 		!strings.Contains(out, "warning  the workflow passes the action no pull-request-token") {
+		t.Fatalf("code = %d, out = %q", code, out)
+	}
+	// A check workflow renamed after the setup was written no longer starts a reconcile.
+	renamed := strings.Replace(workflow, "workflows: [CI]", "workflows: [Build]", 1)
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(workflowFile)), []byte(renamed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = run(t, dir, env, "doctor")
+	if code != 0 || !strings.Contains(out, "warning  "+workflowFile+" does not run when CI (ci.yml, in [checks] workflows) completes") ||
+		!strings.Contains(out, "fix: name \"CI\" under `workflow_run: workflows:`") {
 		t.Fatalf("code = %d, out = %q", code, out)
 	}
 	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(workflowFile))); err != nil {

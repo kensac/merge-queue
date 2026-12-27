@@ -130,10 +130,11 @@ func TestTheNameOfAWorkflowIsItsNameKeyOrItsPath(t *testing.T) {
 		"double.yml":  "name: \"CI: \\\"all\\\"\"\n",
 		"none.yml":    "on: push\njobs:\n  a:\n    name: not this\n",
 		"comment.yml": "name: # nothing\non: push\n",
+		"both.yml":    "name: 'CI' # quoted\n",
 	})
 	for file, want := range map[string]string{
 		"plain.yml": "Build and test", "single.yml": "it's CI", "double.yml": `CI: "all"`,
-		"none.yml": ".github/workflows/none.yml", "comment.yml": ".github/workflows/comment.yml",
+		"none.yml": ".github/workflows/none.yml", "comment.yml": ".github/workflows/comment.yml", "both.yml": "CI",
 	} {
 		if got, err := setupcheck.WorkflowName(dir, file); err != nil || got != want {
 			t.Errorf("%s: name = %q, %v; want %q", file, got, err, want)
@@ -167,9 +168,25 @@ func TestTheWorkflowsOfACheckoutAreToldApart(t *testing.T) {
 	if found, err := setupcheck.PullRequestWorkflows(t.TempDir()); err != nil || found != nil {
 		t.Errorf("a checkout without workflows has %q, %v", found, err)
 	}
-	events := []string{"pull_request_target", "issues", "push", "schedule"}
-	if got := setupcheck.Triggers(caller(t), events); !slices.Equal(got, []string{"pull_request_target", "issues", "schedule"}) {
-		t.Errorf("the example triggers on %q of %q", got, events)
+}
+
+// An event is a trigger only where `on:` names it.
+func TestTriggersAreReadFromTheOnBlockOnly(t *testing.T) {
+	t.Parallel()
+	example := []string{"pull_request_target", "issue_comment", "issues", "workflow_run", "schedule", "workflow_dispatch"}
+	if got := setupcheck.Triggers(caller(t)); !slices.Equal(got, example) {
+		t.Errorf("the example triggers on %q, want %q", got, example)
+	}
+	for text, want := range map[string][]string{
+		"on: push # only\n":                       {"push"},
+		"'on': [push, pull_request]\r\njobs:\r\n": {"push", "pull_request"},
+		"on:\n  - push\n  - 'schedule'\n":         {"push", "schedule"},
+		"name: x\n":                               nil,
+		"on:\n  push:\n    branches: [main]\n  # issues:\n\n  schedule: # nightly\n    - cron: x\npermissions:\n  issues: write\n": {"push", "schedule"},
+	} {
+		if got := setupcheck.Triggers(text); !slices.Equal(got, want) {
+			t.Errorf("%q triggers on %q, want %q", text, got, want)
+		}
 	}
 }
 
@@ -185,14 +202,39 @@ func TestAKeyIsSetWhereverTheConfigurationHasRoomForIt(t *testing.T) {
 	if c, err := config.ParseTOML(setupcheck.Configuration(`a"b\c`, []string{"ci.yml"})); err != nil || c.Base != `a"b\c` {
 		t.Errorf("base = %q, %v", c.Base, err)
 	}
+	beforeChecks, _, found := strings.Cut(text, "[checks]")
+	if !found {
+		t.Fatal("the configuration has no [checks] table to remove")
+	}
 	for name, start := range map[string]string{
 		"no base key":     withoutBase,
-		"no checks table": text[:strings.Index(text, "[checks]")],
+		"no checks table": beforeChecks,
 		"nothing":         "",
 	} {
 		c, err := config.ParseTOML(setupcheck.ConfigurationFrom(start, "develop", []string{"a.yml"}))
 		if err != nil || c.Base != "develop" || !slices.Equal(c.CheckWorkflows, []string{"a.yml"}) {
 			t.Errorf("%s: base = %q, workflows = %q, %v", name, c.Base, c.CheckWorkflows, err)
 		}
+	}
+}
+
+// What a workflow_run trigger names is read back as init writes it.
+func TestTheWorkflowsATriggerNamesAreReadBack(t *testing.T) {
+	t.Parallel()
+	c := config.Default()
+	names := []string{"CI", "it's on, twice", `say "hi"`, ".github/workflows/lint.yml"}
+	workflow, err := setupcheck.Workflow(&c, names, false, setupcheck.Pin{Ref: "abc", Version: "v1.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, listed := setupcheck.CompletionsOf(workflow); !listed || !slices.Equal(got, names) {
+		t.Errorf("read %q, %v; want %q", got, listed, names)
+	}
+	if got, listed := setupcheck.CompletionsOf("on:\n  workflow_run:\n    workflows: [\"A\", B] # two\n"); !listed || !slices.Equal(got, []string{"A", "B"}) {
+		t.Errorf("read %q, %v", got, listed)
+	}
+	// A block sequence is not read, and nothing is said of it.
+	if got, listed := setupcheck.CompletionsOf("on:\n  workflow_run:\n    workflows:\n      - CI\n"); listed {
+		t.Errorf("read %q from a block sequence", got)
 	}
 }
