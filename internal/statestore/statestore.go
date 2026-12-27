@@ -16,7 +16,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/kensac/merge-queue/v2/internal/domain"
 	"github.com/kensac/merge-queue/v2/internal/githubapi"
@@ -104,8 +107,8 @@ func (b *Branch) Load(ctx context.Context) (*domain.State, string, error) {
 // the branch or the file is not there.
 func (b *Branch) read(ctx context.Context) (contents, error) {
 	var payload contents
-	err := b.API.Get(ctx, b.API.Repo("/contents/"+b.Path+"?ref="+githubapi.Quote(string(b.Branch))), &payload)
-	if githubapi.StatusOf(err) == 404 {
+	err := b.API.Get(ctx, b.contentsPath()+"?ref="+url.QueryEscape(string(b.Branch)), &payload)
+	if githubapi.StatusOf(err) == http.StatusNotFound {
 		return contents{}, nil
 	}
 	return payload, err
@@ -118,6 +121,17 @@ func blobSHA(content []byte) string {
 	object := append(fmt.Appendf(nil, "blob %d\x00", len(content)), content...)
 	id := sha1.Sum(object)
 	return hex.EncodeToString(id[:])
+}
+
+// contentsPath is the state file's path in the contents API. The path is
+// configuration, so each of its segments is escaped: a space, a # or a ?
+// in it would otherwise end or break the request path.
+func (b *Branch) contentsPath() string {
+	segments := strings.Split(b.Path, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	return b.API.Repo("/contents/" + strings.Join(segments, "/"))
 }
 
 func stripNewlines(text string) string {
@@ -183,7 +197,7 @@ func (b *Branch) put(ctx context.Context, content []byte, version, message strin
 	var payload struct {
 		Content contents `json:"content"`
 	}
-	err := b.API.Put(ctx, b.API.Repo("/contents/"+b.Path), request, &payload)
+	err := b.API.Put(ctx, b.contentsPath(), request, &payload)
 	if status := githubapi.StatusOf(err); status == 409 || status == 422 {
 		return b.refused(ctx, content, version, err)
 	}

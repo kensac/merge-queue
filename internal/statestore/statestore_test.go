@@ -116,6 +116,47 @@ func TestTheBranchStoreDoesNotWriteAStateItAlreadyHolds(t *testing.T) {
 	}
 }
 
+// The state branch and path are configuration, and reach GitHub in a URL: a
+// + in a query is a space unless escaped, and a space or a # ends a path.
+func TestTheBranchStoreReadsAndWritesNamesThatNeedEscaping(t *testing.T) {
+	t.Parallel()
+	for _, name := range []struct {
+		branch domain.BranchName
+		path   string
+	}{
+		{"queue+state", "state.json"},
+		{"queue&state=1", "state.json"},
+		{"merge-queue/state", "queue state#b?c.json"},
+	} {
+		_, _, store := branchStore(t, name.branch)
+		named := func() *statestore.Branch {
+			s := store()
+			s.Path = name.path
+			return s
+		}
+		version := saveAndReload(t, named(), "", 2)
+		saveAndReload(t, named(), version, 3)
+	}
+}
+
+// A state path in a directory keeps its slashes, and only they go unescaped.
+func TestTheBranchStoreEscapesEachSegmentOfItsPath(t *testing.T) {
+	t.Parallel()
+	var asked string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.RequestURI
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	store := &statestore.Branch{API: githubapi.New("token", "o/r", server.URL), Branch: "queue+state", Path: "queue state/a#b.json"}
+	if _, version, err := store.Load(context.Background()); err != nil || version != "" {
+		t.Fatalf("version = %q, err = %v", version, err)
+	}
+	if want := "/repos/o/r/contents/queue%20state/a%23b.json?ref=queue%2Bstate"; asked != want {
+		t.Fatalf("asked for %s, want %s", asked, want)
+	}
+}
+
 // A state branch made by hand, or one whose file moved to another path,
 // holds no state file: the first save writes it there.
 func TestTheBranchStoreWritesItsFileOnAStateBranchThatHasNone(t *testing.T) {
