@@ -14,7 +14,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -133,33 +132,12 @@ func ParseTOML(text string) (Config, error) {
 
 // Parse checks a decoded configuration and fills in the defaults.
 func Parse(data map[string]any) (Config, error) {
-	var sections []string
-	for name := range data {
-		if _, ok := known[name]; !ok {
-			sections = append(sections, name)
-		}
-	}
-	if len(sections) > 0 {
-		sort.Strings(sections)
-		return Config{}, errorf("unknown sections: %s", quoteAll(sections))
+	if err := unknownNames(data); err != nil {
+		return Config{}, err
 	}
 	tables := map[string]table{}
-	for name, keys := range known {
-		raw, present := data[name]
-		values, ok := raw.(map[string]any)
-		if present && !ok {
-			return Config{}, errorf("[%s] must be a table", name)
-		}
-		var unknown []string
-		for key := range values {
-			if !slices.Contains(keys, key) {
-				unknown = append(unknown, key)
-			}
-		}
-		if len(unknown) > 0 {
-			sort.Strings(unknown)
-			return Config{}, errorf("unknown keys in [%s]: %s", name, quoteAll(unknown))
-		}
+	for name := range known {
+		values, _ := data[name].(map[string]any)
 		tables[name] = table{name, values}
 	}
 	c := Default()
@@ -345,6 +323,10 @@ func (t table) strs(key string, into *[]string) error {
 		return nil
 	}
 	items, ok := raw.([]any)
+	if single, isString := raw.(string); isString {
+		// One value written bare is the likeliest mistake: show the list.
+		return errorf("[%s] %s must be a list of strings: write %s = [%q]", t.name, key, key, single)
+	}
 	if !ok {
 		return errorf("[%s] %s must be a list of strings, not %v", t.name, key, raw)
 	}
@@ -371,14 +353,6 @@ func (t table) needsReason(key string) error {
 		return errorf("[%s] %s needs %s_reason saying why", t.name, key, key)
 	}
 	return nil
-}
-
-func quoteAll(items []string) string {
-	quoted := make([]string, len(items))
-	for i, item := range items {
-		quoted[i] = fmt.Sprintf("%q", item)
-	}
-	return strings.Join(quoted, ", ")
 }
 
 // parseBatching reads [batching]: how batches wait for more entries, adapt
