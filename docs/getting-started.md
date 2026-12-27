@@ -8,8 +8,7 @@ You need:
 - a repository on GitHub you can administer, with Actions enabled;
 - a CI workflow there that runs on `pull_request` and reports the checks a
   change must pass;
-- [`gh`](https://cli.github.com), signed in, for the commands below. Each
-  has an equivalent on github.com, named beside it.
+- [`gh`](https://cli.github.com), signed in, for the commands below.
 
 If the repository can use GitHub's own merge queue, use that instead: the
 [README](../README.md) says when this queue is the better fit.
@@ -109,7 +108,7 @@ It prints nothing when the two files agree and exits 0. Otherwise it prints
 one line per problem, starting `Error:`, and
 [troubleshooting.md](troubleshooting.md#the-check-the-setup-step-fails)
 says what to do about each. Without Go, skip this: the action runs the same
-check as its first step.
+check before every reconcile.
 
 ## 5. Let the queue's batches start CI (optional, recommended)
 
