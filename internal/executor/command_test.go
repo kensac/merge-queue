@@ -18,6 +18,7 @@ import (
 
 func commentEvent(number int, body string, association string, labels ...string) executor.CommentEvent {
 	var event executor.CommentEvent
+	event.Action = "created"
 	event.Issue.Number = number
 	event.Issue.PullRequest = &struct {
 		URL string `json:"url"`
@@ -165,6 +166,24 @@ func TestADryRunOfALabelCommandWritesNothing(t *testing.T) {
 	}
 	if labels := w.gh.PullRequests[7].Labels; !slices.Equal(labels, []string{"ready-to-merge"}) {
 		t.Fatalf("labels = %v", labels)
+	}
+}
+
+// Only a comment being made is a command: an old /queue comment edited or
+// deleted, in a workflow that runs for those too, is not applied again.
+func TestAnEditedOrDeletedCommandCommentIsNotApplied(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(7, map[string]string{"a.txt": "a\n"})
+	for _, action := range []string{"edited", "deleted"} {
+		event := commentEvent(7, "/queue", "OWNER")
+		event.Action = action
+		if err := w.command(w.executor(false), event, "q.yml"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if writes := w.gh.Writes(); len(writes) != 0 {
+		t.Fatalf("writes = %v", writes)
 	}
 }
 

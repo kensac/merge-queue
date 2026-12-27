@@ -10,9 +10,18 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
+// The actions of GitHub's webhook events the queue acts on, as the event
+// payload's "action" spells them. A comment is a command when it is made, a
+// dashboard's boxes are ticked by an edit.
+const (
+	actionCreated = "created"
+	actionEdited  = "edited"
+)
+
 // CommentEvent is the part of an issue_comment event a command needs.
 type CommentEvent struct {
-	Issue struct {
+	Action string `json:"action"`
+	Issue  struct {
 		Number      int `json:"number"`
 		PullRequest *struct {
 			URL string `json:"url"`
@@ -41,9 +50,16 @@ type CommentEvent struct {
 // sees it. A label the workflow token changes starts no workflow, so a change
 // dispatches workflow, the calling one, to reconcile now rather than at the
 // next scheduled one. Only authors with one of associations may command.
+//
+// Only a comment being made is a command. A workflow that does not filter
+// issue_comment by type also runs for edits and deletions, and those would
+// apply an old command again: deleting a /queue comment would requeue.
 func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, associations []string,
 	workflow string,
 ) error {
+	if event.Action != actionCreated {
+		return nil
+	}
 	number := domain.PullRequestNumber(event.Issue.Number)
 	invocation, isCommand, err := commands.Parse(event.Comment.Body)
 	if event.Issue.PullRequest == nil && (err != nil || !invocation.Command.OnIssues()) {

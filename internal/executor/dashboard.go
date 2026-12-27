@@ -37,7 +37,7 @@ var writePermissions = []string{"admin", "maintain", "write"}
 // unticked.
 func (e *Executor) ApplyDashboardEdit(ctx context.Context, event IssueEvent, workflow string) error {
 	settings := e.settings()
-	if event.Action != "edited" || !slices.ContainsFunc(event.Issue.Labels, func(label struct {
+	if event.Action != actionEdited || !slices.ContainsFunc(event.Issue.Labels, func(label struct {
 		Name string `json:"name"`
 	}) bool {
 		return domain.LabelName(label.Name).Is(settings.DashboardLabel)
