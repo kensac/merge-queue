@@ -203,6 +203,9 @@ top and become the release's notes.
   as a lost race. One it applied but whose answer was lost is recognised.
 - `state_branch` and `state_path` may hold characters that need escaping in a
   URL, such as `+`, `#` or a space.
+- A batch's build no longer fails now and then with "could not open
+  '.git/worktrees/...": git's background maintenance of the clone could
+  delete the worktree while it was being made, and is now off.
 - A pull request that moves a workflow out of `.github/workflows/` is evicted
   as a workflow change, instead of stalling the queue.
 - A pull request whose head commit names no author no longer fails every

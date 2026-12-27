@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -86,6 +87,13 @@ func identity() []string {
 // token in their environment. The null device holds none.
 func noHooks() []string { return []string{"-c", "core.hooksPath=" + os.DevNull} }
 
+// noMaintenance are the options that keep git from tidying the clone after a
+// fetch or a merge. It does so in the background, and prunes any worktree
+// whose directory is not whole: one that "git worktree add" is still making
+// at that moment is deleted under it, and the build fails. The clone lasts
+// one run and gains nothing from being tidied.
+func noMaintenance() []string { return []string{"-c", "maintenance.auto=false"} }
+
 // CommandError is a git command that failed.
 type CommandError struct {
 	Args   []string
@@ -141,12 +149,13 @@ func New(dir string, canPushWorkflows bool) *Repository {
 //   - no hook runs. The clone's hooks directory, or a core.hooksPath a
 //     runner sets, would otherwise run on the worktree's checkout, on each
 //     merge and on each commit;
+//   - git tidies nothing behind the build's back (noMaintenance);
 //   - git never waits at a prompt for credentials nobody is there to type.
 func (g *Repository) command(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
 	if dir == "" {
 		dir = g.Dir
 	}
-	cmd := exec.CommandContext(ctx, "git", append(noHooks(), args...)...)
+	cmd := exec.CommandContext(ctx, "git", slices.Concat(noHooks(), noMaintenance(), args)...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	// Without it a killed git whose helper still holds its output is waited
