@@ -7,8 +7,8 @@ import (
 	"github.com/kensac/merge-queue/v2/internal/domain"
 )
 
-// deepestPath is a path as deep as one can be: GitHub refuses a path longer
-// than 4096 bytes, which a/a/a/... fills with 2048 segments.
+// deepestPath is as deep as a path of 4096 bytes can be, the longest Linux
+// opens (PATH_MAX): a/a/a/... fills it with 2048 segments.
 var deepestPath = strings.TrimSuffix(strings.Repeat("a/", 2048), "/")
 
 // A pull request's paths are its author's to choose, and every reconcile

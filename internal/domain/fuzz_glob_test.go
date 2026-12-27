@@ -33,8 +33,9 @@ func referenceGlob(pattern, name []string) bool {
 	return referenceGlob(pattern[1:], name[1:])
 }
 
-// referenceSegments bounds the segments the reference is asked about, so
-// its exponential time stays in microseconds.
+// referenceSegments bounds the segments the reference is asked about: its
+// worst case, eleven ** before a segment that never matches, then takes
+// milliseconds rather than minutes.
 const referenceSegments = 12
 
 // A glob comes from the configuration and a path from a pull request, whose
