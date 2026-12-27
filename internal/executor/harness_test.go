@@ -30,7 +30,9 @@ type world struct {
 	remote *testutil.Remote
 	gh     *fakegithub.Fake
 	config config.Config
-	clock  time.Time
+	// toml is the configuration file config was parsed from.
+	toml  string
+	clock time.Time
 	// output is what the last reconcile printed.
 	output string
 	// assumeLabelled is the dry run's --assume-labelled.
@@ -68,7 +70,7 @@ func newWorld(t *testing.T, toml string) *world {
 	for _, name := range c.SecondStageChecks {
 		gh.Protection = append(gh.Protection, string(name))
 	}
-	return &world{t: t, remote: remote, gh: gh, config: c,
+	return &world{t: t, remote: remote, gh: gh, config: c, toml: checks + toml,
 		clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 }
 

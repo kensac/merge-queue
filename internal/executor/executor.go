@@ -754,21 +754,21 @@ func (e *Executor) BatchInFlight(ctx context.Context) (bool, error) {
 	return len(state.Batches) > 0, nil
 }
 
-// Polling while a batch is testing. Each poll is two GETs (the candidate's
-// check runs and statuses), asked with the ETags of the last answers: GitHub
-// answers 304 while nothing changed, which costs nothing against the
-// workflow token's 1,000 requests an hour per repository, so the queue can
-// poll every five seconds and land within seconds of the last check. Only
-// polls that see a change count, a few dozen a batch. Should the limit run
-// low anyway (less than one part in LowRateLimitDivisor left, a quarter),
-// polls fall back to every thirty seconds. A
-// full reconcile when the first batch's verdict changes, and otherwise at
-// least every five minutes: a first batch whose verdict is settled but that
-// stays (passed while frozen or refused by protection, failed while
-// pending_failure_depth waits) is reconciled that often, not every poll.
-// Events that arrive meanwhile wait behind this one in its concurrency
-// group, and five minutes is the schedule's interval they would otherwise
-// wait for.
+// Polling while batches are testing. Each poll is two GETs a batch (its
+// candidate's check runs and statuses), the batches' at once, asked with the
+// ETags of the last answers: GitHub answers 304 while nothing changed, which
+// costs nothing against the workflow token's 1,000 requests an hour per
+// repository, so the queue can poll every five seconds and land within
+// seconds of the last check. Only polls that see a change count, a few dozen
+// a batch. Should the limit run low anyway (less than one part in
+// LowRateLimitDivisor left, a quarter), polls fall back to every thirty
+// seconds. A full reconcile when a batch's verdict changes, and otherwise at
+// least every five minutes: a batch whose verdict is settled but that stays
+// (passed while frozen, refused by protection or behind a batch still
+// testing, failed while pending_failure_depth waits) is reconciled that
+// often, not every poll. Events that arrive meanwhile wait behind this one
+// in its concurrency group, and five minutes is the schedule's interval they
+// would otherwise wait for.
 const (
 	PollInterval      = 5 * time.Second
 	SlowPollInterval  = 30 * time.Second
@@ -789,18 +789,17 @@ func (e *Executor) pollInterval() time.Duration {
 	return PollInterval
 }
 
-// WaitForFirstBatchVerdict returns when the first batch's verdict changes
+// WaitForBatchVerdict returns when the verdict of a batch in flight changes
 // from the one the last reconcile judged (pending, for a batch it did not
 // judge), ReconcileInterval passes, or the deadline comes.
-func (e *Executor) WaitForFirstBatchVerdict(ctx context.Context, deadline time.Time) error {
+//
+// Every batch is watched, not only the first: the queue lands through a
+// later batch that passed, and bisects one that failed, without the first
+// batch's verdict changing.
+func (e *Executor) WaitForBatchVerdict(ctx context.Context, deadline time.Time) error {
 	state, _, err := e.Store.Load(ctx)
 	if err != nil || len(state.Batches) == 0 {
 		return err
-	}
-	first := state.Batches[0]
-	judged, ok := e.judged[first.Candidate]
-	if !ok {
-		judged = domain.Pending
 	}
 	requirements, err := e.GitHub.CheckRequirements(ctx)
 	if err != nil {
@@ -814,18 +813,38 @@ func (e *Executor) WaitForFirstBatchVerdict(ctx context.Context, deadline time.T
 		if err := e.Clock.Sleep(ctx, e.pollInterval()); err != nil {
 			return err
 		}
-		checks, err := e.GitHub.ChecksOn(ctx, first.Candidate)
-		if err != nil {
+		changed, err := e.batchVerdictChanged(ctx, state.Batches, requirements)
+		if err != nil || changed {
 			return err
-		}
-		verdict, err := domain.Judge(checks, requirements)
-		if err != nil {
-			return err
-		}
-		if verdict.Outcome != judged {
-			slog.Info("first batch's verdict changed", "batch", int(first.ID), "from", judged, "outcome", verdict.Outcome)
-			return nil
 		}
 	}
 	return nil
+}
+
+// batchVerdictChanged polls the batches' checks, at once so that a poll
+// takes no longer with more batches, and reports whether any batch's
+// outcome is no longer the one the last reconcile judged.
+func (e *Executor) batchVerdictChanged(ctx context.Context, batches []*domain.Batch,
+	requirements []domain.CheckRequirement,
+) (bool, error) {
+	var reads reads
+	checks := e.readBatchChecks(ctx, &reads, batches)
+	if err := reads.wait(); err != nil {
+		return false, err
+	}
+	verdicts, err := judgeBatches(batches, checks, requirements)
+	if err != nil {
+		return false, err
+	}
+	for _, batch := range batches {
+		judged, ok := e.judged[batch.Candidate]
+		if !ok {
+			judged = domain.Pending
+		}
+		if outcome := verdicts[batch.ID].Outcome; outcome != judged {
+			slog.Info("a batch's verdict changed", "batch", int(batch.ID), "from", judged, "outcome", outcome)
+			return true, nil
+		}
+	}
+	return false, nil
 }

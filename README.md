@@ -243,7 +243,7 @@ CI. With the example workflow:
 - **The watch.** With `watch-minutes: 50` one job keeps reconciling while a
   batch is in flight, so busy hours cost their wall-clock time. Other
   triggers meanwhile wait in the concurrency group or are cancelled before
-  they start, which costs nothing. The watch polls the first batch's checks
+  they start, which costs nothing. The watch polls each batch's checks
   every five seconds by ETag, which GitHub does not count against the rate
   limit while nothing changed, so it lands within seconds of the last check.
   `watch-minutes: 0` costs about a minute per event instead, and lands a

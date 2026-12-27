@@ -37,12 +37,11 @@ func (c *clock) Sleep(_ context.Context, d time.Duration) error {
 // main runs the command line in the clone, as the action does on Actions.
 func (w *world) main(c *clock, args ...string) (int, string) {
 	w.t.Helper()
-	toml := "[checks]\nworkflows = [\"ci.yml\"]\n"
 	path := filepath.Join(w.remote.Clone, ".github", "merge-queue.toml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		w.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(toml), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(w.toml), 0o644); err != nil {
 		w.t.Fatal(err)
 	}
 	summary := filepath.Join(w.t.TempDir(), "summary.md")
@@ -82,6 +81,29 @@ func TestAWatchLandsTheBatchItBuiltWithoutWaitingForTheSchedule(t *testing.T) {
 	}
 	if !strings.Contains(out, "## Merge queue") || !strings.Contains(out, "landed batch 1 (#1)") {
 		t.Fatalf("output:\n%s", out)
+	}
+}
+
+// The watch polls every batch, not only the first: with optimistic landing a
+// second batch that passes while the first is still testing lands both, a
+// poll later rather than a ReconcileInterval later.
+func TestAWatchLandsThroughALaterBatchAsSoonAsItPasses(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "[checks]\noptimistic = true\n[capacity]\nmax_batch_size = 1\nmax_batch_size_reason = \"a chain\"\n")
+	w.openPullRequest(1, file("a.txt"), label)
+	w.openPullRequest(2, file("b.txt"), label)
+	// CI finishes on the second batch only: the first stays pending.
+	second := func(number int) bool { return w.gh.PullRequests[number].HeadRef == "merge-queue/batch-2" }
+	c := &clock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), sleep: func() { w.ciOn(second) }}
+	code, out := w.main(c, "event", "--watch-minutes", "50")
+	if code != 0 {
+		t.Fatalf("code = %d:\n%s", code, out)
+	}
+	if got := w.landed(); !slices.Equal(got, []int{1, 2}) || len(w.gh.Landings) != 1 {
+		t.Fatalf("landed %v in %d landings:\n%s", got, len(w.gh.Landings), out)
+	}
+	if c.slept != executor.PollInterval {
+		t.Fatalf("slept %v before the landing, want one poll of %v", c.slept, executor.PollInterval)
 	}
 }
 

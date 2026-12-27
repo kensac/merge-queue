@@ -307,17 +307,20 @@ the entry left. Rewritten only when its text changes.
 entry's queued head: pending while queued, success when landed, failure when
 it departs.
 
-**Watch.** A reconcile that, while a batch is testing, polls the first
-batch's verdict every five seconds and reconciles again when it changes,
+**Watch.** A reconcile that, while batches are testing, polls every
+batch's verdict every five seconds and reconciles again when one changes,
 and otherwise every five minutes, for up to `watch-minutes`, then **hands
-over** to a fresh reconcile by dispatching its own workflow. A first batch
-whose verdict stays where the last reconcile left it waits those five
-minutes, not one poll: one that passed but is frozen, one whose landing
-protection refused (commonly until the pull requests' own checks pass), and
-one that failed but is held by `pending_failure_depth`. Polls ask by ETag,
-so GitHub answers an unchanged verdict with a 304 that costs nothing against
-the rate limit; with less than a quarter of the limit left they slow to
-every thirty seconds.
+over** to a fresh reconcile by dispatching its own workflow. A batch whose
+verdict stays where the last reconcile left it waits those five minutes, not
+one poll: one that passed but is frozen or behind a batch still testing, one
+whose landing protection refused (commonly until the pull requests' own
+checks pass), and one that failed but is held by `pending_failure_depth`.
+Every batch is polled because a later one's verdict can be what the queue
+acts on: with `optimistic` it lands through a later batch that passed, and
+it bisects a later batch that failed. Polls ask by ETag, so GitHub answers
+an unchanged verdict with a 304 that costs nothing against the rate limit;
+with less than a quarter of the limit left they slow to every thirty
+seconds.
 
 ## Lifecycles
 
