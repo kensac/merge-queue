@@ -15,9 +15,9 @@
       "why": "the only ready entry"
     }
   ],
-  "dashboard_digest": "86089467e88ca51e",
-  "dashboard_times_digest": "7e42b87a38bc2d84",
-  "dashboard_written_at": "2026-12-27T13:20:48+00:00",
+  "dashboard_digest": "47ceb0bf32ba4eab",
+  "dashboard_times_digest": "c18205a5e0f75157",
+  "dashboard_written_at": "2026-12-27T13:25:57+00:00",
   "entries": {
     "102": {
       "batch_limit": null,
@@ -26,25 +26,25 @@
       "head": "eac8b01f924c84b1c54f37474c5b40e964026815",
       "pr": 102,
       "priority": 0,
-      "status_digest": "ff372afe558599de"
+      "status_digest": "bf9844a479c34b16"
     },
-    "103": {
+    "106": {
       "batch_limit": null,
-      "comment_id": 8121197594,
-      "enqueued_at": "2026-12-27T13:15:34+00:00",
-      "head": "ecfe51b9d3a14c9ea7d08d8baa42966df9786852",
-      "pr": 103,
+      "comment_id": 8121403461,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "26fa7bfc58863c6075a8d3a2892ad950d4b0c261",
+      "pr": 106,
       "priority": 0,
-      "status_digest": "1eb300fb0b63bfd6"
+      "status_digest": "782352a7f9fc4998"
     },
-    "107": {
+    "108": {
       "batch_limit": null,
-      "comment_id": 8121197976,
-      "enqueued_at": "2026-12-27T13:15:34+00:00",
-      "head": "498c2b3aceb4336344195687ddf2b73a84d98825",
-      "pr": 107,
+      "comment_id": 8121403856,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "64556aafd5f18961d52ac0241acabbd8b5b49b05",
+      "pr": 108,
       "priority": 0,
-      "status_digest": "95713eda8932bef7"
+      "status_digest": "8b0f2b9f78703042"
     },
     "110": {
       "batch_limit": null,
@@ -53,7 +53,43 @@
       "head": "389733342fd74955cfb89f763995cc028053e92b",
       "pr": 110,
       "priority": 0,
-      "status_digest": "5ace2ec7fe075b38"
+      "status_digest": "0d4bcec1d38fc050"
+    },
+    "111": {
+      "batch_limit": null,
+      "comment_id": 8121404572,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "f0f141a8af39bd4a96fc8ab4cae1c7ad3a7b55fe",
+      "pr": 111,
+      "priority": 0,
+      "status_digest": "fb9ad6684d975403"
+    },
+    "112": {
+      "batch_limit": null,
+      "comment_id": 8121405006,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "084dc1346003277dd3ccfd4fe8fcbfe47297e2cf",
+      "pr": 112,
+      "priority": 0,
+      "status_digest": "738c7ca34293b975"
+    },
+    "113": {
+      "batch_limit": null,
+      "comment_id": 8121405417,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "3d7480831052da209d7856ee435cab960154c7c8",
+      "pr": 113,
+      "priority": 0,
+      "status_digest": "d248ae18746ffdad"
+    },
+    "114": {
+      "batch_limit": null,
+      "comment_id": 8121405785,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "70067bc22ae015028cfb8b13f0b5e18c1516b2f8",
+      "pr": 114,
+      "priority": 0,
+      "status_digest": "82bae8bfcf785dad"
     },
     "92": {
       "batch_limit": null,
@@ -62,7 +98,34 @@
       "head": "18db7fa8066279319f51f74bb5042039514e6e8f",
       "pr": 92,
       "priority": 0,
-      "status_digest": "ad88cb75c6e4fb23"
+      "status_digest": "33e63291d671ce94"
+    },
+    "93": {
+      "batch_limit": null,
+      "comment_id": 8121400911,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "a40473e5e62db379b9adc0dbe4fcf535fbd1acdb",
+      "pr": 93,
+      "priority": 0,
+      "status_digest": "70ba70cebccefb01"
+    },
+    "94": {
+      "batch_limit": null,
+      "comment_id": 8121401306,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "784c853664ea7f42a4079b6efefe13a8fadfa1ec",
+      "pr": 94,
+      "priority": 0,
+      "status_digest": "6e1cc52c0e1d8cd8"
+    },
+    "95": {
+      "batch_limit": null,
+      "comment_id": 8121401688,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "c2ae712d82d1242b112f221d3dcbd4566fe98601",
+      "pr": 95,
+      "priority": 0,
+      "status_digest": "c11901e9d959d3f5"
     },
     "96": {
       "batch_limit": null,
@@ -71,7 +134,16 @@
       "head": "21cb87dbdae04eaadac43c7a32da61a336698bab",
       "pr": 96,
       "priority": 0,
-      "status_digest": "dd3f2e9f76f2564d"
+      "status_digest": "8d00d08403893e39"
+    },
+    "98": {
+      "batch_limit": null,
+      "comment_id": 8121402418,
+      "enqueued_at": "2026-12-27T13:25:57+00:00",
+      "head": "a25b387c97556877a8c6683311378c267d28fd85",
+      "pr": 98,
+      "priority": 0,
+      "status_digest": "202c7a8439f3f9e0"
     },
     "99": {
       "batch_limit": null,
@@ -80,7 +152,7 @@
       "head": "2646d6516be2e3fe8b994a10eaa95ae1b5f92ea2",
       "pr": 99,
       "priority": 0,
-      "status_digest": "acd1a5a8a580e82f"
+      "status_digest": "dff759498958a048"
     }
   },
   "history": [
@@ -429,6 +501,24 @@
       "queued_at": "2026-12-27T13:00:06+00:00",
       "reason": "the queue label was removed",
       "title": "Cancel a pull request's own checks once it is batched, so this repository's CI runs once per change"
+    },
+    {
+      "at": "2026-12-27T13:25:57+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 103,
+      "queued_at": "2026-12-27T13:15:34+00:00",
+      "reason": "a required check failed on the pull request's own head",
+      "title": "Open the README with who the queue is for and a five-step quickstart, and test what it shows against the code"
+    },
+    {
+      "at": "2026-12-27T13:25:57+00:00",
+      "author": "kensac",
+      "kind": "evicted",
+      "pr": 107,
+      "queued_at": "2026-12-27T13:15:34+00:00",
+      "reason": "a required check failed on the pull request's own head",
+      "title": "Suggest the key a configuration meant, group the reference by goal, and add tested recipes for the common setups"
     }
   ],
   "landed": [
