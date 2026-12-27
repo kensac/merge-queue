@@ -1,35 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "11163ad8fa0ce1f72da9e14e7c7646fce79509a1",
-      "branch": "merge-queue/batch-50",
-      "commits": {
-        "133": "c123753176f4765397b4c6c9ed18028e91bf99e9"
-      },
-      "created_at": "2026-12-27T15:34:45+00:00",
-      "head": "c123753176f4765397b4c6c9ed18028e91bf99e9",
-      "id": 50,
-      "prs": [
-        133
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "1049dec89c82da9e",
-  "dashboard_times_digest": "28f4698d68b16d39",
-  "dashboard_written_at": "2026-12-27T15:40:00+00:00",
-  "entries": {
-    "133": {
-      "batch_limit": null,
-      "comment_id": 8123940065,
-      "enqueued_at": "2026-12-27T15:34:45+00:00",
-      "head": "fa4ecc1a06b5e9da1249e83cc829acffc9454420",
-      "own_checks_superseded": true,
-      "pr": 133,
-      "priority": 0,
-      "status_digest": "ae8c655656970269"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "67dd9af9009799c3",
+  "dashboard_times_digest": "19f254ccc42cfe51",
+  "dashboard_written_at": "2026-12-27T15:42:27+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -728,6 +702,17 @@
       "queued_at": "2026-12-27T14:27:02+00:00",
       "tested_since": "2026-12-27T14:27:02+00:00",
       "title": "Check a batch's lanes against the files the queue read when it formed it"
+    },
+    {
+      "at": "2026-12-27T15:42:27+00:00",
+      "author": "kensac",
+      "batch": 50,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 133,
+      "queued_at": "2026-12-27T15:34:45+00:00",
+      "tested_since": "2026-12-27T15:34:45+00:00",
+      "title": "Bound the lane timeout test by the child it must not wait for"
     }
   ],
   "landed": [
@@ -806,6 +791,10 @@
     {
       "head": "9033ac84cb537dcf06982ab0f25556984dd35fa5",
       "pr": 130
+    },
+    {
+      "head": "fa4ecc1a06b5e9da1249e83cc829acffc9454420",
+      "pr": 133
     }
   ],
   "next_batch": 51,
