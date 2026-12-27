@@ -114,8 +114,8 @@ func (r *Reconciliation) admitStacked(entry *Entry, pullRequest *PullRequest) {
 
 // inStackOrderReady keeps a stacked entry out of the ready entries until
 // the one it is stacked on is in a batch or ahead of it among them: a stack
-// lands in order.
-func (r *Reconciliation) inStackOrderReady(ordered []*Entry) []*Entry {
+// lands in order. holding is the batch holding each batched entry.
+func (r *Reconciliation) inStackOrderReady(ordered []*Entry, holding map[PullRequestNumber]*Batch) []*Entry {
 	placed := map[PullRequestNumber]bool{}
 	var ready []*Entry
 	// waiting are the entries passed over, by the entry each waits for, in
@@ -134,7 +134,7 @@ func (r *Reconciliation) inStackOrderReady(ordered []*Entry) []*Entry {
 	}
 	for _, entry := range ordered {
 		parent := r.stackedOn(r.snapshot.PullRequests[entry.PullRequest])
-		if parent == 0 || r.state.Entries[parent] == nil || placed[parent] || r.state.BatchHolding(parent) != nil {
+		if parent == 0 || r.state.Entries[parent] == nil || placed[parent] || holding[parent] != nil {
 			place(entry)
 		} else {
 			waiting[parent] = append(waiting[parent], entry)

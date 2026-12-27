@@ -158,6 +158,23 @@ func (s *State) BatchHolding(entry PullRequestNumber) *Batch {
 	return nil
 }
 
+// batchesByEntry is the batch holding each batched entry: BatchHolding for
+// every entry at once, for the places that ask it of each entry in turn,
+// where going through every batch for each made the cost grow with the
+// square of the entries batched.
+func (s *State) batchesByEntry() map[PullRequestNumber]*Batch {
+	holding := map[PullRequestNumber]*Batch{}
+	for _, batch := range s.Batches {
+		for _, entry := range batch.Entries {
+			// The first batch holding it, as BatchHolding answers.
+			if holding[entry] == nil {
+				holding[entry] = batch
+			}
+		}
+	}
+	return holding
+}
+
 // QueuedEntries is every entry's pull request number, ascending.
 func (s *State) QueuedEntries() []PullRequestNumber {
 	out := make([]PullRequestNumber, 0, len(s.Entries))

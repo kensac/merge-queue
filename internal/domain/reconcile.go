@@ -686,20 +686,23 @@ func (r *Reconciliation) startSecondStages() {
 // passed (or, unless [batching] own_checks awaits them, have not failed), in
 // serving order.
 func (r *Reconciliation) readyEntries() []*Entry {
+	holding := r.state.batchesByEntry()
 	var ready []*Entry
-	for _, entry := range r.ordering.Order(r.unbatchedEntries()) {
+	for _, entry := range r.ordering.Order(r.unbatchedEntries(holding)) {
 		if pullRequest := r.snapshot.PullRequests[entry.PullRequest]; pullRequest != nil &&
 			(pullRequest.OwnVerdict.Outcome == Passed || !r.settings.awaitsOwnChecks()) {
 			ready = append(ready, entry)
 		}
 	}
-	return r.inStackOrderReady(ready)
+	return r.inStackOrderReady(ready, holding)
 }
 
-func (r *Reconciliation) unbatchedEntries() []*Entry {
+// unbatchedEntries are the entries no batch holds, holding being the batch
+// holding each of the others.
+func (r *Reconciliation) unbatchedEntries(holding map[PullRequestNumber]*Batch) []*Entry {
 	var entries []*Entry
 	for _, number := range r.state.QueuedEntries() {
-		if r.state.BatchHolding(number) == nil {
+		if holding[number] == nil {
 			entries = append(entries, r.state.Entries[number])
 		}
 	}
@@ -890,9 +893,10 @@ func servingOrder(state *State, ordering Ordering) []PullRequestNumber {
 	for _, batch := range state.Batches {
 		order = append(order, batch.Entries...)
 	}
+	holding := state.batchesByEntry()
 	var unbatched []*Entry
 	for _, number := range state.QueuedEntries() {
-		if state.BatchHolding(number) == nil {
+		if holding[number] == nil {
 			unbatched = append(unbatched, state.Entries[number])
 		}
 	}
@@ -902,11 +906,12 @@ func servingOrder(state *State, ordering Ordering) []PullRequestNumber {
 	return order
 }
 
-// viewOf is where one entry stands.
-func viewOf(settings Settings, state *State, snapshot *Snapshot, order []PullRequestNumber,
+// viewOf is where one entry stands: at position, from 1, of the total in
+// serving order.
+func viewOf(settings Settings, state *State, snapshot *Snapshot, position, total int,
 	number PullRequestNumber,
 ) EntryView {
-	view := EntryView{Position: slices.Index(order, number) + 1, Total: len(order), Freezes: snapshot.Freezes,
+	view := EntryView{Position: position, Total: total, Freezes: snapshot.Freezes,
 		Base: settings.Base, Style: settings.landingStyle()}
 	if batch := state.BatchHolding(number); batch != nil {
 		progress := "starting checks"
@@ -934,10 +939,11 @@ func viewOf(settings Settings, state *State, snapshot *Snapshot, order []PullReq
 // queued.
 func (p *Planner) ViewEntry(state *State, snapshot *Snapshot, number PullRequestNumber) (EntryView, bool) {
 	order := servingOrder(state, p.ordering)
-	if !slices.Contains(order, number) || snapshot.PullRequests[number] == nil {
+	index := slices.Index(order, number)
+	if index < 0 || snapshot.PullRequests[number] == nil {
 		return EntryView{}, false
 	}
-	return viewOf(p.settings, state, snapshot, order, number), true
+	return viewOf(p.settings, state, snapshot, index+1, len(order), number), true
 }
 
 // Finish plans the reporting that follows: batch pull requests to open,
@@ -971,9 +977,13 @@ func (r *Reconciliation) Finish() Plan {
 	r.noticeFreezes()
 	r.writeDashboard()
 	order := servingOrder(r.state, r.ordering)
+	positions := make(map[PullRequestNumber]int, len(order))
+	for index, number := range order {
+		positions[number] = index + 1
+	}
 	for _, number := range r.state.QueuedEntries() {
 		entry := r.state.Entries[number]
-		view := viewOf(r.settings, r.state, r.snapshot, order, number)
+		view := viewOf(r.settings, r.state, r.snapshot, positions[number], len(order), number)
 		body := QueuedComment(view, r.snapshot.Repository, r.settings.QueueLabel)
 		digest := StatusDigest(body)
 		if digest == entry.StatusDigest {
