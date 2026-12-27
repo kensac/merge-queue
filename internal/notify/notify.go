@@ -191,8 +191,7 @@ func (n Notifier) send(ctx context.Context, destination Destination, items []Ite
 	response, err := client.Do(request)
 	if err != nil {
 		// A *url.Error quotes the URL, which is a secret.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
 			err = urlErr.Err
 		}
 		return fmt.Errorf("sending to %s: %w", destination.Variable, err)
