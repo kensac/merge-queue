@@ -509,7 +509,9 @@ flowchart TB
   landing styles) and `TestLanesNeverShareABatch` (paths and a command)
   cover the rest.
 - **Invariant 7**: batches are built with `git merge --squash` in a throwaway
-  worktree (`internal/gitrepo`), which runs no hooks and no code.
+  worktree (`internal/gitrepo`), which runs no code, and no hooks wherever
+  the checkout's `core.hooksPath` says they are (`TestABuildRunsNoHooks`: a
+  pull request that brings hooks of its own, in both landing styles).
 - **Invariant 8**: `domain.Judge` refuses an empty set of requirements, and
   `domain.CombineRequirements` refuses to return one (unit tests).
 - **Fuzzing**: the configuration and comment-command parsers. Every change
