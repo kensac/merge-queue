@@ -185,6 +185,40 @@ func TestAPostWhoseAnswerWasLostIsNotSentAgain(t *testing.T) {
 	}
 }
 
+// An answer that ends before its body does (the connection reset, or the
+// timeout passing, in the middle of a large page) is as lost as one that
+// never came: a GET is sent again, and a POST, which GitHub applied, is not.
+func TestAnAnswerLostWhileItsBodyIsReadIsSentAgainUnlessItIsAPost(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	truncated := int32(2)
+	c, waits := client(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) > truncated {
+			_, _ = fmt.Fprint(w, `{"ok": true}`)
+			return
+		}
+		// More is promised than is sent before the connection closes.
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, `{"ok": `)
+		w.(http.Flusher).Flush()
+		if connection, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			_ = connection.Close()
+		}
+	})
+	var out struct{ OK bool }
+	if err := c.Get(context.Background(), "/x", &out); err != nil || !out.OK || calls.Load() != truncated+1 {
+		t.Fatalf("a GET: out = %+v, err = %v, calls = %d", out, err, calls.Load())
+	}
+	if !slices.Equal(*waits, []time.Duration{githubapi.FirstBackoff, 2 * githubapi.FirstBackoff}) {
+		t.Fatalf("waits = %v", *waits)
+	}
+	calls.Store(0)
+	if err := c.Post(context.Background(), "/x", map[string]string{"body": "b"}, nil); err == nil || calls.Load() != 1 {
+		t.Fatalf("a POST: err = %v, calls = %d", err, calls.Load())
+	}
+}
+
 // What a repeat cannot double is still sent again: a GraphQL query, a POST
 // that applying twice leaves as applying once, and any POST the secondary
 // rate limit refused, which GitHub did not apply.

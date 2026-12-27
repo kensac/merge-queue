@@ -233,30 +233,13 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 		}
 	}
 	for attempt := 1; ; attempt++ {
-		var reader io.Reader
-		if payload != nil {
-			reader = bytes.NewReader(payload)
-		}
-		request, err := http.NewRequestWithContext(ctx, method, target, reader)
-		if err != nil {
-			return nil, fmt.Errorf("%s %s: %w", method, path, err)
-		}
-		request.Header.Set("Authorization", "Bearer "+c.Token)
-		request.Header.Set("Accept", "application/vnd.github+json")
-		request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-		request.Header.Set("User-Agent", "merge-queue")
-		if payload != nil {
-			request.Header.Set("Content-Type", "application/json")
-		}
 		cached, haveCached := cachedAnswer{}, false
 		if method == http.MethodGet {
-			if cached, haveCached = c.cachedFor(target); haveCached {
-				request.Header.Set("If-None-Match", cached.etag)
-			}
+			cached, haveCached = c.cachedFor(target)
 		}
-		c.Calls.Add(1)
-		response, err := c.HTTP.Do(request)
+		response, raw, err := c.send(ctx, method, target, payload, cached.etag)
 		if err != nil {
+			// A lost answer: none came, or it ended before its body did.
 			if idempotent && attempt < c.Attempts && ctx.Err() == nil {
 				slog.Warn("request failed; retrying", "method", method, "path", path, "error", err)
 				if err := c.wait(ctx, method, path, backoff(attempt)); err != nil {
@@ -265,11 +248,6 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 				continue
 			}
 			return nil, fmt.Errorf("%s %s: %w", method, path, err)
-		}
-		raw, err := io.ReadAll(response.Body)
-		_ = response.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("%s %s: reading the response: %w", method, path, err)
 		}
 		c.noteRateLimit(response.Header)
 		notModified := response.StatusCode == http.StatusNotModified && haveCached
@@ -299,6 +277,41 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 		}
 		return response.Header, nil
 	}
+}
+
+// send makes one attempt at a request and reads its whole answer, asking
+// with If-None-Match when etag is set. The answer's body is in the bytes
+// returned, and closed.
+func (c *Client) send(ctx context.Context, method, target string, payload []byte, etag string) (*http.Response, []byte, error) {
+	var reader io.Reader
+	if payload != nil {
+		reader = bytes.NewReader(payload)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, target, reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("building the request: %w", err)
+	}
+	request.Header.Set("Authorization", "Bearer "+c.Token)
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	request.Header.Set("User-Agent", "merge-queue")
+	if payload != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if etag != "" {
+		request.Header.Set("If-None-Match", etag)
+	}
+	c.Calls.Add(1)
+	response, err := c.HTTP.Do(request)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sending the request: %w", err)
+	}
+	raw, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading the response: %w", err)
+	}
+	return response, raw, nil
 }
 
 // retryIn says whether a refused request is sent again, and after how long.
