@@ -224,7 +224,10 @@ func WorkflowRunOf(check Check) WorkflowRunID {
 	if match == nil {
 		return 0
 	}
-	id, _ := strconv.ParseInt(match[1], 10, 64)
+	id, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil {
+		return 0 // too large to be a workflow run's id
+	}
 	return WorkflowRunID(id)
 }
 
