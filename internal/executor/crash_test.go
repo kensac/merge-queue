@@ -170,9 +170,9 @@ func writeKind(call fakegithub.Call) string {
 	return kind
 }
 
-// settleRounds is the reconciles a story gets to finish after the stopped
-// one: one to redo it, one to land, one to land what was stacked, and one
-// more for a retry whose answer was lost.
+// settleRounds bounds the reconciles a story gets to finish after the stopped
+// one: one to redo it, one to land, one to land what was stacked, one more
+// for a retry whose answer was lost, and a few to spare.
 const settleRounds = 6
 
 func TestTheQueueRecoversFromAReconcileStoppingAfterEachKindOfWrite(t *testing.T) {

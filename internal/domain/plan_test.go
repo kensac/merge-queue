@@ -895,6 +895,16 @@ var scenarios = map[string]func(f *fixture){
 		f.snapshot.BaseHead = "b1"
 		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
 	},
+	// #2 was labelled after the reconcile that landed #1 read what it read,
+	// and #1 is still open: #2 is queued behind the landed head, so that
+	// under the squash landing only its own change is applied.
+	"a pull request newly labelled on top of a landing the state does not record is queued on the landed head": func(f *fixture) {
+		f.pullRequest(2, func(p *domain.PullRequest) { p.BaseBranch = "branch-1" })
+		f.queued(1)
+		f.batch(&passed, 1)
+		f.snapshot.BaseHead = "b1"
+		f.snapshot.LandedBatches = map[domain.BatchID]bool{1: true}
+	},
 	// Under the merge landing GitHub marks #1 merged the moment the base
 	// holds its head, before the reconcile that moved it writes anything.
 	"a landing by merge that stopped before writing anything is completed, not withdrawn as closed": func(f *fixture) {

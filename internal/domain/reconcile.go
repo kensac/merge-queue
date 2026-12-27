@@ -82,8 +82,8 @@ type Reconciliation struct {
 	formationStopped bool
 	landedAny        bool
 	// retargeted are pull requests stacked on an entry that landed in this
-	// reconcile, now pointed at the base.
-	retargeted map[PullRequestNumber]bool
+	// reconcile, now pointed at the base, each with the entry that landed.
+	retargeted map[PullRequestNumber]PullRequestNumber
 	// landingThrough is the landing NextLanding asked for, until
 	// RecordLanding records it: the batch the base fast-forwards to, last,
 	// and every batch before it. Empty when no landing is pending.
@@ -100,7 +100,7 @@ func (p *Planner) Begin(state *State, snapshot *Snapshot) *Reconciliation {
 		settings: p.settings, ordering: p.ordering, formation: p.formation,
 		state: state.Clone(), snapshot: snapshot, baseHead: snapshot.BaseHead,
 		departed: map[PullRequestNumber]bool{}, deleted: map[BranchName]bool{},
-		retargeted: map[PullRequestNumber]bool{}, heldLanes: map[Lane]bool{},
+		retargeted: map[PullRequestNumber]PullRequestNumber{}, heldLanes: map[Lane]bool{},
 	}
 	// Missing labels are the configured names themselves, so they compare
 	// exactly.
@@ -137,7 +137,7 @@ func (r *Reconciliation) ineligibility(pullRequest *PullRequest, entry *Entry) (
 	}
 	// One this reconcile retargets at the base (what it was stacked on
 	// landed) targets the base once the plan is applied.
-	if pullRequest.BaseBranch != r.settings.Base && !r.retargeted[pullRequest.Number] {
+	if pullRequest.BaseBranch != r.settings.Base && r.retargeted[pullRequest.Number] == 0 {
 		// A pull request stacked on a queued or landed entry is queued
 		// behind it.
 		parent, head := r.stackedOnHead(pullRequest)
