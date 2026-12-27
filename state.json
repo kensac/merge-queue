@@ -1,48 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "4cb611bb40bd0e6a393a211a8dbb32645daca14e",
-      "branch": "merge-queue/batch-48",
-      "commits": {
-        "126": "252933ac60f24bee9236072acffe3318bef20852",
-        "127": "fecbe37a24e71a69b0d0f9805947d027c7311e43"
-      },
-      "created_at": "2026-12-27T14:18:42+00:00",
-      "head": "fecbe37a24e71a69b0d0f9805947d027c7311e43",
-      "id": 48,
-      "prs": [
-        126,
-        127
-      ],
-      "why": "both ready entries"
-    }
-  ],
-  "dashboard_digest": "2eeaabad1ea3a3fe",
-  "dashboard_times_digest": "5e48d912ecca40b5",
-  "dashboard_written_at": "2026-12-27T14:18:42+00:00",
-  "entries": {
-    "126": {
-      "batch_limit": null,
-      "comment_id": 8122440380,
-      "enqueued_at": "2026-12-27T14:18:42+00:00",
-      "head": "68ef3eb3daa815ce05bd3b8c67712361723e3e2c",
-      "own_checks_superseded": true,
-      "pr": 126,
-      "priority": 0,
-      "status_digest": "6ecbccc0f169609e"
-    },
-    "127": {
-      "batch_limit": null,
-      "comment_id": 8122440724,
-      "enqueued_at": "2026-12-27T14:18:42+00:00",
-      "head": "69c692738a39f1b61a4361277cd2dbd5cffaca9b",
-      "own_checks_superseded": true,
-      "pr": 127,
-      "priority": 0,
-      "stacked_on_head": "68ef3eb3daa815ce05bd3b8c67712361723e3e2c",
-      "status_digest": "6ecbccc0f169609e"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "9e3b80055f656d4c",
+  "dashboard_times_digest": "ad41c9d1fea95c37",
+  "dashboard_written_at": "2026-12-27T14:20:55+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -697,6 +658,28 @@
       "queued_at": "2026-12-27T13:40:30+00:00",
       "reason": "the pull request was closed",
       "title": "Make the fake GitHub tell a mutation by its operation, keep its clock a time and list pulls as GitHub does, and make three scenario checks assert something"
+    },
+    {
+      "at": "2026-12-27T14:20:55+00:00",
+      "author": "kensac",
+      "batch": 48,
+      "batch_size": 2,
+      "kind": "landed",
+      "pr": 126,
+      "queued_at": "2026-12-27T14:18:42+00:00",
+      "tested_since": "2026-12-27T14:18:42+00:00",
+      "title": "Describe the unreleased changes in the changelog"
+    },
+    {
+      "at": "2026-12-27T14:20:55+00:00",
+      "author": "kensac",
+      "batch": 48,
+      "batch_size": 2,
+      "kind": "landed",
+      "pr": 127,
+      "queued_at": "2026-12-27T14:18:42+00:00",
+      "tested_since": "2026-12-27T14:18:42+00:00",
+      "title": "Give a batch built again after a stopped run a number of its own"
     }
   ],
   "landed": [
@@ -759,6 +742,14 @@
     {
       "head": "18db7fa8066279319f51f74bb5042039514e6e8f",
       "pr": 92
+    },
+    {
+      "head": "68ef3eb3daa815ce05bd3b8c67712361723e3e2c",
+      "pr": 126
+    },
+    {
+      "head": "69c692738a39f1b61a4361277cd2dbd5cffaca9b",
+      "pr": 127
     }
   ],
   "next_batch": 49,
