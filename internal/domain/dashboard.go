@@ -78,20 +78,36 @@ func boxMarker(action string, number PullRequestNumber) string {
 	return fmt.Sprintf("<!-- mq:action=%s pr=%d -->", action, number)
 }
 
+// boxLine is a line holding one of the dashboard's boxes, such as
+//
+//   - [x] Requeue #9 <!-- mq:action=requeue pr=9 -->
+//
+// open is the line up to the tick, tick the space or x in the box, and rest
+// the line after it, which holds the marker's action and pull request.
+var boxLine = regexp.MustCompile(
+	`(?m)^(?P<open>\s*[-*] \[)(?P<tick>[ xX])(?P<rest>\] .*<!-- mq:action=(?P<action>[a-z]+)(?: pr=(?P<pr>\d+))? -->.*)$`)
+
+// Where boxLine's groups are in a match.
 var (
-	boxLine = regexp.MustCompile(`(?m)^(\s*[-*] \[)([ xX])(\] .*<!-- mq:action=([a-z]+)(?: pr=(\d+))? -->.*)$`)
+	boxTick        = boxLine.SubexpIndex("tick")
+	boxAction      = boxLine.SubexpIndex("action")
+	boxPullRequest = boxLine.SubexpIndex("pr")
 )
+
+// unticked is a boxLine with its box empty.
+const unticked = "${open} ${rest}"
 
 // TickedBoxes are the boxes ticked in a dashboard's body, in order and once
 // each, and the markers of ticked boxes the queue does not know.
 func TickedBoxes(body string) (ticked []Box, unknown []string) {
 	for _, match := range boxLine.FindAllStringSubmatch(body, -1) {
-		if match[2] == " " {
+		if match[boxTick] == " " {
 			continue
 		}
-		action := match[4]
+		action := match[boxAction]
 		needsPullRequest, known := boxKinds[action]
-		number, _ := strconv.Atoi(match[5])
+		// No pull request in the marker leaves the number 0, which is none.
+		number, _ := strconv.Atoi(match[boxPullRequest])
 		if !known || needsPullRequest != (number > 0) {
 			unknown = append(unknown, strings.TrimSpace(match[0]))
 			continue
@@ -106,7 +122,7 @@ func TickedBoxes(body string) (ticked []Box, unknown []string) {
 
 // UntickBoxes is a dashboard's body with every box of the queue's unticked.
 func UntickBoxes(body string) string {
-	return boxLine.ReplaceAllString(body, "${1} ${3}")
+	return boxLine.ReplaceAllString(body, unticked)
 }
 
 // dashboardRender is how much of what moves with the clock a render of the
@@ -308,6 +324,9 @@ func (d *dashboard) batches() {
 			entries[i] = d.link(number)
 		}
 		members := strings.Join(entries, ", ")
+		// A batch is formed with at least one entry and never loses one (an
+		// entry that departs abandons it), so it has a first; a batch's
+		// entries are all of one lane.
 		if lane := r.settings.LaneOf(r.snapshot.PullRequests[batch.Entries[0]]); lane != "" {
 			members += fmt.Sprintf("<br><sub>lane %s</sub>", string(lane))
 		}
