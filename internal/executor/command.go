@@ -49,6 +49,16 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 	if event.Issue.PullRequest == nil && (err != nil || !invocation.Command.OnIssues()) {
 		return nil // only freezing applies to an issue
 	}
+	if !isCommand {
+		return nil
+	}
+	// Before anything is written: a reply to an unknown command is a comment
+	// too, and anyone who can comment could have the queue post one each time.
+	if !commands.Authorised(event.Comment.AuthorAssociation, associations) {
+		slog.Warn("ignoring /queue from an author without write access", "entry", int(number),
+			"user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation)
+		return nil
+	}
 	var unknown *commands.UnknownError
 	if errors.As(err, &unknown) {
 		return e.writeCommand(fmt.Sprintf("reply to an unknown command on %s", number), func() error {
@@ -56,14 +66,6 @@ func (e *Executor) ApplyCommentCommand(ctx context.Context, event CommentEvent, 
 		})
 	}
 	command := invocation.Command
-	if !isCommand {
-		return nil
-	}
-	if !commands.Authorised(event.Comment.AuthorAssociation, associations) {
-		slog.Warn("ignoring /queue from an author without write access", "entry", int(number),
-			"user", event.Comment.User.Login, "association", event.Comment.AuthorAssociation)
-		return nil
-	}
 	change, err := commands.LabelChangeOf(invocation, e.settings())
 	var unknownLevel *commands.UnknownLevelError
 	if errors.As(err, &unknownLevel) {

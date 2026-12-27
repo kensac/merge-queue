@@ -141,6 +141,20 @@ func TestAnUnauthorisedCommandChangesNothing(t *testing.T) {
 	}
 }
 
+// An unknown command is answered with a comment, so it is answered only for
+// an author who may command: anyone can comment on a public repository.
+func TestAnUnknownCommandFromAnUnauthorisedAuthorIsNotAnswered(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "")
+	w.openPullRequest(7, map[string]string{"a.txt": "a\n"})
+	if err := w.command(w.executor(false), commentEvent(7, "/queue launch", "NONE"), "q.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if writes := w.gh.Writes(); len(writes) != 0 {
+		t.Fatalf("writes = %v", writes)
+	}
+}
+
 func TestAnUnknownCommandIsAnsweredWithWhatIsKnown(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "")
