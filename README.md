@@ -53,8 +53,8 @@ workflows = ["ci.yml"]
 ```
 
 Every other key has a default: the base is `main` and the label is
-`ready-to-merge`. If your default branch has another name, add
-`[queue] base = "<name>"`.
+`ready-to-merge`. If your default branch has another name, add a `[queue]`
+table with `base = "<name>"` under it.
 
 **2. Add the workflow**, `.github/workflows/merge-queue.yml`. This copies
 the example at the latest release and pins the action to that release's
@@ -240,6 +240,9 @@ when its commit passed them. What changes is who enforces it:
   builds them again, so the CI they ran is spent twice.
 - A check named here that no job reports leaves every batch waiting.
 
+With a second stage, list its checks here too: `second_stage_checks` must be
+among `required`.
+
 ### Dashboard
 
 ```toml
@@ -332,7 +335,7 @@ whose configuration and workflow disagree.
 | Run summary: `Waiting: merge-queue/batch-N needs a batch pull request` | No `MERGE_QUEUE_TOKEN`, so nothing opened the batch's pull request and its CI never started. Add the token (Quickstart, step 3), or open it by hand: `gh pr create --base main --head merge-queue/batch-N --fill`. |
 | Run fails: `the pull-request-token was refused` | The token expired, was revoked, or cannot open pull requests here; the error says which. See [below](#rotate-the-pull-request-token). |
 | Run fails: `could not discover any check requirement` | The base branch has no required status checks the queue can read. Require your CI's checks in branch protection or a ruleset, or list them in `[checks] required`. |
-| Setup check: `... is named in the configuration and does not exist` | `[checks] workflows` (or `after_land_dispatch`, `second_stage_workflows`) names a file that is not in `.github/workflows`. Use the file's name, not the workflow's `name:`. |
+| Setup check: `.github/workflows/<name>` `... does not exist` | `[checks] workflows` (or `after_land_dispatch`, `second_stage_workflows`) names a file that is not in `.github/workflows`. Use the file's name, not the workflow's `name:`. |
 | Setup check: `... does not filter events by '<name>'` | You renamed a label or the batch branch prefix in the configuration and not in the workflow's `if:` conditions. Use the same names in both. |
 | Setup check: `... has no workflow_dispatch` | The queue's workflow, and every workflow the queue dispatches, needs a `workflow_dispatch` trigger. |
 | Run fails: `[...] <key> needs <key>_reason saying why` | A number that bounds the queue needs its reason beside it: add `<key>_reason = "..."`. |
