@@ -83,6 +83,8 @@ type Reconciliation struct {
 	// retargeted are pull requests stacked on an entry that landed in this
 	// reconcile, now pointed at the base.
 	retargeted map[PullRequestNumber]bool
+	// derived is what this reconcile worked out from the snapshot alone.
+	derived derived
 	// landingThrough is the landing NextLanding asked for, until
 	// RecordLanding records it: the batch the base fast-forwards to, last,
 	// and every batch before it. Empty when no landing is pending.

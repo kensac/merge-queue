@@ -38,6 +38,14 @@ func (s Settings) isolation(pullRequest *PullRequest) string {
 	return ""
 }
 
+// isolationOf is why an entry is tested alone, or "", worked out once a
+// reconcile.
+func (r *Reconciliation) isolationOf(entry *Entry) string {
+	return remembered(&r.derived.isolations, entry.PullRequest, func() string {
+		return r.settings.isolation(r.snapshot.PullRequests[entry.PullRequest])
+	})
+}
+
 // MatchPathGlob reports whether a slash-separated path matches pattern,
 // where `*`, `?` and `[...]` match within one path segment (path.Match) and
 // a `**` segment matches any number of segments, none included.
@@ -84,13 +92,12 @@ func (r *Reconciliation) compose(ready []*Entry) Composition {
 	if len(ready) == 0 {
 		return Composition{}
 	}
-	isolated := func(entry *Entry) string { return r.settings.isolation(r.snapshot.PullRequests[entry.PullRequest]) }
-	if why := isolated(ready[0]); why != "" {
+	if why := r.isolationOf(ready[0]); why != "" {
 		return Composition{Entries: ready[:1], Full: true, Why: fmt.Sprintf("%s alone: %s", ready[0].PullRequest, why)}
 	}
 	candidates, stop := ready, ""
 	for i, entry := range ready {
-		if why := isolated(entry); why != "" {
+		if why := r.isolationOf(entry); why != "" {
 			candidates = ready[:i]
 			stop = fmt.Sprintf("%s, which is tested alone: %s", entry.PullRequest, why)
 			break

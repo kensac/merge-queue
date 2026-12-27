@@ -38,6 +38,30 @@ type PullRequest struct {
 	AutoMerge    bool
 }
 
+// derived is what a reconcile has worked out about the snapshot's pull
+// requests and keeps: no step changes the snapshot, and forming batches asks
+// for each many times. Its maps are made when first written.
+type derived struct {
+	// lanes is each pull request's lane, and isolations why each is tested
+	// alone or "": both match globs against every changed file.
+	lanes      map[PullRequestNumber]Lane
+	isolations map[PullRequestNumber]string
+}
+
+// remembered is the value kept for a pull request, worked out the first time
+// it is asked for.
+func remembered[T any](kept *map[PullRequestNumber]T, number PullRequestNumber, workOut func() T) T {
+	if value, ok := (*kept)[number]; ok {
+		return value
+	}
+	if *kept == nil {
+		*kept = map[PullRequestNumber]T{}
+	}
+	value := workOut()
+	(*kept)[number] = value
+	return value
+}
+
 // HasLabel reports whether the pull request carries any of the labels,
 // matched as GitHub matches them, without regard to case.
 func (p *PullRequest) HasLabel(labels ...LabelName) bool {

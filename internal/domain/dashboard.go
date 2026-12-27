@@ -292,7 +292,7 @@ func (d *dashboard) batches() {
 			entries[i] = d.link(number)
 		}
 		members := strings.Join(entries, ", ")
-		if lane := r.settings.LaneOf(r.snapshot.PullRequests[batch.Entries[0]]); lane != "" {
+		if lane := r.laneOfPullRequest(batch.Entries[0]); lane != "" {
 			members += fmt.Sprintf("<br><sub>lane %s</sub>", string(lane))
 		}
 		d.line("| %s | %s | %s | %s | %s |", name, members, d.checks(batch), d.since(batch.CreatedAt), d.eta(batch, typical))
@@ -377,7 +377,7 @@ func (d *dashboard) queue() {
 			pullRequest := r.snapshot.PullRequests[number]
 			row := fmt.Sprintf("| %d | %s |", slices.Index(order, number)+1, d.describe(number, pullRequest))
 			if lanes {
-				row += fmt.Sprintf(" %s |", string(r.settings.LaneOf(pullRequest)))
+				row += fmt.Sprintf(" %s |", string(r.laneOfPullRequest(number)))
 			}
 			row += fmt.Sprintf(" %s |", d.priority(entry))
 			if stacked {
