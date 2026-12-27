@@ -35,7 +35,7 @@ func TestBuildingAndPushingRunNoHooks(t *testing.T) {
 	}
 	for _, hook := range hooks {
 		script := "#!/bin/sh\necho " + hook + " >> '" + filepath.ToSlash(ran) + "'\n"
-		if err := os.WriteFile(filepath.Join(hooksDir, hook), []byte(script), 0o755); err != nil { //nolint:gosec // a hook must be executable
+		if err := os.WriteFile(filepath.Join(hooksDir, hook), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
