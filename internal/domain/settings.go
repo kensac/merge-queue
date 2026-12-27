@@ -143,14 +143,14 @@ const UrgentPriority = 1000
 // with the hotfix label, else the highest of its priority labels' levels,
 // else 0.
 func (s Settings) PriorityOf(pullRequest *PullRequest) int {
+	if pullRequest.HasLabel(s.HotfixLabel) {
+		return UrgentPriority
+	}
 	priority, labelled := 0, false
 	for name, level := range s.PriorityLevels {
 		if pullRequest.HasLabel(s.PriorityLabel(name)) && (!labelled || level > priority) {
 			priority, labelled = level, true
 		}
-	}
-	if pullRequest.HasLabel(s.HotfixLabel) && priority < UrgentPriority {
-		priority = UrgentPriority
 	}
 	return priority
 }

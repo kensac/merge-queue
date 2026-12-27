@@ -193,7 +193,6 @@ func (r *Reconciliation) AdmitAndWithdraw() {
 			continue
 		}
 		if reason, detail := r.ineligibility(pullRequest, nil); reason != nil {
-			r.departed[number] = true
 			r.record(EntryDeparted{Entry: number, Reason: reason, Detail: detail})
 			r.announceDeparture(number, pullRequest.Head, nil, reason, detail)
 			continue

@@ -106,8 +106,10 @@ func (r *Reconciliation) admitStacked(entry *Entry, pullRequest *PullRequest) {
 	}
 	r.retargeted[pullRequest.Number] = true
 	r.act(RetargetPullRequest{Entry: pullRequest.Number, Base: r.settings.Base, Landed: parent})
-	if landed := r.snapshot.PullRequests[parent]; r.settings.DeleteHeadBranch && landed.HeadRepository == r.snapshot.Repository {
-		r.act(DeleteHeadBranch{Entry: parent, Branch: landed.HeadBranch})
+	// The one below is in this repository, or it would not be stacked on
+	// (stackedOn): its head branch is the queue's to delete.
+	if r.settings.DeleteHeadBranch {
+		r.act(DeleteHeadBranch{Entry: parent, Branch: r.snapshot.PullRequests[parent].HeadBranch})
 	}
 }
 
