@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting
+    url: https://github.com/kensac/merge-queue/blob/main/docs/troubleshooting.md
+    about: The queue's messages by symptom, and what to do for each.
+  - name: Report a vulnerability
+    url: https://github.com/kensac/merge-queue/security/advisories/new
+    about: Privately, to the maintainers only. See SECURITY.md.
