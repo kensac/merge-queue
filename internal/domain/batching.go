@@ -12,6 +12,10 @@ import (
 type Composition struct {
 	Entries []*Entry
 	Why     string
+	// Full: no entry could join it, whatever becomes ready. It is tested
+	// alone, or it is at the formation's bound, the size limit or the
+	// SizeLimit of one of its entries.
+	Full bool
 }
 
 // isolation is why a pull request must be tested in a batch of its own, or
@@ -82,7 +86,7 @@ func (r *Reconciliation) compose(ready []*Entry) Composition {
 	}
 	isolated := func(entry *Entry) string { return r.settings.isolation(r.snapshot.PullRequests[entry.PullRequest]) }
 	if why := isolated(ready[0]); why != "" {
-		return Composition{Entries: ready[:1], Why: fmt.Sprintf("%s alone: %s", ready[0].PullRequest, why)}
+		return Composition{Entries: ready[:1], Full: true, Why: fmt.Sprintf("%s alone: %s", ready[0].PullRequest, why)}
 	}
 	candidates, stop := ready, ""
 	for i, entry := range ready {
@@ -94,14 +98,15 @@ func (r *Reconciliation) compose(ready []*Entry) Composition {
 	}
 	limit, from := r.sizeLimit()
 	chosen := r.formation.Form(candidates, limit)
+	bound, formationWhy := r.formation.Bound()
 	in := ""
 	if r.settings.lanesOn() {
 		in = "in " + r.laneOf(ready[0]).String() + ", "
 	}
 	var why string
 	switch {
-	case r.settings.Formation == "single":
-		why = "one entry at a time (formation single)"
+	case formationWhy != "":
+		why = formationWhy
 	case len(chosen) == len(candidates) && stop != "":
 		why = allReady(len(chosen)) + " before " + stop
 	case len(chosen) == len(candidates):
@@ -111,7 +116,10 @@ func (r *Reconciliation) compose(ready []*Entry) Composition {
 	default:
 		why = fmt.Sprintf("the first %d ready entries: %s", len(chosen), r.boundBy(chosen, candidates[len(chosen)], limit, from))
 	}
-	return Composition{Entries: chosen, Why: in + why}
+	if bound != 0 {
+		limit = tighter(limit, &bound)
+	}
+	return Composition{Entries: chosen, Full: full(chosen, limit), Why: in + why}
 }
 
 func allReady(n int) string {
@@ -137,14 +145,12 @@ func (r *Reconciliation) boundBy(chosen []*Entry, next *Entry, limit int, from s
 }
 
 // holdForMore reports whether a composition should wait for more entries:
-// [batching] wait is set, the batch could still grow, none of it is a
-// hotfix, and its oldest entry has waited less than that. It returns until
-// when.
+// [batching] wait is set, the batch could still grow (it holds every ready
+// entry and is not full), none of it is a hotfix, and its oldest entry has
+// waited less than that. It returns until when.
 func (r *Reconciliation) holdForMore(composition Composition, ready []*Entry) (string, bool) {
-	if r.settings.BatchWait <= 0 || len(composition.Entries) == 0 || len(composition.Entries) < len(ready) {
-		return "", false
-	}
-	if limit, _ := r.sizeLimit(); limit != 0 && len(composition.Entries) >= limit {
+	if r.settings.BatchWait <= 0 || len(composition.Entries) == 0 || len(composition.Entries) < len(ready) ||
+		composition.Full {
 		return "", false
 	}
 	oldest := composition.Entries[0].QueuedAt

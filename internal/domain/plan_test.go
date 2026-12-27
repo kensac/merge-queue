@@ -822,6 +822,24 @@ var scenarios = map[string]func(f *fixture){
 		f.settings.MaxBatchSize = 2
 		f.queued(1, 2, 3)
 	},
+	"an isolated entry does not wait": func(f *fixture) {
+		f.settings.BatchWait = 15 * time.Minute
+		f.settings.IsolateLabel = "merge-queue:isolate"
+		f.queued(1, 2)
+		f.snapshot.PullRequests[2].Labels = append(f.snapshot.PullRequests[2].Labels, "merge-queue:isolate")
+		f.snapshot.Capacity = 3
+	},
+	"the single formation does not wait": func(f *fixture) {
+		f.settings.BatchWait = 15 * time.Minute
+		f.settings.Formation = "single"
+		f.queued(1)
+	},
+	"an entry bisected to a batch of one does not wait": func(f *fixture) {
+		f.settings.BatchWait = 15 * time.Minute
+		f.queued(1)
+		one := 1
+		f.state.Entries[1].SizeLimit = &one
+	},
 	"a hotfix does not wait": func(f *fixture) {
 		f.settings.BatchWait = 15 * time.Minute
 		f.queued(1)
