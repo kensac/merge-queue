@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 // PullRequestState is a pull request's state on GitHub.
 type PullRequestState string
 
@@ -42,10 +44,8 @@ type PullRequest struct {
 // matched as GitHub matches them, without regard to case.
 func (p *PullRequest) HasLabel(labels ...LabelName) bool {
 	for _, carried := range p.Labels {
-		for _, label := range labels {
-			if carried.Is(label) {
-				return true
-			}
+		if slices.ContainsFunc(labels, carried.Is) {
+			return true
 		}
 	}
 	return false

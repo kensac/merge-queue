@@ -2,8 +2,8 @@ package domain
 
 import (
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -44,12 +44,7 @@ func FormationNamed(name string) (Formation, error) {
 }
 
 func registered[T any](registry map[string]T) string {
-	names := make([]string, 0, len(registry))
-	for name := range registry {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return strings.Join(names, ", ")
+	return strings.Join(slices.Sorted(maps.Keys(registry)), ", ")
 }
 
 // PriorityThenFIFO serves higher priority first, then first queued first.

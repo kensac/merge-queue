@@ -31,7 +31,7 @@ func TestEveryTrackedFileCanBeInTheModuleZip(t *testing.T) {
 		t.Fatal(err)
 	}
 	var files []modzip.File
-	for _, path := range strings.Split(strings.TrimRight(string(listed), "\x00"), "\x00") {
+	for path := range strings.SplitSeq(strings.TrimRight(string(listed), "\x00"), "\x00") {
 		if err := module.CheckFilePath(path); err != nil {
 			t.Errorf("%v: go install would refuse the module; rename it", err)
 		}
