@@ -627,9 +627,8 @@ func (r *Reconciliation) recordFlake(batch *Batch, checks []CheckName) {
 	for _, name := range checks {
 		r.state.Flakes = append(r.state.Flakes, Flake{Check: name, Batch: batch.ID, Entries: batch.Entries, At: r.snapshot.Now})
 	}
-	if excess := len(r.state.Flakes) - MaxFlakes; excess > 0 {
-		r.state.Flakes = slices.Delete(r.state.Flakes, 0, excess)
-	}
+	r.state.Flakes = trimOldest(r.state.Flakes, func(flake Flake) string { return flake.At },
+		r.snapshot.Now, retention{floor: minFlakes, limit: MaxFlakes, window: AnalyticsWindow})
 }
 
 // failFast acts on a failed batch behind the first without waiting for the

@@ -14,7 +14,7 @@ import (
 const DashboardMarker = "<!-- merge-queue-dashboard -->"
 
 // AnalyticsWindow is the history analytics sum up.
-const AnalyticsWindow = 7 * 24 * time.Hour
+const AnalyticsWindow = 7 * day
 
 // ChartDays is how many days the dashboard's charts cover.
 const ChartDays = 14

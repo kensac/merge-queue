@@ -33,18 +33,65 @@ const (
 	ExitWithdrawn = "withdrawn"
 )
 
-// MaxHistory bounds State.History.
-const MaxHistory = 500
+// minHistory is how many exits State.History keeps however old they are. The
+// dashboard takes a batch's ETA from the most recent landings and offers to
+// requeue by a pull request's newest exit, neither within a window, so a
+// queue that was quiet for weeks still has both.
+const minHistory = 500
+
+// MaxHistory bounds State.History. The state is one file read through
+// GitHub's contents API, which serves a file inline only up to 1 MB. An exit
+// is about 200 bytes and at most about 450 (a title is up to 256
+// characters), so this many stay well under that with the rest of the state.
+// It cuts the retention window short only past about a hundred exits a day.
+const MaxHistory = 3 * minHistory
+
+// day is a calendar day's length, as the dashboard counts days (in UTC).
+const day = 24 * time.Hour
+
+// historyWindow is how far back the readers of State.History sum it: the
+// analytics over AnalyticsWindow, the dashboard's charts over ChartDays. An
+// exit younger than this is kept past minHistory, so a busy week is counted
+// whole.
+const historyWindow = max(AnalyticsWindow, ChartDays*day)
 
 func (r *Reconciliation) remember(outcome Exit) {
 	outcome.At = r.snapshot.Now
 	if pullRequest := r.snapshot.PullRequests[outcome.PullRequest]; pullRequest != nil {
 		outcome.Title, outcome.Author = pullRequest.Title, pullRequest.Author
 	}
-	r.state.History = append(r.state.History, outcome)
-	if excess := len(r.state.History) - MaxHistory; excess > 0 {
-		r.state.History = slices.Delete(r.state.History, 0, excess)
+	r.state.History = trimOldest(append(r.state.History, outcome), func(exit Exit) string { return exit.At },
+		r.snapshot.Now, retention{floor: minHistory, limit: MaxHistory, window: historyWindow})
+}
+
+// retention is how much of a record the state keeps: the newest floor
+// whatever their age, those made within the window before now past that, and
+// never more than limit.
+type retention struct {
+	floor, limit int
+	window       time.Duration
+}
+
+// trimOldest drops from records, which are in the order they were made, the
+// oldest that keep does not hold. at is when a record was made; one whose
+// time does not parse counts as older than the window.
+func trimOldest[T any](records []T, at func(T) string, now string, keep retention) []T {
+	beyondFloor := len(records) - keep.floor
+	if beyondFloor <= 0 {
+		return records
 	}
+	drop := max(0, len(records)-keep.limit)
+	current, err := time.Parse(time.RFC3339, now)
+	if err != nil {
+		return slices.Delete(records, 0, beyondFloor)
+	}
+	for ; drop < beyondFloor; drop++ {
+		made, err := time.Parse(time.RFC3339, at(records[drop]))
+		if err == nil && current.Sub(made) <= keep.window {
+			break
+		}
+	}
+	return slices.Delete(records, 0, drop)
 }
 
 // Analytics sums up the queue over a window of its history.

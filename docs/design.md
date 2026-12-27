@@ -193,7 +193,8 @@ the second; a pull request's own head is judged without it.
 
 **Flake.** A required check that failed on a batch's candidate and passed
 when the queue retried it, recorded with the batch and its entries when the
-batch lands. The state keeps the last 200.
+batch lands. The state keeps the last 200, and past those every flake of
+the week the analytics sum up (at most 400).
 
 ### How a commit is judged
 
@@ -253,8 +254,9 @@ unfreezing (the state keeps the issues freezing it, `State.Frozen`, so each
 is told once). Sent once the state is saved, so a reconcile that lost the
 race for the state tells no one; best effort, so a failure is a warning.
 
-**History.** How the most recent entries left the queue (`State.History`,
-at most 500): landed (with the batch and its size), evicted (with the
+**History.** How the most recent entries left the queue (`State.History`:
+the last 500, and past those every exit of the 14 days the dashboard charts,
+at most 1500): landed (with the batch and its size), evicted (with the
 reason) or withdrawn, with when each was queued and left. Analytics sum up
 a week of it with the flakes; they go in every job summary and, with
 `[dashboard] issue`, in the dashboard issue. The queue rewrites it at once
