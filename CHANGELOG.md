@@ -7,6 +7,15 @@ top and become the release's notes.
 
 ## Unreleased
 
+## v2.3.0 (2026-12-28)
+
+Install with `go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.3.0`,
+or pin the action by this release's commit. A setup that works needs no
+change, with two things to check. A configuration that could never have
+worked is now refused at the start of a run, which says what to change:
+`check-setup` at this version tells you before you upgrade. And a member or
+collaborator who can only read the repository can no longer use `/queue`.
+
 ### Added
 
 - `merge-queue init` writes `.github/merge-queue.toml` and

@@ -41,7 +41,15 @@ If your repository can use GitHub's merge queue, use that: see
 in detail, with the repository settings to change and what the queue says at
 each stage.
 
-You need a CI workflow that runs on `pull_request`, and a base branch whose
+With Go installed, `init` writes the two files of steps 1 and 2 for you, and
+`doctor` checks the whole setup and says how to fix what is missing:
+
+```sh
+go run github.com/kensac/merge-queue/v2/cmd/merge-queue@latest init
+go run github.com/kensac/merge-queue/v2/cmd/merge-queue@latest doctor
+```
+
+Or do it by hand. You need a CI workflow that runs on `pull_request`, and a base branch whose
 protection (or ruleset) requires that workflow's checks. No protection? See
 [Without branch protection](#without-branch-protection). Run the commands
 from the root of your repository, with [`gh`](https://cli.github.com) signed
@@ -283,7 +291,7 @@ the URL: a webhook URL is its own credential. Keep it in a repository secret
 and set the variable on the action's step:
 
 ```yaml
-- uses: kensac/merge-queue@<sha> # v2.2.0
+- uses: kensac/merge-queue@<sha> # v2.3.0
   env:
     MERGE_QUEUE_SLACK_URL: ${{ secrets.MERGE_QUEUE_SLACK_URL }}
 ```
@@ -398,7 +406,7 @@ in your CI, so a pull request that breaks the wiring fails before it lands:
 
 ```
 GITHUB_WORKFLOW_REF=owner/repo/.github/workflows/merge-queue.yml@ci \
-  go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.2.0 check-setup
+  go run github.com/kensac/merge-queue/v2/cmd/merge-queue@v2.3.0 check-setup
 ```
 
 Run it at the release your `uses:` line pins (`@vX.Y.Z`, or `@<sha>` of that
@@ -409,7 +417,7 @@ installed with `go`; use v2.0.1 or later.
 ## The action
 
 Pin the action by commit, as for any action:
-`uses: kensac/merge-queue@<sha> # v2.2.0`. The action downloads the release
+`uses: kensac/merge-queue@<sha> # v2.3.0`. The action downloads the release
 binary for the runner (Linux, macOS or Windows; x64 or ARM64) and runs it
 only if its SHA-256 matches the checksum committed at the commit you pinned,
 so a run starts in seconds and trusts nothing beyond that commit.
