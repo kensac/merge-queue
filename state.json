@@ -1,35 +1,9 @@
 {
-  "batches": [
-    {
-      "base": "c123753176f4765397b4c6c9ed18028e91bf99e9",
-      "branch": "merge-queue/batch-51",
-      "commits": {
-        "135": "d340b697412724bc8b34a4717470ac71c2dc15d9"
-      },
-      "created_at": "2026-12-28T05:31:41+00:00",
-      "head": "d340b697412724bc8b34a4717470ac71c2dc15d9",
-      "id": 51,
-      "prs": [
-        135
-      ],
-      "why": "the only ready entry"
-    }
-  ],
-  "dashboard_digest": "687ae3afc3e6a42f",
-  "dashboard_times_digest": "716797768a31bf9a",
-  "dashboard_written_at": "2026-12-28T05:36:52+00:00",
-  "entries": {
-    "135": {
-      "batch_limit": null,
-      "comment_id": 8140347714,
-      "enqueued_at": "2026-12-28T05:31:41+00:00",
-      "head": "4cf7ee7a079a369577a6a57a604b96f4deafb424",
-      "own_checks_superseded": true,
-      "pr": 135,
-      "priority": 0,
-      "status_digest": "1d50bbecfa446d7e"
-    }
-  },
+  "batches": [],
+  "dashboard_digest": "28391f7b8e68e75d",
+  "dashboard_times_digest": "e76f360019719489",
+  "dashboard_written_at": "2026-12-28T05:41:53+00:00",
+  "entries": {},
   "history": [
     {
       "at": "2026-12-09T02:41:55+00:00",
@@ -739,6 +713,17 @@
       "queued_at": "2026-12-27T15:34:45+00:00",
       "tested_since": "2026-12-27T15:34:45+00:00",
       "title": "Bound the lane timeout test by the child it must not wait for"
+    },
+    {
+      "at": "2026-12-28T05:41:53+00:00",
+      "author": "kensac",
+      "batch": 51,
+      "batch_size": 1,
+      "kind": "landed",
+      "pr": 135,
+      "queued_at": "2026-12-28T05:31:41+00:00",
+      "tested_since": "2026-12-28T05:31:41+00:00",
+      "title": "Release v2.3.0"
     }
   ],
   "landed": [
@@ -821,6 +806,10 @@
     {
       "head": "fa4ecc1a06b5e9da1249e83cc829acffc9454420",
       "pr": 133
+    },
+    {
+      "head": "4cf7ee7a079a369577a6a57a604b96f4deafb424",
+      "pr": 135
     }
   ],
   "next_batch": 52,
