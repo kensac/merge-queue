@@ -33,7 +33,7 @@ jobs:
           # Only the configuration is read.
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: .github
-      - uses: kensac/merge-queue@b571804dfa1e0fdf87d00b0666d51092b43ab958 # v2.2.0
+      - uses: kensac/merge-queue@d340b697412724bc8b34a4717470ac71c2dc15d9 # v2.3.0
         with:
           mode: command
           reconcile-workflow: merge-queue.yml
